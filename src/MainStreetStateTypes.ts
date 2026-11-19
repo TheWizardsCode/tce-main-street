@@ -665,6 +665,12 @@ export interface MainStreetState {
    */
   forcedStaffApplicant?: boolean;
   /**
+   * Dev-only: when true, sets every seat's coin balance to
+   * 2000 at turn start and immediately on activation
+   * (MS-0MWNK8I6C001Q637). Not serialized in save/load.
+   */
+  debugInfiniteMoney?: boolean;
+  /**
    * Pending dual-choice incident event (CG-0MTSHG8RP008E128).
    *
    * Populated when `resolveIncident()` draws an incident whose card compiles

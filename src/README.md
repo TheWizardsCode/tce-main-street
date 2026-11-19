@@ -514,6 +514,21 @@ overlay shows the live computed chance. The flag is session-only (not
 serialized) and is suppressed in tutorial/headless runs where
 `state.suppressApplicant` is true.
 
+**Dev-only cheat (MS-0MWNK8I6C001Q637):** the same Debug Tools section
+also includes a **Near Infinite Money** toggle. Turning it on sets
+`state.debugInfiniteMoney = true` and applies `applyInfiniteMoneyCheat`
+(`MainStreetDebugCheats.ts`) immediately, then again at the start of every
+turn from `executeWeekStart` — before the `weekStartCoins` day-start snapshot.
+The helper sets every seat's coins to the shared `INFINITE_MONEY_COINS`
+constant (**2,000**): `state.resourceBank.coins` in single-player, and every
+`PlayerRecord.coins` plus the shared wallet in competitive play, keeping the
+`EconomyLedger` in sync. It never touches reputation, score, or the win
+threshold (2,000 is well below every difficulty's threshold, so the cheat
+does not declare a win). Turning the toggle off stops re-application; normal
+income/spending/bankruptcy rules resume from the next turn, and the flag is
+session-only (never serialized). The overlay shows the live ON/OFF status and
+the Settings entry's description tracks it.
+
 ### Editing the CSV
 
 To add, remove, or modify cards, edit `card-data.csv` directly. The CSV is

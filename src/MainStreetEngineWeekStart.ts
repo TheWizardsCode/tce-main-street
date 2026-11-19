@@ -11,6 +11,7 @@ import { refillMarket, cycleMarketCards } from './MainStreetMarket';
 import { resetOneOffAttribution } from './MainStreetOneOffAttribution';
 import type { MainStreetState, TurnPhase } from './MainStreetState';
 import { PHASE_ORDER, addLogShared } from './MainStreetState';
+import { applyInfiniteMoneyCheat } from './MainStreetDebugCheats';
 
 export function executeWeekStart(state: MainStreetState, skipMarketRefill: boolean = false): void {
   if (state.phase !== 'WeekStart') {
@@ -71,6 +72,14 @@ export function executeWeekStart(state: MainStreetState, skipMarketRefill: boole
   // per-source accumulator, so last day's market/event/favour/loan sources
   // can never bleed into this day's one-off row.
   resetOneOffAttribution(state);
+
+  // Near Infinite Money cheat (MS-0MWNK8I6C001Q637): apply before the
+  // weekStartCoins snapshot so the cheat sets coins to 2000 and the
+  // net-summary row reflects the cheat-inflated balance (consistent with
+  // other cheats that mutate state before the snapshot).
+  if (state.debugInfiniteMoney) {
+    applyInfiniteMoneyCheat(state);
+  }
 
   // Day-start snapshot for the per-turn net summary row (CG-0MT5W7UJJ0065MEZ
   // AC3): resources exactly as the player's turn begins. Persisted with the
