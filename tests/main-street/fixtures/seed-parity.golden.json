@@ -1,0 +1,22 @@
+{
+  "seeds": {
+    "seed-parity-alpha": {
+      "rngCallsAfterSetup": 742,
+      "setupStateHash": "3597db114739b12c946e9edeed23fcc32cd9f43adb818b5cfbb24727ed00e3c7",
+      "rngCallsAfterOneTurn": 857,
+      "turnStateHash": "229b04cf8f8adca8a37b4d4fc8b3c707120ef6a2b95d13e40b42d3bf72ccae6e"
+    },
+    "seed-parity-bravo": {
+      "rngCallsAfterSetup": 741,
+      "setupStateHash": "4447a5f36b489ed165c2f30852e11069873cd5b903179cc96158d2fe2507cd8a",
+      "rngCallsAfterOneTurn": 856,
+      "turnStateHash": "7a1434829f584e33617e0ecf373cee6e684c9261db7a1d47bda584fd187c4859"
+    },
+    "seed-parity-charlie": {
+      "rngCallsAfterSetup": 741,
+      "setupStateHash": "00e4a8e777531765a50fb5df09df4c9ad48ba003f85e7fc3ab4c5d8ec04cd9b2",
+      "rngCallsAfterOneTurn": 855,
+      "turnStateHash": "3949a9f0b58b26b6462da7750fd8f4d7725a3b0809bd8c8822ccfc38941ab151"
+    }
+  }
+}

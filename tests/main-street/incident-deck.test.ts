@@ -25,12 +25,64 @@ import {
 import {
   INCIDENT_QUEUE_SIZE,
   type EventCard,
+  type StaffCard,
 } from '../../src/MainStreetCards';
 
 // ── Helpers ─────────────────────────────────────────────────
 
 function createTestState(seed: string = 'deck-test'): MainStreetState {
   return setupMainStreetGame({ seed });
+}
+
+/**
+ * Wraps `state.rng` with an external call counter for the draw-path RNG
+ * guards (MS-0MWZ7C1C500284E1 AC4), keeping `state.rngCalls` in sync.
+ */
+function countMainRngCalls(state: MainStreetState): () => number {
+  let calls = 0;
+  const base = state.rng;
+  state.rng = (): number => {
+    calls += 1;
+    state.rngCalls += 1;
+    return base();
+  };
+  return () => calls;
+}
+
+/**
+ * A Risk Manager staff card: `probabilityReductionPct = 0.15`, which forces
+ * the single avert roll inside `resolveIncident`.
+ */
+function createRiskManager(): StaffCard {
+  return {
+    family: 'staff',
+    id: 'risk-manager-1',
+    name: 'Risk Manager',
+    cost: 5,
+    ongoingCost: 0,
+    handSlotsAdded: 0,
+    description: 'A risk manager',
+    specializationSkillIds: ['skill-risk-manager'],
+  };
+}
+
+/**
+ * A year-round, non-choice Incident card (no `options`, no week window) so
+ * the draw path runs its full immediate-resolution effect with no extra
+ * RNG consumers (no storyline interception, no RandomBusiness slot draw).
+ */
+function makeNoiseComplaint(): EventCard {
+  return {
+    family: 'event',
+    id: 'noise-1',
+    name: 'Noise Complaint',
+    trigger: 'Incident',
+    cost: 0,
+    effect: '-1 coin, -1 rep',
+    coinDelta: -1,
+    reputationDelta: -1,
+    target: 'All',
+  };
 }
 
 /**
@@ -173,6 +225,39 @@ describe('Face-Down Incident Deck', () => {
       const restored = deserializeMainStreetState(serialized as MainStreetSerializedState);
       expect(restored.incidentBalance).toBeDefined();
       expect(Array.isArray(restored.incidentDeck)).toBe(true);
+    });
+  });
+
+  describe('AC4: seeded RNG consumption on the draw path (MS-0MWZ7C1C500284E1)', () => {
+    it('consumes ZERO rng() calls when no avert-roll staff are employed', () => {
+      const state = createTestState('ac4-zero');
+      state.incidentDeck = [makeNoiseComplaint()];
+
+      const calls = countMainRngCalls(state);
+      const event = resolveIncident(state);
+
+      // The full immediate-resolution path ran (deck selection, balance
+      // history, effect application) without perturbing the main stream:
+      // the seeded deck order is the ONLY source of the drawn card.
+      expect(event).not.toBeNull();
+      expect(state.incidentDeck.length).toBe(0);
+      expect(calls()).toBe(0);
+    });
+
+    it('consumes exactly ONE rng() call when avert-roll staff are employed', () => {
+      const state = createTestState('ac4-employed');
+      state.incidentDeck = [makeNoiseComplaint()];
+      // Management-company staff card: street-scope skill — no employedAtSlot
+      // (two-type model, MS-0MW4MSNWR00123OZ); Risk Manager forces the
+      // probability-reduction roll, deterministic per seed either way.
+      state.staffCards = [createRiskManager()];
+
+      const calls = countMainRngCalls(state);
+      resolveIncident(state);
+
+      // probabilityReductionPct > 0 ⇒ `state.rng() < pct` is evaluated:
+      // exactly one main-stream draw, whether the incident is averted or not.
+      expect(calls()).toBe(1);
     });
   });
 
