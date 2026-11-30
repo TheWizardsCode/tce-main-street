@@ -491,6 +491,77 @@ the proof. Run at minimum:
 and the under-load profile when touching a wait or its cap:
 `/skill:test --type soak-load`.
 
+### The browser-local helper: derive, then follow frames (MS-0MX3K45N7003MW7O)
+
+Two gaps remained after the budget model landed, and together they made *any*
+core-state change un-gateable on a busy host — because `changed_scope_selection`
+walks the static import graph, so changing `src/MainStreetStateTypes.ts` selects
+essentially the whole browser suite:
+
+1. **Most files still polled wall-clock.** `Date.now()` + `setTimeout` advances
+   while Phaser's frames starve, so the poll outruns the very thing it awaits.
+2. **Interactions were gated on fixed sleeps.** The pointer/phase tests did
+   `await wait(150); expect(scene.uiPhase).toBe('market')`. On a loaded host the
+   queued keyboard/pointer event had not been processed in 150 ms, the phase was
+   still `placing-from-hand`, and the assertion failed on a correct scene (the
+   failure even printed a healthy `game loop frame=2205`).
+
+Use `tests/main-street/helpers/browserWait.ts`, which reuses the core budget
+model and adds frame-aware polling plus an optional deterministic pump:
+
+```ts
+import {
+  pumpFrames,
+  waitForSceneCondition,
+  waitForCondition,
+} from './helpers/browserWait';
+
+// 1. Derive the budget (never a bare literal). `capMs` is preferred; a raw
+//    `timeoutMs` is still widened by the starvation margin, never used verbatim.
+await waitForCondition(() => scene.state.market.cards.length > 0, {
+  capMs: MARKET_REFILL_CAP_MS,
+  label: 'market row populated',
+});
+
+// 2. Wait for the effect instead of sleeping before an assertion.
+window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+await waitForSceneCondition(
+  game,
+  () => scene.uiPhase === 'market' && scene.pendingHandIndex === null,
+  { label: 'Escape cancels targeting and returns to the market phase' },
+);
+
+// 3. Guarantee frames were rendered before a real pointer click. A millisecond
+//    delay cannot guarantee that any frame ran; stepping the loop guarantees it.
+await pumpFrames(game, 4);
+await clickAt(point.x, point.y);
+```
+
+Rules of thumb:
+
+- **Never** gate an assertion or an interaction on a fixed `wait(ms)`; wait for
+  the state the next step depends on.
+- Pass `pump`/use `waitForSceneCondition` when you hold the game, so a starved
+  host advances the loop instead of merely waiting longer.
+- Prefer `pumpFrames` over "give the renderer a beat" before synthetic input.
+- A wait whose message does not name the condition is a triage dead end; always
+  pass `label`.
+
+### The migration ratchet
+
+`tests/tooling/wait-budget-guard.test.ts` pins the files that still declare
+their own wall-clock `waitForCondition` in a ledger that **may only shrink**:
+
+- a *new* browser test that declares a local poll fails the guard — import
+  `./helpers/browserWait` (or the core helper) instead;
+- migrating a file requires removing it from the ledger in the same change.
+
+The guard is deliberately a ratchet rather than a ban: the remaining legacy
+copies carry hand-picked literals that no signature can validate, so forcing a
+big-bang migration would red-line the unit suite. Shrinking the ledger file by
+file is the intended path.
+
+
 ## Proving browser-wait reliability: the soak profiles
 
 Browser waits in `tests/main-street/MainStreetScene.browser.test.ts` are paced by
