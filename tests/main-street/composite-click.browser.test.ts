@@ -32,6 +32,7 @@ import { TUTORIAL_STATE_STORAGE_KEY } from '../../src/TutorialState';
 import { getEmptySlots } from '../../src/MainStreetMarket';
 import { createBusinessDeck, createCommunitySpaceDeck } from '../../src/MainStreetCards';
 import { PREMIUM_DIALOG_DISMISSED_KEY } from '../../src/MainStreetPrefs';
+import { dismissOutOfActionsDialogIfOpen } from './helpers/out-of-actions';
 
 const GAME_W = 1280;
 const GAME_H = 720;
@@ -280,6 +281,12 @@ async function clickCompositeToSlot(scene: Scene, card: any, targetSlot: number)
     () => scene.state.hand?.some((c: any) => c.id === card.id),
     'business moved to hand',
   );
+  // Moving the card to hand spent the last action, so the out-of-actions
+  // dialog is now open. Its backdrop sits above the street and swallows the
+  // synthetic slot click, so leave it via [ Dismiss ] (the player's
+  // non-terminal exit) before exercising the placement flow
+  // (MS-0MX3YLNK900234BE).
+  await dismissOutOfActionsDialogIfOpen(scene);
   scene.onHandBusinessCardClick(0);
   await waitForCondition(
     () => scene.uiPhase === 'placing-from-hand' && scene.pendingHandIndex === 0,
@@ -305,9 +312,15 @@ async function clickCompositeToSlot(scene: Scene, card: any, targetSlot: number)
       continue;
     }
     await clickAt(slotCenter.x, slotCenter.y);
+    // A registered click has one of two legitimate outcomes: the placement
+    // completes immediately (phase leaves `placing-from-hand`), or the premium
+    // explainer opens and the phase is deliberately kept until the player
+    // answers it (showBuyAndPlacePremiumDialog leaves `uiPhase` untouched).
+    // Treating only the first as "registered" made this helper unsatisfiable
+    // on the composite path (MS-0MX3YLNK900234BE).
     const registered = await waitForCondition(
-      () => scene.uiPhase !== 'placing-from-hand',
-      'slot click registered (phase left placing-from-hand)',
+      () => scene.uiPhase !== 'placing-from-hand' || isDialogOpen(scene),
+      'slot click registered (placement completed or premium dialog opened)',
       750,
     ).then(
       () => true,
