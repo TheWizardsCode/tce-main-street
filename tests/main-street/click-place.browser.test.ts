@@ -26,6 +26,8 @@ import { dismissBootModals } from './helpers/bootModals';
 import { TUTORIAL_STATE_STORAGE_KEY } from '../../src/TutorialState';
 import { canPurchaseBusiness, getEmptySlots } from '../../src/MainStreetMarket';
 import { PREMIUM_DIALOG_DISMISSED_KEY } from '../../src/MainStreetPrefs';
+import { pumpFrames } from './helpers/browserWait';
+import { dismissOutOfActionsDialogIfOpen } from './helpers/out-of-actions';
 
 const GAME_W = 1280;
 const GAME_H = 720;
@@ -243,16 +245,21 @@ describe('MainStreet click-to-place via real pointer events (browser)', () => {
       () => scene.uiPhase === 'placing-from-hand' && scene.pendingHandIndex === 0,
       'hand card selected (placing-from-hand phase)',
     );
+    // Buying to hand spent the last action, so the out-of-actions dialog is
+    // open. Its backdrop sits above the street and swallows the synthetic
+    // pointer click, so leave it the way a player does before testing the
+    // pointer pipeline (MS-0MX4MJSEJ005JWK2).
+    await dismissOutOfActionsDialogIfOpen(scene);
 
     // ── The regression guard: a REAL pointer click on the empty slot. ──
     // Dispatches native mousedown/mouseup through the canvas so Phaser's
     // input pipeline (topOnly hit-test) decides which object receives the
     // event — the same path that was broken before the fix.
-    // Wait a beat for the renderer to flush the newly interactive slot
-    // rectangles into the camera render list; Phaser's hit test skips objects
-    // that haven't rendered yet (willRender), and under CI contention the
-    // click can otherwise land in the same frame as the street-grid rebuild.
-    await wait(120);
+    // Render a deterministic run of frames so the newly interactive slot
+    // rectangles are in the camera render list; Phaser's hit test skips objects
+    // that have not rendered yet (willRender), and a wall-clock delay cannot
+    // guarantee that any frame ran on a loaded host (MS-0MX4MJSEJ005JWK2).
+    await pumpFrames(scene.game, 6);
     const slotCenter = scene.getStreetSlotCenter(targetSlot);
     expect(scene.state.streetGrid[targetSlot]).toBeNull();
     await clickAt(slotCenter.x, slotCenter.y);
@@ -294,6 +301,10 @@ describe('MainStreet click-to-place via real pointer events (browser)', () => {
     scene.onHandBusinessCardClick(0);
     expect(scene.uiPhase).toBe('placing-from-hand');
     expect(scene.pendingHandIndex).toBe(0);
+    // The last action was spent buying to hand, so the out-of-actions dialog is
+    // open and its backdrop would swallow the synthetic click
+    // (MS-0MX4MJSEJ005JWK2).
+    await dismissOutOfActionsDialogIfOpen(scene);
     const beforeActions = scene.state.actionsRemaining;
     const beforeBanked = scene.state.bankedActions;
     scene.state.resourceBank.coins = 0;
@@ -301,7 +312,7 @@ describe('MainStreet click-to-place via real pointer events (browser)', () => {
     const transferSpy = vi.spyOn(scene, 'animateTransferFromMarket');
 
     // Real pointer click on the empty slot (same pipeline as the legal case).
-    await wait(120);
+    await pumpFrames(scene.game, 6);
     const slotCenter = scene.getStreetSlotCenter(targetSlot);
     await clickAt(slotCenter.x, slotCenter.y);
 
