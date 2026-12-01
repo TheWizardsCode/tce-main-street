@@ -11,7 +11,7 @@
  */
 import { describe, it, expect } from 'vitest';
 
-import { setupMainStreetGame, type MainStreetState } from '../../src/MainStreetState';
+import { setupMainStreetGame, seedToNumber, type MainStreetState } from '../../src/MainStreetState';
 import { createSeededRng } from '@core-engine';
 import {
   refillMarket,
@@ -35,6 +35,19 @@ import { getPreset } from '../../src/MainStreetDifficulty';
 
 function createState(seed: string): MainStreetState {
   return setupMainStreetGame({ seed });
+}
+
+/**
+ * Number of storyline incident instances removed at setup by the arc-pool
+ * selection (MS-0MWZ7C3I7005JYQO): every storyline instance is dropped from
+ * the initial incident deck except the selected openings (one each). The
+ * removed cards arrive later through the runtime successor push, so card
+ * conservation counts them separately.
+ */
+function removedStorylineInstances(state: MainStreetState): number {
+  const multiplier = getPreset(undefined).positiveIncidentMultiplier;
+  const fullDeck = createEventDeck(3, undefined, createSeededRng(seedToNumber(state.seed)), multiplier);
+  return fullDeck.filter((c) => c.storylineId).length - state.storylinePool.length;
 }
 
 /** Returns true if there are duplicate ids in the given array. */
@@ -173,7 +186,7 @@ describe('Market Refill Integration (Expanded Pool)', () => {
       const inDeck = state.decks.event.length;
       const inQueue = state.incidentDeck.length;
       const investmentEvents = state.market.cards.filter(c => c.family === 'event').length;
-      expect(inDeck + inQueue + investmentEvents).toBe(totalEventCards);
+      expect(inDeck + inQueue + investmentEvents).toBe(totalEventCards - removedStorylineInstances(state));
     });
 
     it('upgrade deck has correct count (templates x 2 copies minus market)', () => {

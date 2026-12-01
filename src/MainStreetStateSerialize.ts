@@ -20,6 +20,7 @@ import {
   CSV_CHECKSUM,
   getActiveCsvData,
   getActiveCsvChecksum,
+  getEventTemplates,
   GRID_SIZE,
   MARKET_TOTAL_SLOTS,
   loadTemplatesFromCsv,
@@ -45,6 +46,10 @@ import type {
 import type { TurnOneOffAttribution } from './MainStreetEngineTypes';
 import type { StorylineOption } from './MainStreetCardsTypes';
 import { restoreActiveLoans, restorePendingLoanOffer } from './MainStreetLoans';
+import {
+  createStorylinePoolStream,
+  selectStorylinePool,
+} from './MainStreetStorylineThreads';
 import { getSlotOwnerId } from './MainStreetAdjacencyOwner';
 import { addLog } from './MainStreetStateLog';
 import { ALLOWED_START_WEEKS, BASE_HAND_CAPACITY, deriveSeatColours } from './MainStreetStateSetup';
@@ -93,6 +98,9 @@ export function serializeMainStreetState(state: MainStreetState): MainStreetSeri
       completedBySeatId: ac.completedBySeatId ?? null,
     })),
     incidentDeck: structuredClone(state.incidentDeck),
+    // Persisted arc selection: save/load, replay and the ledger must read the
+    // same set (MS-0MWZ7C3I7005JYQO AC4).
+    storylinePool: [...state.storylinePool],
     incidentBalance: structuredClone(state.incidentBalance),
     gameResult: state.gameResult,
     endReason: state.endReason,
@@ -893,6 +901,15 @@ export function deserializeMainStreetState(saved: MainStreetSerializedState): Ma
       };
     }),
     incidentDeck: structuredClone(saved.incidentDeck),
+    // Arc selection: an explicit selection round-trips verbatim. A legacy
+    // payload (written before the field existed) re-derives it deterministically
+    // from the same numeric seed and content via the dedicated arc-pool
+    // stream, so a resumed run has a coherent pool and never crashes. The
+    // saved deck stays authoritative for such a payload — cards already
+    // shuffled in are not retroactively removed (documented default).
+    storylinePool: Array.isArray(saved.storylinePool)
+      ? saved.storylinePool.filter((id): id is string => typeof id === 'string')
+      : selectStorylinePool(getEventTemplates(), createStorylinePoolStream(saved.numericSeed)),
     incidentBalance: saved.incidentBalance
       ? structuredClone(saved.incidentBalance)
       // New-format saves always carry incidentBalance; this fallback only

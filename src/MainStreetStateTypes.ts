@@ -501,6 +501,17 @@ export interface MainStreetState {
   /** Face-down incident deck: cards are popped from the top (end of array) at end-of-turn. */
   incidentDeck: EventCard[];
   /**
+   * The run's selected storyline (arc) ids, chosen at setup from the
+   * dedicated seeded arc-pool stream (MS-0MWZ7C3I7005JYQO).
+   *
+   * Selection decides **which** town arcs the run can tell, never when: only
+   * the selected arcs' opening cards are shuffled into `incidentDeck`, so an
+   * arc still opens in whatever week its card is drawn. Persisted so
+   * save/load, replay and the ledger read the same set; empty when the content
+   * offers no selectable arc (e.g. the fixed tutorial deck).
+   */
+  storylinePool: string[];
+  /**
    * Runtime-mutable incident-draw balance: repeat-spacing window, streak
    * limit, and the recent-draw history needed to enforce them. Limits can be
    * adjusted mid-session via `setIncidentBalanceLimits`; changes affect
@@ -1040,6 +1051,13 @@ export interface MainStreetSerializedState {
   }[];
   /** Face-down incident deck at the time of save (migrated from old incidentQueue by the loader). */
   incidentDeck: EventCard[];
+  /**
+   * The run's selected storyline (arc) ids (see
+   * `MainStreetState.storylinePool`). Optional in the saved shape: absent on
+   * legacy saves, which load with a selection re-derived deterministically
+   * from `numericSeed` (MS-0MWZ7C3I7005JYQO AC4).
+   */
+  storylinePool?: string[];
   /** Incident-draw balance limits + recent-draw history (see MainStreetState). */
   incidentBalance: IncidentBalanceState;
   gameResult: GameResult;

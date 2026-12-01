@@ -402,6 +402,10 @@ export function createTutorialScenario(
     challengesCompleted: [],
     activeChallenges: [],
     incidentDeck,
+    // The tutorial deck is fixed by the scenario, so no arc is selected: the
+    // pool is empty and no storyline opening card is filtered in
+    // (MS-0MWZ7C3I7005JYQO — selection is a run-setup concern).
+    storylinePool: [],
     // Backfill the balance history from the scenario-defined deck so
     // subsequent constrained rebuilds see the actual sequence
     // (CG-0MSL0OP040043KKZ).

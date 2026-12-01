@@ -1,62 +1,62 @@
 {
   "source": "Generated from MainStreetMonteCarlo.runAllCombinations",
-  "generatedAt": "2026-10-15T10:55:45.528Z",
-  "commitSha": "4001972c26beb1295dc89ab96ea5a70e8f20e311",
+  "generatedAt": "2026-11-30T12:43:50.336Z",
+  "commitSha": "b2ced3715aebd698e3ed7eeee02365340c3752fb",
   "seeds": 200,
   "maxTurns": 60,
   "strategy": "greedy",
   "metrics": {
-    "winRate": 0.605,
-    "averageCoinsPerTurn": 346.1578509050745
+    "winRate": 0.89,
+    "averageCoinsPerTurn": 536.472312256865
   },
   "difficultyMatrix": [
     {
       "difficulty": "Easy",
-      "winRate": 0.715,
-      "averageCoinsPerTurn": 367.968427050955,
-      "medianScore": 10444
+      "winRate": 0.925,
+      "averageCoinsPerTurn": 561.0814841669769,
+      "medianScore": 11399.5
     },
     {
       "difficulty": "Medium",
-      "winRate": 0.605,
-      "averageCoinsPerTurn": 346.1578509050745,
-      "medianScore": 12477
+      "winRate": 0.89,
+      "averageCoinsPerTurn": 536.472312256865,
+      "medianScore": 13351.5
     },
     {
       "difficulty": "Hard",
-      "winRate": 0.27,
-      "averageCoinsPerTurn": 118.21305294914228,
-      "medianScore": 210
+      "winRate": 0.56,
+      "averageCoinsPerTurn": 348.6054025124451,
+      "medianScore": 15413.5
     }
   ],
   "bankingGreedy": {
     "source": "Generated from MainStreetMonteCarlo.runAllCombinations",
-    "generatedAt": "2026-10-15T10:55:45.538Z",
-    "commitSha": "4001972c26beb1295dc89ab96ea5a70e8f20e311",
+    "generatedAt": "2026-11-30T12:43:50.349Z",
+    "commitSha": "b2ced3715aebd698e3ed7eeee02365340c3752fb",
     "strategy": "banking-greedy",
     "note": "Additive regression snapshot for BankingGreedyStrategy (CG-0MT3JMGA60091J8W AC5). Recorded on the same 200-seed / 60-turn canonical profile as the greedy block above; the greedy block is unchanged and is never replaced by this variant. Drift is reported, never silently accepted — see the drift-report workflow in tests/main-street/monte-carlo-guardrails.test.ts and docs/dev/balance-guardrail-recommendations.md.",
     "metrics": {
-      "winRate": 0.56,
-      "averageCoinsPerTurn": 268.17158741561457
+      "winRate": 0.895,
+      "averageCoinsPerTurn": 470.3285661317142
     },
     "difficultyMatrix": [
       {
         "difficulty": "Easy",
-        "winRate": 0.735,
-        "averageCoinsPerTurn": 365.072497559544,
-        "medianScore": 10422.5
+        "winRate": 0.94,
+        "averageCoinsPerTurn": 544.1497516980567,
+        "medianScore": 11337.5
       },
       {
         "difficulty": "Medium",
-        "winRate": 0.56,
-        "averageCoinsPerTurn": 268.17158741561457,
-        "medianScore": 12057
+        "winRate": 0.895,
+        "averageCoinsPerTurn": 470.3285661317142,
+        "medianScore": 13394.5
       },
       {
         "difficulty": "Hard",
-        "winRate": 0.28,
-        "averageCoinsPerTurn": 106.9701756155012,
-        "medianScore": 210
+        "winRate": 0.655,
+        "averageCoinsPerTurn": 351.9442298870265,
+        "medianScore": 15798.5
       }
     ]
   }

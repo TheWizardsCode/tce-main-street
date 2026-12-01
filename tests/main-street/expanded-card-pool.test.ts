@@ -24,7 +24,7 @@ import {
 } from '../../src/MainStreetCards';
 import { getPreset } from '../../src/MainStreetDifficulty';
 import { computeSynergyBonus, computeBusinessIncome } from '../../src/MainStreetAdjacency';
-import { setupMainStreetGame } from '../../src/MainStreetState';
+import { setupMainStreetGame, seedToNumber, type MainStreetState } from '../../src/MainStreetState';
 import { GRID_SIZE } from '../../src/MainStreetCards';
 
 // ── Helpers ─────────────────────────────────────────────────
@@ -54,6 +54,19 @@ const _rng = createSeededRng(42);
 const businessDeck = createBusinessDeck(1); // 1 copy = template count
 const eventDeck = createEventDeck(1, undefined, _rng, 1); // template-only view
 const upgradeDeck = createUpgradeDeck(1);
+
+/**
+ * Number of storyline incident instances removed at setup by the arc-pool
+ * selection (MS-0MWZ7C3I7005JYQO): every storyline instance is dropped from
+ * the initial incident deck except the selected openings (one each). The
+ * removed cards arrive later through the runtime successor push, so card
+ * conservation counts them separately.
+ */
+function removedStorylineInstances(state: MainStreetState): number {
+  const multiplier = getPreset(undefined).positiveIncidentMultiplier;
+  const fullDeck = createEventDeck(3, undefined, createSeededRng(seedToNumber(state.seed)), multiplier);
+  return fullDeck.filter((c) => c.storylineId).length - state.storylinePool.length;
+}
 
 // ── Template Completeness ───────────────────────────────────
 
@@ -603,7 +616,7 @@ describe('Expanded Card Pool: Seeded Deck Resolution', () => {
       + state.incidentDeck.length
       + (state.hand ?? []).filter(c => c.family === 'event').length;
     const multiplier = getPreset(undefined).positiveIncidentMultiplier;
-    expect(eventTotal).toBe(createEventDeck(3, undefined, _rng, multiplier).length);
+    expect(eventTotal).toBe(createEventDeck(3, undefined, _rng, multiplier).length - removedStorylineInstances(state));
 
     const upgTotal = state.market.cards.filter(c => c.family === 'upgrade').length
       + state.decks.upgrade.length;

@@ -34,19 +34,19 @@ describe('loan headless determinism baseline (pre-loan golden record)', () => {
     expect(aggregates.wins).toBe(0);
     expect(aggregates.losses).toBe(5);
     expect(aggregates.bankruptcies).toBe(5);
-    expect(aggregates.meanTurns).toBeCloseTo(9.6, 6);
-    expect(aggregates.meanFinalScore).toBeCloseTo(289.2, 6);
+    expect(aggregates.meanTurns).toBeCloseTo(22.4, 6);
+    expect(aggregates.meanFinalScore).toBeCloseTo(790.6, 6);
   });
 
   it(`Monte Carlo batch runner (${LOAN_HEADLESS_BASELINE_STRATEGY}) matches the recorded baseline`, () => {
     const aggregates = runMonteCarloHeadlessBaseline();
 
     expect(aggregates.gamesPlayed).toBe(5);
-    expect(aggregates.wins).toBe(1);
-    expect(aggregates.losses).toBe(4);
-    expect(aggregates.bankruptcies).toBe(4);
-    expect(aggregates.meanTurns).toBeCloseTo(9, 6);
-    expect(aggregates.meanFinalScore).toBeCloseTo(3328.6, 6);
+    expect(aggregates.wins).toBe(3);
+    expect(aggregates.losses).toBe(2);
+    expect(aggregates.bankruptcies).toBe(2);
+    expect(aggregates.meanTurns).toBeCloseTo(16.2, 6);
+    expect(aggregates.meanFinalScore).toBeCloseTo(7758.4, 6);
   });
 
   it('reproduces the same plain-loop results from a fresh state (seed determinism)', () => {

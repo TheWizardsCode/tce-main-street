@@ -593,11 +593,11 @@ describe('Per-owner closing income on TurnResult (MS-0MUYFX56M006RVIZ contract)'
     // Pin that precondition on an identically-built fixture so the assertions
     // below cannot silently pass on the non-paused path. Re-picked after the
     // Investor staff card was added (MS-0MTISBYLS009936W).
-    const pausedState = compState('scan-choice-x-4', 2);
+    const pausedState = compState('scan-choice-x-26', 2);
     driveToClosing(pausedState);
     expect(resolveCompetitiveClosingPhases(pausedState).choicePending).toBe(true);
 
-    const state = compState('scan-choice-x-4', 2);
+    const state = compState('scan-choice-x-26', 2);
     driveToClosing(state);
     const result = runCompetitiveClosing(state);
     expect(result).not.toBeNull();

@@ -42,6 +42,30 @@ const DEFAULT_UPGRADE_COPIES = 2;
 
 // ── Helpers ─────────────────────────────────────────────────
 
+/**
+ * Number of storyline incident instances removed at setup by the arc-pool
+ * selection (MS-0MWZ7C3I7005JYQO): every storyline instance is dropped from
+ * the initial incident deck except the selected openings (one each). The
+ * removed cards arrive later through the runtime successor push, so card
+ * conservation counts them separately.
+ *
+ * Storyline copies are seed-dependent (two restaurant cards are
+ * positive-weighted), so the full deck is reconstructed with the state's own
+ * numeric seed rather than a fixed probe seed.
+ */
+function removedStorylineInstances(state: MainStreetState): number {
+  const multiplier = (state.config && 'positiveIncidentMultiplier' in state.config)
+    ? state.config.positiveIncidentMultiplier
+    : 1;
+  const fullDeck = createEventDeck(
+    DEFAULT_EVENT_COPIES,
+    undefined,
+    createSeededRng(seedToNumber(state.seed)),
+    multiplier,
+  );
+  return fullDeck.filter((c) => c.storylineId).length - state.storylinePool.length;
+}
+
 function createTestState(seed: string = 'test42'): MainStreetState {
   return setupMainStreetGame({ seed });
 }
@@ -171,7 +195,10 @@ describe('MainStreetState', () => {
       const multiplier = (state.config && 'positiveIncidentMultiplier' in state.config)
         ? state.config.positiveIncidentMultiplier
         : 1;
-      expect(eventAccountedFor).toBe(createEventDeck(DEFAULT_EVENT_COPIES, undefined, createSeededRng(42), multiplier).length);
+      expect(eventAccountedFor).toBe(
+        createEventDeck(DEFAULT_EVENT_COPIES, undefined, createSeededRng(42), multiplier).length
+        - removedStorylineInstances(state),
+      );
       // Upgrade: total - upgrades in investments row = remaining
       const upgradesInMarket = state.market.cards.filter(c => c.family === 'upgrade').length;
       expect(state.decks.upgrade.length).toBe(totalUpgrade - upgradesInMarket);
@@ -337,7 +364,10 @@ describe('MainStreetState', () => {
       const multiplier = (state.config && 'positiveIncidentMultiplier' in state.config)
         ? state.config.positiveIncidentMultiplier
         : 1;
-      expect(total).toBe(createEventDeck(DEFAULT_EVENT_COPIES, undefined, createSeededRng(42), multiplier).length);
+      expect(total).toBe(
+        createEventDeck(DEFAULT_EVENT_COPIES, undefined, createSeededRng(42), multiplier).length
+        - removedStorylineInstances(state),
+      );
     });
 
     it('should have all market + deck cards equal total deck size (upgrade)', () => {

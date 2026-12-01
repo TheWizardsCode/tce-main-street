@@ -323,8 +323,8 @@ describe('Civic Threads acceptance — green spine (already-shipped seams)', () 
 
 const POOL_SEEDS = ['tc-pool-1', 'tc-pool-2', 'tc-pool-3', 'tc-pool-4'] as const;
 
-describe('AC1 — seeded arc supply (red until MS-0MWZ7C3I7005JYQO)', () => {
-  it.fails(
+describe('AC1 — seeded arc supply (MS-0MWZ7C3I7005JYQO)', () => {
+  it(
     'AC1 (pool): setup selects 2–3 storylines into state.storylinePool',
     () => {
       const state = setupMainStreetGame({ seed: 'tc-pool-size' });
@@ -335,7 +335,7 @@ describe('AC1 — seeded arc supply (red until MS-0MWZ7C3I7005JYQO)', () => {
     },
   );
 
-  it.fails(
+  it(
     'AC1 (pool): across seeds, selected arc sets overlap but are not identical',
     () => {
       const selections = POOL_SEEDS.map((seed) => {
@@ -352,7 +352,7 @@ describe('AC1 — seeded arc supply (red until MS-0MWZ7C3I7005JYQO)', () => {
     },
   );
 
-  it.fails(
+  it(
     'AC1 (pool): the same seed reproduces its selection exactly',
     () => {
       const a = poolOf(setupMainStreetGame({ seed: 'tc-pool-repro' }));

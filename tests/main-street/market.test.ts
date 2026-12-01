@@ -687,8 +687,11 @@ describe('MainStreetMarket', () => {
         ...state.decks.event.map(e => e.id.replace(/-\d+$/, '')),
         ...state.incidentDeck.map(e => e.id.replace(/-\d+$/, '')),
       ]);
-      // 71 = 56 baseline + 8 chain-event templates (CG-0MTT7FC7A000AA58) + 7 Irish-holiday (CG-0MTT0K9RX0004QTE).
-      expect(uniqueTemplateIds.size).toBe(71);
+      // 63 = 71 event templates − the 8 storyline cards the arc-pool
+      // selection (MS-0MWZ7C3I7005JYQO) no longer pre-loads: 11 storyline
+      // templates minus the 3 selected openings, whose escalated beats and
+      // unselected openings arrive through the runtime successor push instead.
+      expect(uniqueTemplateIds.size).toBe(63);
     });
   });
 });
