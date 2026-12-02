@@ -2,14 +2,14 @@
   "timeoutPerCommand": 3600,
   "suiteCommands": [
     "npm --silent test",
-    "npx vitest run --project browser tests/main-street/MainStreetScene.browser.test.ts",
-    "npx vitest run --project browser tests/e2e/main-street-no-console-errors.browser.test.ts",
-    "npx vitest run --project browser tests/main-street/MainStreetContextMenu.browser.test.ts"
+    "npx tsx core/scripts/vitest-run-with-retry.ts --project browser --timeout-ms 2400000 tests/main-street/MainStreetScene.browser.test.ts",
+    "npx tsx core/scripts/vitest-run-with-retry.ts --project browser --timeout-ms 2400000 tests/e2e/main-street-no-console-errors.browser.test.ts",
+    "npx tsx core/scripts/vitest-run-with-retry.ts --project browser --timeout-ms 2400000 tests/main-street/MainStreetContextMenu.browser.test.ts"
   ],
   "groups": {
     "hand-bottom-anchor-browser": {
       "commands": [
-        "npx vitest run --project browser tests/main-street/hand-bottom-anchor.browser.test.ts"
+        "npx tsx core/scripts/vitest-run-with-retry.ts --project browser --timeout-ms 2400000 tests/main-street/hand-bottom-anchor.browser.test.ts"
       ],
       "paths": [
         "tests/main-street/hand-bottom-anchor.browser.test.ts",
@@ -20,7 +20,7 @@
     },
     "tutorial-browser": {
       "commands": [
-        "npx vitest run --project browser tests/main-street/TutorialOverlayHighlights.browser.test.ts tests/main-street/TutorialOverlayManager.browser.test.ts tests/e2e/main-street-tutorial-e2e-part4.browser.test.ts tests/e2e/main-street-tutorial-e2e-part5.browser.test.ts tests/e2e/main-street-tutorial-e2e-part6.browser.test.ts"
+        "npx tsx core/scripts/vitest-run-with-retry.ts --project browser --timeout-ms 2400000 tests/main-street/TutorialOverlayHighlights.browser.test.ts tests/main-street/TutorialOverlayManager.browser.test.ts tests/e2e/main-street-tutorial-e2e-part4.browser.test.ts tests/e2e/main-street-tutorial-e2e-part5.browser.test.ts tests/e2e/main-street-tutorial-e2e-part6.browser.test.ts"
       ],
       "paths": [
         "tests/e2e/main-street-tutorial-e2e-part4.browser.test.ts",
@@ -32,7 +32,7 @@
     },
     "main-street-hud-count": {
       "commands": [
-        "npx vitest run --project browser tests/main-street/hud-total-counting-live.browser.test.ts"
+        "npx tsx core/scripts/vitest-run-with-retry.ts --project browser --timeout-ms 2400000 tests/main-street/hud-total-counting-live.browser.test.ts"
       ],
       "paths": [
         "tests/main-street/hud-total-counting-live.browser.test.ts",
@@ -41,7 +41,7 @@
     },
     "deselect-toggle-browser": {
       "commands": [
-        "npx vitest run --project browser tests/main-street/card-deselect.browser.test.ts tests/main-street/hint-removal.browser.test.ts tests/main-street/composite-click.browser.test.ts tests/main-street/upgrade-hand-flow.browser.test.ts tests/main-street/event-card-select-then-act.browser.test.ts tests/main-street/discard-from-hand.browser.test.ts tests/main-street/hand-outlines.browser.test.ts"
+        "npx tsx core/scripts/vitest-run-with-retry.ts --project browser --timeout-ms 2400000 tests/main-street/card-deselect.browser.test.ts tests/main-street/hint-removal.browser.test.ts tests/main-street/composite-click.browser.test.ts tests/main-street/upgrade-hand-flow.browser.test.ts tests/main-street/event-card-select-then-act.browser.test.ts tests/main-street/discard-from-hand.browser.test.ts tests/main-street/hand-outlines.browser.test.ts"
       ],
       "paths": [
         "tests/main-street/card-deselect.browser.test.ts",
@@ -56,7 +56,7 @@
     "hand-drag-post-refresh": {
       "commands": [
         "npx vitest run --project unit tests/main-street/hand-drag-drop.test.ts",
-        "npx vitest run --project browser tests/main-street/hand-drag-post-refresh.browser.test.ts"
+        "npx tsx core/scripts/vitest-run-with-retry.ts --project browser --timeout-ms 2400000 tests/main-street/hand-drag-post-refresh.browser.test.ts"
       ],
       "paths": [
         "tests/main-street/hand-drag-drop.test.ts",
@@ -66,7 +66,7 @@
     "upgrade-drag-browser": {
       "commands": [
         "npx vitest run --project unit tests/main-street/upgrade-drag-pricing.test.ts tests/main-street/upgrade-action-economy.test.ts tests/main-street/financial-advisor-upgrade-discount.test.ts tests/main-street/drag.test.ts",
-        "npx vitest run --project browser tests/main-street/upgrade-drag-drop.browser.test.ts"
+        "npx tsx core/scripts/vitest-run-with-retry.ts --project browser --timeout-ms 2400000 tests/main-street/upgrade-drag-drop.browser.test.ts"
       ],
       "paths": [
         "src/scenes/MainStreetTurnControllerDragDrop.ts",
@@ -84,7 +84,7 @@
     "main-street-overlay-dialogs": {
       "commands": [
         "npx vitest run --project unit tests/main-street/MainStreetLoanOverlay.test.ts tests/main-street/turn-summary-gate.test.ts tests/main-street/activity-log-deferred-rendering.test.ts tests/main-street/income-collection-cap.test.ts tests/main-street/game-over-summary.test.ts tests/main-street/game-over-summary-acceptance.test.ts tests/main-street/competitive-closing-presentation.test.ts tests/main-street/piggyback-human-prompt.test.ts tests/main-street/challenge-game-over-per-seat.test.ts tests/main-street/turn-summary-bank-loan.test.ts tests/main-street/stats-chart.test.ts tests/main-street/game-over-overlay.test.ts tests/main-street/competitive-game-over-stats.test.ts tests/main-street/end-of-game-stats-acceptance.test.ts tests/main-street/loan-payoff-turn-flow.test.ts tests/main-street/manage-card-dialog.test.ts",
-        "npx vitest run --project browser tests/main-street/turn-summary-dialog.browser.test.ts tests/main-street/turn-summary-bank-loan.browser.test.ts tests/main-street/MainStreetLoanOverlay.browser.test.ts tests/main-street/MainStreetLoanPayoff.browser.test.ts tests/main-street/stats-chart.browser.test.ts tests/main-street/game-over-stats-column.browser.test.ts tests/main-street/MainStreetOutOfActionsDialog.browser.test.ts tests/main-street/company-roster.browser.test.ts tests/main-street/manage-card-dialog.browser.test.ts"
+        "npx tsx core/scripts/vitest-run-with-retry.ts --project browser --timeout-ms 2400000 tests/main-street/turn-summary-dialog.browser.test.ts tests/main-street/turn-summary-bank-loan.browser.test.ts tests/main-street/MainStreetLoanOverlay.browser.test.ts tests/main-street/MainStreetLoanPayoff.browser.test.ts tests/main-street/stats-chart.browser.test.ts tests/main-street/game-over-stats-column.browser.test.ts tests/main-street/MainStreetOutOfActionsDialog.browser.test.ts tests/main-street/company-roster.browser.test.ts tests/main-street/manage-card-dialog.browser.test.ts"
       ],
       "paths": [
         "src/scenes/MainStreetOverlayContent.ts",
@@ -122,7 +122,7 @@
     },
     "hand-panel-browser": {
       "commands": [
-        "npx vitest run --project browser tests/main-street/hand-panel.browser.test.ts tests/main-street/hud-strip-layout.browser.test.ts tests/main-street/panel-opacity.browser.test.ts"
+        "npx tsx core/scripts/vitest-run-with-retry.ts --project browser --timeout-ms 2400000 tests/main-street/hand-panel.browser.test.ts tests/main-street/hud-strip-layout.browser.test.ts tests/main-street/panel-opacity.browser.test.ts"
       ],
       "paths": [
         "tests/main-street/hand-panel.browser.test.ts",
@@ -133,7 +133,7 @@
     },
     "pedestrians-scene-visibility-browser": {
       "commands": [
-        "npx vitest run --project browser tests/main-street/pedestrians-scene-visibility.browser.test.ts tests/main-street/pedestrians-scene-behaviour.browser.test.ts"
+        "npx tsx core/scripts/vitest-run-with-retry.ts --project browser --timeout-ms 2400000 tests/main-street/pedestrians-scene-visibility.browser.test.ts tests/main-street/pedestrians-scene-behaviour.browser.test.ts"
       ],
       "paths": [
         "tests/main-street/pedestrians-scene-visibility.browser.test.ts",
@@ -148,7 +148,7 @@
     },
     "loan-hud-browser": {
       "commands": [
-        "npx vitest run --project browser tests/main-street/MainStreetLoanHud.browser.test.ts tests/main-street/MainStreet-hud-week.browser.test.ts tests/main-street/MainStreetLayoutAnchors.browser.test.ts"
+        "npx tsx core/scripts/vitest-run-with-retry.ts --project browser --timeout-ms 2400000 tests/main-street/MainStreetLoanHud.browser.test.ts tests/main-street/MainStreet-hud-week.browser.test.ts tests/main-street/MainStreetLayoutAnchors.browser.test.ts"
       ],
       "paths": [
         "tests/main-street/MainStreetLoanHud.browser.test.ts",
@@ -163,7 +163,7 @@
     },
     "help-settings-panels-browser": {
       "commands": [
-        "npx vitest run --project browser tests/main-street/HelpSettingsButtons.browser.test.ts tests/main-street/HelpPanelLayering.browser.test.ts"
+        "npx tsx core/scripts/vitest-run-with-retry.ts --project browser --timeout-ms 2400000 tests/main-street/HelpSettingsButtons.browser.test.ts tests/main-street/HelpPanelLayering.browser.test.ts"
       ],
       "paths": [
         "tests/main-street/HelpSettingsButtons.browser.test.ts",
@@ -177,7 +177,7 @@
     },
     "event-choice-dialogs-browser": {
       "commands": [
-        "npx vitest run --project browser tests/main-street/event-choice-dialog.browser.test.ts tests/main-street/event-choice-dialog-slice.browser.test.ts"
+        "npx tsx core/scripts/vitest-run-with-retry.ts --project browser --timeout-ms 2400000 tests/main-street/event-choice-dialog.browser.test.ts tests/main-street/event-choice-dialog-slice.browser.test.ts"
       ],
       "paths": [
         "tests/main-street/event-choice-dialog.browser.test.ts",
@@ -188,7 +188,7 @@
     },
     "webgl-clipping-browser": {
       "commands": [
-        "npx vitest run --project browser tests/main-street/webgl-renderer-clipping.browser.test.ts"
+        "npx tsx core/scripts/vitest-run-with-retry.ts --project browser --timeout-ms 2400000 tests/main-street/webgl-renderer-clipping.browser.test.ts"
       ],
       "paths": [
         "tests/main-street/webgl-renderer-clipping.browser.test.ts",
@@ -201,7 +201,7 @@
     "main-street-renderer-hud-layout": {
       "commands": [
         "npx vitest run --project unit tests/main-street/staff-pile-renderer.test.ts tests/main-street/staff-pile.test.ts tests/main-street/hud-tooltips.test.ts tests/main-street/ongoing-cost-tooltips.test.ts tests/main-street/staff-skill-tooltip.test.ts tests/main-street/sold-card-tooltip.test.ts tests/main-street/card-currency-formatting.test.ts tests/main-street/staff-underlay-formatting.test.ts tests/main-street/staff-skill-buffs.test.ts tests/main-street/staff-skill-buff-wiring.test.ts tests/main-street/staff-skill-scope-gate.test.ts tests/main-street/tutorial-layout-resolution.test.ts tests/main-street/layout-adapter.test.ts tests/main-street/hud-anchor-source-contract.test.ts tests/main-street/screen-layout-mapping.test.ts",
-        "npx vitest run --project browser tests/main-street/staff-underlay-rendering.browser.test.ts tests/main-street/MainStreetLayoutAnchors.browser.test.ts"
+        "npx tsx core/scripts/vitest-run-with-retry.ts --project browser --timeout-ms 2400000 tests/main-street/staff-underlay-rendering.browser.test.ts tests/main-street/MainStreetLayoutAnchors.browser.test.ts"
       ],
       "paths": [
         "src/scenes/MainStreetRendererStaffPile.ts",
@@ -219,7 +219,7 @@
     "competitive-turn-summary": {
       "commands": [
         "npx vitest run --project unit tests/main-street/competitive-turn-ledger.test.ts tests/main-street/turn-summary-competitive-model.test.ts tests/main-street/competitive-turn-summary-gate.test.ts tests/main-street/turn-summary-gate.test.ts tests/main-street/turn-summary-model.test.ts tests/main-street/turn-summary-pl-model.test.ts tests/main-street/competitive-closing-presentation.test.ts tests/main-street/turn-summary-gate-docs.test.ts tests/main-street/turn-summary-bank-loan-docs.test.ts tests/main-street/competitive-loan-descriptor.test.ts tests/main-street/competitive-loan-active-obligation.test.ts tests/main-street/competitive-loan-disabled-states.test.ts tests/tooling/test-config-timeout-guard.test.ts tests/main-street/turn-summary-pl-docs.test.ts",
-        "npx vitest run --project browser tests/main-street/turn-summary-competitive.browser.test.ts tests/main-street/turn-summary-dialog.browser.test.ts tests/main-street/turn-summary-bank-loan.browser.test.ts tests/main-street/competitive-loan-active-obligation.browser.test.ts tests/main-street/competitive-loan-disabled-states.browser.test.ts tests/main-street/turn-summary-pl-overlay.browser.test.ts"
+        "npx tsx core/scripts/vitest-run-with-retry.ts --project browser --timeout-ms 2400000 tests/main-street/turn-summary-competitive.browser.test.ts tests/main-street/turn-summary-dialog.browser.test.ts tests/main-street/turn-summary-bank-loan.browser.test.ts tests/main-street/competitive-loan-active-obligation.browser.test.ts tests/main-street/competitive-loan-disabled-states.browser.test.ts tests/main-street/turn-summary-pl-overlay.browser.test.ts"
       ],
       "paths": [
         "src/MainStreetEngineCompetitiveTurn.ts",

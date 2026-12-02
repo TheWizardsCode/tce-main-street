@@ -39,16 +39,26 @@ export const REQUIRED_HEADROOM_RATIO = 0.26;
  */
 export const MINIMUM_TIMEOUT_PER_COMMAND_SECONDS = 3600;
 
+/** The retry runner every browser stage must execute (RISE-0MX60G67X003SDYN). */
+export const BROWSER_RUNNER_INVOCATION =
+  'core/scripts/vitest-run-with-retry.ts';
+
 /**
  * The full suite this repo declares, pinned so a config edit cannot quietly
  * shrink it: four commands covering the Node unit/unit-cli suites plus the
  * three browser entry points.
+ *
+ * Every browser entry point routes through the retry runner with an explicit
+ * inner wall-clock bound, so a dropped browser socket is retried once instead
+ * of reddening an otherwise-green tree (RISE-0MX60G67X003SDYN). The bound is
+ * 2400 s: the recorded soak envelope is 129-137 s per browser file and the
+ * largest group runs nine, which stays below `timeoutPerCommand` 3600 s.
  */
 export const EXPECTED_SUITE_COMMANDS = [
   'npm --silent test',
-  'npx vitest run --project browser tests/main-street/MainStreetScene.browser.test.ts',
-  'npx vitest run --project browser tests/e2e/main-street-no-console-errors.browser.test.ts',
-  'npx vitest run --project browser tests/main-street/MainStreetContextMenu.browser.test.ts',
+  'npx tsx core/scripts/vitest-run-with-retry.ts --project browser --timeout-ms 2400000 tests/main-street/MainStreetScene.browser.test.ts',
+  'npx tsx core/scripts/vitest-run-with-retry.ts --project browser --timeout-ms 2400000 tests/e2e/main-street-no-console-errors.browser.test.ts',
+  'npx tsx core/scripts/vitest-run-with-retry.ts --project browser --timeout-ms 2400000 tests/main-street/MainStreetContextMenu.browser.test.ts',
 ] as const;
 
 /**
