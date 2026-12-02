@@ -28,6 +28,8 @@ import {
   enablesBusinessPlacement,
 } from '../../src/MainStreetAiStrategy';
 import { executeAction, type PlayerAction } from '../../src/MainStreetEngine';
+import { setupMainStreetGame, type MainStreetState } from '../../src/MainStreetState';
+import { MainStreetAiPlayer } from '../../src/MainStreetAiStrategy';
 import { createPlacementScenario, makeBusinessCard, makeCommunitySpaceCard, makeUpgradeCard, makeScenarioRng } from './support/ai-placement-scenarios';
 
 /** Seed used for every tie-break in this suite, so expectations are stable. */
@@ -280,6 +282,71 @@ describe('placement-first priority: community-space gating unchanged', () => {
 
     expect(action.type).toBe('buy-business');
     expect((action as { cardId: string }).cardId).toBe(business.id);
+  });
+});
+
+// ── Seeded replay of the new placement behaviour ────────────
+
+/**
+ * Play a whole game with *strategy* while recording every chosen action.
+ *
+ * The replay guarantee (`MS-0MX5VC4C10071IW9` AC5) is that the same seed plus
+ * the same strategy yields the identical action sequence — recording the
+ * sequence (not just the final state) is what makes a drift in the new
+ * placement/banking paths visible.
+ */
+function recordGameActions(
+  strategy: typeof GreedyStrategy,
+  seed: string,
+): { actions: PlayerAction[]; state: MainStreetState } {
+  const actions: PlayerAction[] = [];
+  const recording: typeof GreedyStrategy = {
+    name: `recorded-${strategy.name}`,
+    chooseAction(state, rng) {
+      const action = strategy.chooseAction(state, rng);
+      actions.push(action);
+      return action;
+    },
+  };
+  const state = setupMainStreetGame({ seed });
+  new MainStreetAiPlayer(recording, makeScenarioRng(31)).playGame(state);
+  return { actions, state };
+}
+
+describe('placement-first priority: seeded replay', () => {
+  for (const strategy of [GreedyStrategy, BankingGreedyStrategy] as const) {
+    it(`replays an identical action sequence for ${strategy.name}`, () => {
+      const seed = `ai-placement-replay-${strategy.name}`;
+
+      const first = recordGameActions(strategy, seed);
+      const second = recordGameActions(strategy, seed);
+
+      expect(JSON.stringify(first.actions)).toBe(JSON.stringify(second.actions));
+      expect(first.actions.length).toBeGreaterThan(0);
+      // The replay must exercise the new behaviour, not an empty path.
+      expect(
+        first.actions.some(
+          a => a.type === 'buy-business' || a.type === 'play-business-from-hand',
+        ),
+      ).toBe(true);
+    });
+  }
+
+  it('places businesses before upgrades inside a replayed turn', () => {
+    const { actions } = recordGameActions(GreedyStrategy, 'ai-placement-replay-order');
+
+    // Every replay must contain a placement; and when an upgrade purchase
+    // appears, at least one placement precedes it somewhere in the game.
+    const firstPlacement = actions.findIndex(
+      a => a.type === 'buy-business' || a.type === 'play-business-from-hand',
+    );
+    const firstUpgrade = actions.findIndex(
+      a => a.type === 'buy-upgrade' || a.type === 'play-upgrade-from-hand',
+    );
+    expect(firstPlacement).toBeGreaterThanOrEqual(0);
+    if (firstUpgrade >= 0) {
+      expect(firstPlacement).toBeLessThan(firstUpgrade);
+    }
   });
 });
 

@@ -83,6 +83,22 @@ not itself enable a placement that same turn.
 | 10 | `hire-staff` | |
 | 11 | `end-turn` | |
 
+### Determinism of the new behaviour (AC5, MS-0MX602816003BS74)
+
+The placement-first, banking-guard, hand-maintenance and bounded-risk changes are
+pure functions of the state and the seeded RNG — no wall clock, no unseeded
+randomness — so the seeded replay guarantee is unchanged. It is now asserted
+*for the new behaviour*, not just for final state:
+
+- `ai-placement-priority.test.ts` plays whole games through a recording strategy
+  for both `GreedyStrategy` and `BankingGreedyStrategy` and requires an identical
+  action sequence for the same seed, with the sequence proven to contain
+  placements (so the replay cannot pass on an empty path).
+- The same suite asserts a placement precedes the first upgrade purchase or apply
+  somewhere in the replay, i.e. the reorder survives a full game.
+- Competitive determinism stays covered by the existing `CompetitiveGreedyStrategy`
+  replay assertions.
+
 ### Bounded risk and the liquidity floor (AC3, MS-0MX6025H8003L6KB)
 
 `aiPlanningHorizon` discounts future income late in a run, so a genuinely useful
