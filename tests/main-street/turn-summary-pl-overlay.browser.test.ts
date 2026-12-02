@@ -1013,6 +1013,36 @@ describe('Turn Summary — Summary tab (MS-0MWBWRITL0089GGJ, browser)', () => {
     overlayText(s, '[ Next Turn ]')!.emit('pointerdown');
   }, 30_000);
 
+  // MS-0MX5V3SFW0041GK0: the resolved incident's authored description is shown
+  // beside its name and impact in the Events section and on the per-player tab.
+  it('shows the incident name, description and impact in the Events section and per-player Incident row', async () => {
+    game = await bootGame();
+    const s = game.scene.getScene('MainStreetScene') as SceneWithHud;
+    const state = singlePlayerState();
+    const description = 'Lose 45% of your banked coins.';
+    const summary = buildTurnSummary(state, {
+      turnLedger: makeLedger(),
+      incident: { name: 'Test Incident', effect: description } as EventCard,
+    })!;
+    expect(summary).not.toBeNull();
+
+    s.state = state;
+    s.showTurnSummaryDialog(summary, () => {}, buildTurnSummaryLoanDescriptor(s.state));
+
+    // Events section: name + impact (existing) and the description beneath it.
+    expect(overlayText(s, 'Test Incident: You -40 coins / -2 rep')).toBeDefined();
+    expect(overlayText(s, description)).toBeDefined();
+
+    // Per-player tab: the Incident row keeps its impact and now shows the
+    // description; the supplementary context line still names the incident.
+    overlayText(s, '[ You ]')!.emit('pointerdown');
+    expect(overlayText(s, 'Incident: Coins -40, Rep -2')).toBeDefined();
+    expect(overlayText(s, description)).toBeDefined();
+    expect(overlayText(s, 'Incident drawn: Test Incident')).toBeDefined();
+
+    overlayText(s, '[ Next Turn ]')!.emit('pointerdown');
+  }, 30_000);
+
   it('renders every seat on the Summary tab in competitive play', async () => {
     game = await bootGame();
     const s = game.scene.getScene('MainStreetScene') as SceneWithHud;

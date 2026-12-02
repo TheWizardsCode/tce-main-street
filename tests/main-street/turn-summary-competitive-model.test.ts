@@ -486,4 +486,20 @@ describe('buildCompetitiveTurnSummary — net change, closing balances and incid
       .not.toThrow();
     expect(buildCompetitiveTurnSummary(twoSeatState(), summaryInput(undefined))).toBeNull();
   });
+
+  // MS-0MX5V3SFW0041GK0: the competitive model carries the resolved incident's
+  // authored description so each seat's tab can show it alongside the figures.
+  it('carries the resolved incident description (absent-safe)', () => {
+    const withIncident = buildCompetitiveTurnSummary(twoSeatState(), {
+      playerRoundLedger: makeLedger(),
+      incident: {
+        name: 'Bin Strike',
+        effect: 'Lose 45% of your banked coins.',
+      } as EventCard,
+    })!;
+    expect(withIncident.incidentDescription).toBe('Lose 45% of your banked coins.');
+
+    const withoutIncident = buildCompetitiveTurnSummary(twoSeatState(), summaryInput(makeLedger()))!;
+    expect(withoutIncident.incidentDescription).toBeNull();
+  });
 });

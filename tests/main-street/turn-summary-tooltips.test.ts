@@ -498,6 +498,38 @@ describe('ledger tooltip content (MS-0MW7QQ5BX002KGS0)', () => {
     expect(tooltip).toContain('Rep -1');
   });
 
+  // MS-0MX5V3SFW0041GK0: the tooltip carries the resolved incident's authored
+  // description (its `effect` prose) alongside the name and effect.
+  it('the incident tooltip includes the resolved incident description', () => {
+    const projection = buildPLProjection(tooltipState(), plInput(tooltipLedger()));
+    const tooltip = buildIncidentLineTooltip(
+      projection!.incident,
+      'Flu Outbreak',
+      'Lose 45% of your banked coins.',
+    );
+    expect(tooltip).toContain('Effect: Lose 45% of your banked coins.');
+  });
+
+  it('the incident tooltip omits the description when it is absent (absent-safe)', () => {
+    const projection = buildPLProjection(tooltipState(), plInput(tooltipLedger()));
+    const tooltip = buildIncidentLineTooltip(projection!.incident, 'Flu Outbreak');
+    expect(tooltip).not.toContain('Effect:');
+  });
+
+  // The competitive ledger omits the incident name but now carries the
+  // description; the tooltip must still show it rather than a "no incident" note.
+  it('the incident tooltip shows the description when the name is unknown (competitive)', () => {
+    const projection = buildPLProjection(tooltipState(), plInput(tooltipLedger()));
+    const tooltip = buildIncidentLineTooltip(
+      projection!.incident,
+      null,
+      'Lose 45% of your banked coins.',
+    );
+    expect(tooltip).toContain('Effect: Lose 45% of your banked coins.');
+    expect(tooltip).toContain('Coins -20');
+    expect(tooltip).not.toContain('No incident was resolved');
+  });
+
   it('the incident tooltip explains when no incident was resolved', () => {
     const projection = buildPLProjection(tooltipState(), plInput(tooltipLedger()));
     const tooltip = buildIncidentLineTooltip(projection!.incident, null);

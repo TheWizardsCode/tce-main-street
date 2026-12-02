@@ -1757,8 +1757,9 @@ hired" member.
     coins).
   - **Ongoing expenses per category** — staff / community / business, plus
     `expensesTotal` (signed: zero or negative).
-  - **Incident and one-off deltas** — the resolved incident name plus its
-    coin/reputation delta, and the non-recurring (market / event-play /
+  - **Incident and one-off deltas** — the resolved incident name, its
+    description (the card's authored `effect` prose, MS-0MX5V3SFW0041GK0) and
+    its coin/reputation delta, and the non-recurring (market / event-play /
     other) coin/reputation delta.
   - **Net change** — coin / reputation / score for the day.
   - **Closing balances** — coin / reputation / score, derived as
@@ -1819,8 +1820,8 @@ hired" member.
     (`netCoinChange - income - expenses - incident`) with no per-source
     breakdown, so its tooltip presents that reconciliation formula rather than
     inventing per-source attribution — the documented fallback permitted by the
-    parent item (parent AC7). The same module builds the incident name/effect
-    tooltip, the net reconciliation-identity tooltip
+    parent item (parent AC7). The same module builds the incident
+    name/effect/description tooltip, the net reconciliation-identity tooltip
     (`income + expenses + incident + one-off = net`), and the explanatory
     supplementary-context tooltips.
   - **Read-only** — never mutates state, consumes no RNG, and never touches the
@@ -1926,9 +1927,12 @@ hired" member.
       `LogEntry.actionType` marker, so turn headers and the per-turn monetary
       summary rows (which carry no marker) never appear. Bounded to six rows
       with an `…and N more` affordance.
-    - **Events** — the resolved incident and the effect it applied, per seat
-      (the competitive ledger does not name the incident, so it renders as a
-      generic `Incident` label there).
+    - **Events** — the resolved incident, its **description** (the card's
+      authored `effect` prose, MS-0MX5V3SFW0041GK0) and the effect it applied,
+      per seat (the competitive ledger does not name the incident, so it renders
+      as a generic `Incident` label there; the description comes from the
+      resolved `EventCard.effect` on both single-player and competitive paths).
+      Long descriptions word-wrap inside the fixed panel width.
     - **Income / Reputation / Score** — one row per metric, carrying **every**
       seat's signed change and closing balance (`+N` / `-N` / `0`). Each figure
       is its own hover/tap tooltip zone whose breakdown is built from that
@@ -1943,7 +1947,11 @@ hired" member.
     for a profit, red for a loss), followed by the non-monetary
     **supplementary context** — reputation/score change, closing
     coins/reputation/score, businesses owned and (single-player) the incident
-    drawn — outside the monetary lines.
+    drawn — outside the monetary lines. The **Incident** row and the
+    "Incident drawn" context line show the resolved incident's authored
+    `effect` description beneath their figures (word-wrapped inside the panel),
+    so a player can read *what* the incident was as well as *what it cost*
+    (MS-0MX5V3SFW0041GK0).
 
   The actions are **[ Next Turn ]** (primary) and **[ Bank Loan ]**,
   whose availability comes from the Phaser-free loans descriptor

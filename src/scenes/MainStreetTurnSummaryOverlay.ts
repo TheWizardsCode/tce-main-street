@@ -148,6 +148,12 @@ export interface TurnSummaryOverlayTab {
    * panel carries none (the competitive ledger does not name the incident).
    */
   incidentName: string | null;
+  /**
+   * Resolved incident description — the card's authored `effect` prose — shown
+   * beneath the incident rows (MS-0MX5V3SFW0041GK0). `null` when the panel
+   * carries none (absent-safe).
+   */
+  incidentDescription: string | null;
 }
 
 /** Everything the unified panel renders for one closing. */
@@ -313,9 +319,16 @@ function singlePlayerPanelModel(
         ? { coins: owner.coins, reputation: owner.reputation, score: owner.score }
         : { ...summary.closing },
       incidentName: summary.incidentName ?? 'No incident',
+      incidentDescription: summary.incidentDescription ?? null,
     });
   }
-  const summaryModel = summaryOverlayModel(state, summary, null, summary.incidentName ?? null);
+  const summaryModel = summaryOverlayModel(
+    state,
+    summary,
+    null,
+    summary.incidentName ?? null,
+    summary.incidentDescription ?? null,
+  );
   return {
     turn: summary.turn,
     summaryTab: summaryModel.tab,
@@ -344,6 +357,7 @@ function competitivePanelModel(
       projection: buildPLFromCompetitiveRow(row),
       closing: { ...row.closing },
       incidentName: null,
+      incidentDescription: summary.incidentDescription ?? null,
     });
   }
   const summaryModel = summaryOverlayModel(
@@ -351,6 +365,7 @@ function competitivePanelModel(
     null,
     summary,
     result?.incident?.name ?? null,
+    summary.incidentDescription ?? result?.incident?.effect ?? null,
   );
   return {
     turn: summary.turn,
@@ -377,12 +392,14 @@ function summaryOverlayModel(
   single: TurnSummary | null,
   competitive: CompetitiveTurnSummary | null,
   incidentName: string | null,
+  incidentDescription: string | null = null,
 ): SummaryTabModel {
   const built = buildSummaryTabModelFromSummary(
     state ?? null,
     single,
     competitive,
     incidentName,
+    incidentDescription,
   );
   // The panel is only presented when a statement exists, so a null here is
   // unreachable; the assertion keeps the return type honest.
@@ -614,6 +631,26 @@ export function presentTurnSummaryPanel(
       y += 20;
     };
 
+    /**
+     * One prose line that wraps inside the fixed panel width rather than
+     * overflowing it (MS-0MX5V3SFW0041GK0). Used for the resolved incident's
+     * description, whose authored length is not bounded; `y` advances by the
+     * wrapped height so the Next Turn button is never clipped.
+     */
+    const addWrappedLine = (
+      text: string,
+      style: Record<string, unknown> = {},
+      tooltip?: () => string,
+      indent = 0,
+    ): void => {
+      const obj = addText(leftX + indent, y, text, {
+        fontSize: '12px', color: '#998877', fontFamily: FONT_FAMILY,
+        wordWrap: { width: panelW - 80 - indent },
+        ...style,
+      }, 0, 0, tooltip);
+      y += obj.height + 4;
+    };
+
     /** One section heading (`Income` / `Less: Operating expenses`). */
     const addHeading = (text: string): void => {
       y += 6;
@@ -634,7 +671,9 @@ export function presentTurnSummaryPanel(
      */
     function drawSummaryBody(): void {
       const summary = model.summary;
-      const incidentName = summary.events[0]?.name ?? null;
+      const incident = summary.events[0] ?? null;
+      const incidentName = incident?.name ?? null;
+      const incidentDescription = incident?.description ?? null;
 
       // ── Major actions (player- and AI-initiated only) ──
       addHeading('Major actions');
@@ -667,6 +706,11 @@ export function presentTurnSummaryPanel(
               `${seat.label} ${formatSigned(seat.coins)} coins / ${formatSigned(seat.reputation)} rep`)
             .join(' · ');
           addLine(`${event.name}: ${effect}`, { fontSize: '12px' });
+          // The incident's authored description, so the effect reads as a story
+          // beat rather than bare figures (MS-0MX5V3SFW0041GK0).
+          if (event.description) {
+            addWrappedLine(event.description, { fontSize: '12px', color: '#998877' }, undefined, 12);
+          }
         }
       }
 
@@ -683,7 +727,7 @@ export function presentTurnSummaryPanel(
             fontSize: '12px',
             color: figure.change < 0 ? LOSS_COLOUR : figure.change > 0 ? PROFIT_COLOUR : '#ddccbb',
             fontFamily: FONT_FAMILY,
-          }, 0, 0, () => buildSummaryMetricTooltip(metric.key, figure.projection, incidentName));
+          }, 0, 0, () => buildSummaryMetricTooltip(metric.key, figure.projection, incidentName, incidentDescription));
           // Wrap rather than overflow the fixed panel width.
           if (figureX > leftX + 92 && figureX + obj.width > leftX + panelW - 40) {
             y += 20;
@@ -737,8 +781,18 @@ export function presentTurnSummaryPanel(
       addLine(
         `${pl.incident.label}: Coins ${formatSigned(pl.incident.coins)}, Rep ${formatSigned(pl.incident.reputation)}`,
         {},
-        () => buildIncidentLineTooltip(pl.incident, view.incidentName),
+        () => buildIncidentLineTooltip(pl.incident, view.incidentName, view.incidentDescription),
       );
+      // The resolved incident's authored description beneath the row
+      // (MS-0MX5V3SFW0041GK0), wrapped inside the fixed panel width.
+      if (view.incidentDescription) {
+        addWrappedLine(
+          view.incidentDescription,
+          { fontSize: '12px', color: '#998877' },
+          () => buildIncidentLineTooltip(pl.incident, view.incidentName, view.incidentDescription),
+          12,
+        );
+      }
       addLine(
         `${pl.oneOff.label}: Coins ${formatSigned(pl.oneOff.coins)}, Rep ${formatSigned(pl.oneOff.reputation)}`,
         {},
@@ -778,8 +832,16 @@ export function presentTurnSummaryPanel(
         addLine(
           `Incident drawn: ${view.incidentName}`,
           { fontSize: '12px' },
-          () => buildIncidentLineTooltip(pl.incident, view.incidentName),
+          () => buildIncidentLineTooltip(pl.incident, view.incidentName, view.incidentDescription),
         );
+        if (view.incidentDescription) {
+          addWrappedLine(
+            view.incidentDescription,
+            { fontSize: '12px', color: '#998877' },
+            () => buildIncidentLineTooltip(pl.incident, view.incidentName, view.incidentDescription),
+            12,
+          );
+        }
       }
     }
 

@@ -952,7 +952,7 @@ and changes no save ordering.
 | Community costs | `TurnLedger.ongoingCosts.community` | one line per placed, unsold community space with its base `ongoingCost` (its only modifier is the street-wide reduction) |
 | Business costs | `TurnLedger.ongoingCosts.business` | one line per placed, unsold business card with its base `ongoingCost` (hand cards are not charged; sold cards are excluded) |
 | Total income / Total operating expenses | the section's committed subtotal | one line per contributing section line with its signed amount, reconciling to the committed subtotal (never a re-sum); a section with no lines keeps "The sum of the lines above." |
-| Incident | `TurnLedger.incidentCoinChange` / `incidentRepChange` | the resolved `TurnResult.incident.name` with its committed coin/reputation effect, then an indented `Base:` line and one indented line per named modifier (incident damage reductions, Brand Ambassador reputation multiplier), so `base + sum(modifiers)` equals the committed deltas; a closing with no incident shows "No incident was resolved this turn." |
+| Incident | `TurnLedger.incidentCoinChange` / `incidentRepChange` | the resolved `TurnResult.incident.name`, its **description** (the card's authored `effect` prose, e.g. "Lose 45% of your banked coins.") and its committed coin/reputation effect — shown inline in the Summary tab's Events section and the per-player Incident row; the tooltip adds an `Effect: …` description line, then an indented `Base:` line and one indented line per named modifier (incident damage reductions, Brand Ambassador reputation multiplier), so `base + sum(modifiers)` equals the committed deltas; a closing with no incident shows "No incident was resolved this turn." |
 | One-off | `TurnLedger.oneOffDeltas` | per-source attribution (`TurnLedger.oneOffBreakdown`, MS-0MWBZDNH3006DXV7): one line per source — market purchase, market sale, event play, Community Favour, loan repayment / bank loan / bailout — with its signed amount (and `Coins X, Rep Y` when the source moved reputation); the reconciliation formula stays beneath as a checksum. A legacy/turn without attribution falls back to the formula only (below) |
 | Net profit/loss | `netCoinChange` / `netRepChange` / `netScoreChange` | the reconciliation identity below |
 | Reputation change | the net reputation row | the income, incident and one-off reputation constituents that sum to the net change |
@@ -969,6 +969,22 @@ reconciles the base per-item sum to the committed category total, including the
 street-wide Cost Cutter reduction (a `Street-wide reduction` line) and any
 available-coins clamp (a `Limited by available coins` line), so
 `sum(items) + reduction + clamp == total`.
+
+### Incident description (MS-0MX5V3SFW0041GK0)
+
+Every place the Turn Summary shows the resolved incident — the Summary tab's
+**Events** section, each per-player tab's **Incident** row (body and tooltip),
+and the supplementary **"Incident drawn"** context line — shows the incident's
+**name**, its **description** and its **impact** (the committed
+coin/reputation delta). The description is the resolved `EventCard.effect`
+prose carried through the model (`TurnSummary.incidentDescription` /
+`CompetitiveTurnSummary.incidentDescription` / `SummaryEventRow.description`);
+it is a presentation of the card's authored text, never invented or recomputed.
+It is optional everywhere: a legacy/hand-built ledger or summary without a
+description simply omits the description line, and a closing with no incident
+keeps its existing empty states (`No incident this day.` / `No incident was
+resolved this turn.`). Long descriptions word-wrap inside the fixed panel width
+rather than overflowing it.
 
 ### Tooltip format (multi-line)
 

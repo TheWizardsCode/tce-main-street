@@ -73,10 +73,16 @@ function makeLedger(overrides: Partial<TurnLedger> = {}): TurnLedger {
 function plInput(
   ledger: TurnLedger | undefined,
   incidentName: string | null = 'Test Incident',
+  incidentDescription: string | null = null,
 ): Pick<TurnResult, 'turnLedger' | 'incident'> {
   return {
     turnLedger: ledger,
-    incident: incidentName == null ? null : ({ name: incidentName } as EventCard),
+    incident: incidentName == null
+      ? null
+      : ({
+        name: incidentName,
+        ...(incidentDescription ? { effect: incidentDescription } : {}),
+      } as EventCard),
   };
 }
 
@@ -270,6 +276,39 @@ describe('buildSummaryTabModel — events', () => {
     });
     const model = buildSummaryTabModel(state, plInput(zero, null))!;
     expect(model.events).toEqual([]);
+  });
+
+  // MS-0MX5V3SFW0041GK0: the Events row carries the resolved card's authored
+  // `effect` prose alongside the name and impact.
+  it('carries the incident description from the resolved card effect', () => {
+    const model = buildSummaryTabModel(
+      singlePlayerState(),
+      plInput(makeLedger(), 'Bin Strike', 'Lose 45% of your banked coins.'),
+    )!;
+    expect(model.events[0].name).toBe('Bin Strike');
+    expect(model.events[0].description).toBe('Lose 45% of your banked coins.');
+    expect(model.events[0].coins).toBe(-40);
+  });
+
+  it('omits the description when the incident carries none (absent-safe)', () => {
+    const model = buildSummaryTabModel(
+      singlePlayerState(),
+      plInput(makeLedger(), 'Bin Strike'),
+    )!;
+    expect(model.events[0].name).toBe('Bin Strike');
+    expect(model.events[0].description).toBeUndefined();
+  });
+
+  it('carries the description on the competitive path', () => {
+    const model = buildSummaryTabModel(twoSeatState(), {
+      playerRoundLedger: makeCompetitiveLedger(),
+      incident: {
+        name: 'Bin Strike',
+        effect: 'Lose 45% of your banked coins.',
+      } as EventCard,
+    })!;
+    expect(model.events[0].name).toBe('Bin Strike');
+    expect(model.events[0].description).toBe('Lose 45% of your banked coins.');
   });
 });
 

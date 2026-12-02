@@ -107,6 +107,7 @@ export const LEDGER_TOOLTIP_I18N_KEYS = {
   incidentTitle: 'ledger.tooltip.incident.title',
   incidentNoEvent: 'ledger.tooltip.incident.noEvent',
   incidentEffect: 'ledger.tooltip.incident.effect',
+  incidentDescription: 'ledger.tooltip.incident.description',
   incidentBase: 'ledger.tooltip.incident.base',
   incidentModifier: 'ledger.tooltip.incident.modifier',
   oneOffTitle: 'ledger.tooltip.oneOff.title',
@@ -157,6 +158,7 @@ export const LEDGER_TOOLTIP_STRINGS = {
   incidentTitle: 'Incident',
   incidentNoEvent: 'No incident was resolved this turn.',
   incidentEffect: '{name}: Coins {coins}, Rep {reputation}',
+  incidentDescription: 'Effect: {description}',
   incidentBase: 'Base: Coins {coins}, Rep {reputation}',
   incidentModifier: '{name}: Coins {coins}, Rep {reputation}',
   oneOffTitle: 'One-off',
@@ -363,6 +365,7 @@ export function buildTotalLineTooltip(section: PLStatementSection): string {
  * Builds the tooltip for the Incident adjustment row.
  *
  * Shows the resolved incident's name and its committed coin/reputation effect,
+ * its description (the card's authored `effect` prose — MS-0MX5V3SFW0041GK0),
  * then — when the model carries a reconciling `detail` — the incident's base
  * effect and every named modifier applied to it, so the committed deltas are
  * reproducible. Falls back to a "no incident" note when the closing resolved
@@ -370,12 +373,33 @@ export function buildTotalLineTooltip(section: PLStatementSection): string {
  *
  * @param incident     The incident adjustment line (committed deltas).
  * @param incidentName The resolved incident card name, or `null`.
+ * @param incidentDescription The resolved incident's description (its authored
+ *        `effect` prose), or `null`/omitted when the closing carries none
+ *        (absent-safe — the description line is simply skipped).
  */
 export function buildIncidentLineTooltip(
   incident: PLAdjustmentLine,
   incidentName: string | null,
+  incidentDescription?: string | null,
 ): string {
+  const description = incidentDescription?.trim();
   if (!incidentName) {
+    // No incident name, but a description is present: the competitive ledger
+    // omits the name yet carries the description, so show the effect and the
+    // description under a generic title rather than the "no incident" note
+    // (MS-0MX5V3SFW0041GK0).
+    if (description) {
+      const title = t(LEDGER_TOOLTIP_I18N_KEYS.incidentTitle);
+      return [
+        title,
+        t(LEDGER_TOOLTIP_I18N_KEYS.incidentEffect, {
+          name: title,
+          coins: formatSigned(incident.coins),
+          reputation: formatSigned(incident.reputation),
+        }),
+        t(LEDGER_TOOLTIP_I18N_KEYS.incidentDescription, { description }),
+      ].join('\n');
+    }
     return [t(LEDGER_TOOLTIP_I18N_KEYS.incidentTitle), t(LEDGER_TOOLTIP_I18N_KEYS.incidentNoEvent)]
       .join('\n');
   }
@@ -387,6 +411,9 @@ export function buildIncidentLineTooltip(
       reputation: formatSigned(incident.reputation),
     }),
   ];
+  if (description) {
+    lines.push(t(LEDGER_TOOLTIP_I18N_KEYS.incidentDescription, { description }));
+  }
   const detail = incident.detail;
   if (detail) {
     lines.push(t(LEDGER_TOOLTIP_I18N_KEYS.incidentBase, {
@@ -618,11 +645,15 @@ registerLocale('en', summaryEnBundle);
  * @param key          The metric the figure belongs to.
  * @param projection   The seat's P&L projection (the tooltip source).
  * @param incidentName The resolved incident's name, when known.
+ * @param incidentDescription The resolved incident's description (its authored
+ *        `effect` prose), when known (MS-0MX5V3SFW0041GK0). Absent-safe:
+ *        omitted by legacy/hand-built callers.
  */
 export function buildSummaryMetricTooltip(
   key: SummaryTooltipMetricKey,
   projection: PLProjection,
   incidentName: string | null = null,
+  incidentDescription: string | null = null,
 ): string {
   if (key === 'reputation') {
     return [
@@ -648,7 +679,7 @@ export function buildSummaryMetricTooltip(
   parts.push(buildTotalLineTooltip(projection.income));
   for (const line of projection.expenses.lines) parts.push(buildExpenseLineTooltip(line));
   parts.push(buildTotalLineTooltip(projection.expenses));
-  parts.push(buildIncidentLineTooltip(projection.incident, incidentName));
+  parts.push(buildIncidentLineTooltip(projection.incident, incidentName, incidentDescription));
   parts.push(buildOneOffLineTooltip(projection));
   parts.push(buildNetLineTooltip(projection));
   return parts.join('\n\n');

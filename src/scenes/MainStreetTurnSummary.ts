@@ -194,6 +194,13 @@ export interface TurnSummary {
   turn: number;
   /** Resolved incident name, or `null` when no incident was drawn. */
   incidentName: string | null;
+  /**
+   * Resolved incident description — the card's authored `effect` prose (e.g.
+   * "Lose 45% of your banked coins."), or `null` when no incident was drawn
+   * (MS-0MX5V3SFW0041GK0). Absent-safe: a legacy/hand-built summary simply
+   * omits the description line.
+   */
+  incidentDescription?: string | null;
   /** One row per owner, ordered by owner id; renders the human seat today. */
   owners: TurnSummaryOwnerRow[];
   /** The human seat's row (the one the dialog renders), or `null`. */
@@ -312,6 +319,7 @@ export function buildTurnSummary(
   return {
     turn: state.turn,
     incidentName: result.incident?.name ?? null,
+    incidentDescription: result.incident?.effect ?? null,
     owners,
     humanOwner,
     income,
@@ -486,6 +494,12 @@ export interface CompetitiveTurnSummary {
   /** Shared day the round closed. */
   turn: number;
   /**
+   * Resolved incident description — the card's authored `effect` prose, or
+   * `null` when no incident was drawn (MS-0MX5V3SFW0041GK0). Absent-safe: a
+   * legacy/hand-built summary simply omits the description line.
+   */
+  incidentDescription?: string | null;
+  /**
    * The human seat's `ownerId` (the row the panel's `[ Bank Loan ]` button is
    * keyed to), or `-1` when the roster has no human seat. Resolved from the
    * same roster {@link MainStreetLoanSelectorModel.buildTurnSummaryLoanDescriptor}
@@ -641,6 +655,7 @@ export function buildCompetitiveTurnSummary(
 
   return {
     turn: ledger.turn,
+    incidentDescription: result.incident?.effect ?? null,
     humanSeatId,
     loanDescriptor,
     rows: seats.map((seat) => {
@@ -1791,6 +1806,12 @@ export interface SummaryEventSeatEffect extends SummarySeat {
 export interface SummaryEventRow {
   /** Incident card name (or a generic `Incident` label when unnamed). */
   name: string;
+  /**
+   * The resolved incident's authored `effect` prose (its description), when the
+   * closing carries one (MS-0MX5V3SFW0041GK0). Absent-safe: omitted on a
+   * legacy/hand-built summary that carries only a name.
+   */
+  description?: string;
   /** Total signed coin delta across the seats. */
   coins: number;
   /** Total signed reputation delta across the seats. */
@@ -1902,6 +1923,7 @@ export function buildSummaryTabModel(
     single,
     competitive,
     result.incident?.name ?? null,
+    result.incident?.effect ?? null,
   );
 }
 
@@ -1918,12 +1940,17 @@ export function buildSummaryTabModel(
  * @param single       The built single-player summary, or `null`.
  * @param competitive  The built competitive summary, or `null`.
  * @param incidentName The resolved incident's name, when known.
+ * @param incidentDescription The resolved incident's description (its authored
+ *        `effect` prose), when known (MS-0MX5V3SFW0041GK0). Absent-safe: a
+ *        legacy/hand-built call omits it and the Events section renders the
+ *        name and impact only.
  */
 export function buildSummaryTabModelFromSummary(
   state: MainStreetState | null,
   single: TurnSummary | null,
   competitive: CompetitiveTurnSummary | null,
   incidentName: string | null,
+  incidentDescription: string | null = null,
 ): SummaryTabModel | null {
   if (!competitive && !single) return null;
 
@@ -1988,7 +2015,11 @@ export function buildSummaryTabModelFromSummary(
     turn,
     tab: buildSummaryTab(),
     actions: buildSummaryActions(state, turn, entries),
-    events: buildSummaryEvents(incidentName, entries),
+    events: buildSummaryEvents(
+      incidentName,
+      incidentDescription ?? single?.incidentDescription ?? competitive?.incidentDescription ?? null,
+      entries,
+    ),
     metrics,
   };
 }
@@ -2029,11 +2060,14 @@ function buildSummaryActions(
  *
  * The per-seat effect comes from each seat's `PLProjection.incident`, so the
  * Summary's event figures reconcile with that seat's per-player Incident row.
- * Returns an empty list when no incident was resolved and no seat carries an
- * incident delta (absent-safe).
+ * When the resolved card carries an authored description (its `effect` prose),
+ * the row also carries it so the section shows name, description and impact
+ * together (MS-0MX5V3SFW0041GK0). Returns an empty list when no incident was
+ * resolved and no seat carries an incident delta (absent-safe).
  */
 function buildSummaryEvents(
   incidentName: string | null,
+  incidentDescription: string | null,
   entries: readonly SummarySeatEntry[],
 ): SummaryEventRow[] {
   const incident = incidentName;
@@ -2048,8 +2082,10 @@ function buildSummaryEvents(
   if (!incident && nonZero.length === 0) return [];
 
   const seats = incident ? effects : nonZero;
+  const description = incidentDescription?.trim();
   return [{
     name: incident ?? 'Incident',
+    ...(description ? { description } : {}),
     coins: seats.reduce((total, effect) => total + effect.coins, 0),
     reputation: seats.reduce((total, effect) => total + effect.reputation, 0),
     seats,
