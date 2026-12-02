@@ -23,6 +23,7 @@ import type { TutorialControllerState } from '../TutorialFlow';
 import { createTutorialScenario } from '../TutorialScenario';
 import { BrowserLocalStorageAdapter, loadTutorialState, rearmBankingHintForNewGame, saveTutorialState, updateTutorialStatus } from '../TutorialState';
 import { MainStreetAnimator } from './MainStreetAnimator';
+import { ContextMenuSceneController } from '../MainStreetContextMenu';
 import { BG_COLOR, SFX_KEYS } from './MainStreetConstants';
 import { MainStreetInputManager } from './MainStreetInputManager';
 import type { MainStreetLifecycleManagerContext } from './MainStreetLifecycleManagerContext';
@@ -542,6 +543,15 @@ function createScene(lmCtx: MainStreetLifecycleManagerContext): void {
     if (!s.replayMode) {
       s.tooltipManager = new TooltipManager(s, s.settingsPanel);
     }
+    // Right-click isolation (MS-0MX5AGGUI0080HVB): own the canvas-scoped
+    // native-menu suppression next to the tooltip manager. Created in every
+    // mode so playback never shows the browser menu over the game canvas.
+    try {
+      s.contextMenuController = new ContextMenuSceneController();
+      s.contextMenuController.attach(s.game?.canvas ?? null);
+    } catch (_) {
+      // Presentation-only: a missing canvas must never block scene creation.
+    }
 
     // Create the pre-game "New Game" mode selector (MS-0MUTU8INS009MRR1).
     // It is shown by showTutorialOfferOrDeferredBanner as the **second**
@@ -716,6 +726,8 @@ function createScene(lmCtx: MainStreetLifecycleManagerContext): void {
       try { s.dragDropManager?.destroy(); s.dragDropManager = undefined; } catch (_) { /* ignore */ }
       // Tear down the ambient pedestrian layer (MS-0MUYGFW7T00579Z1).
       try { s.msPedestrians?.destroy?.(); } catch (_) { /* presentation-only */ }
+      // Release the canvas-scoped native-menu suppression (MS-0MX5AGGUI0080HVB).
+      try { s.contextMenuController?.destroy(); s.contextMenuController = undefined; } catch (_) { /* presentation-only */ }
       try {
         if (s.input && s.input.keyboard) {
           s.input.keyboard.off('keydown', endTurnKeyHandler);

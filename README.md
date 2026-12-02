@@ -14,6 +14,16 @@ A playable web build is published automatically to:
 See [DEPLOYMENT.md](DEPLOYMENT.md) for how the Pages site is built, released and
 verified.
 
+## Controls
+
+Left-click and drag are the primary gestures: click a card to select, buy,
+place, manage or hire, and drag a hand/market card to move or play it. A
+**right-click** is reserved for the card context menu (delivered by later
+slices) and never behaves like a left-click — it does not select, buy, sell,
+manage, place, hire, discard or drag a card, and the browser's native context
+menu is suppressed on the game canvas only. See
+[docs/game/ux-visual-audio.md](docs/game/ux-visual-audio.md).
+
 ## Auto advance turn
 
 When the player spends their last action point, a persisted **Auto advance

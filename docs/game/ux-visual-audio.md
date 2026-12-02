@@ -4,6 +4,33 @@
 
 This document captures the current implementation-level guidance for Main Street UI feedback polish in Milestone 4.
 
+## Right-click / context menu (MS-0MX5AGGUI0080HVB)
+
+Right-click is a **secondary** input and never behaves like a left-click. Every
+card gesture is gated through the shared `isPrimaryButton()` predicate in
+`src/MainStreetContextMenu.ts`, so a right press/release never takes a market
+card to hand, hires staff, opens the street **Manage Card** dialog,
+places/applies a hand card, discards, starts a drag (no pickup veto, ghost or
+drop) or opens the Company Roster, and never changes a selection. This slice is
+the isolation foundation; the menu content itself arrives in the following
+slices.
+
+- **Primary-only handlers.** Market row cards (draggable and click-only), hand
+  business/upgrade/event cards and their drag-threshold `pointerup` clicks,
+  street card/slot zones, empty-slot placement, the Staff Pile hit area, the
+  Applicant **Hire** / **Decline** buttons and the street drag-to-pan origin
+  all ignore non-primary buttons.
+- **Canvas-scoped native-menu suppression.**
+  `suppressCanvasContextMenu(game.canvas)` adds one `contextmenu` listener to
+  the game canvas and default-prevents it; a `contextmenu` event raised on
+  `window`/`document` outside the canvas is left untouched so the rest of the
+  page keeps its normal browser menu.
+- **Lifecycle.** `ContextMenuSceneController` is created next to the scene's
+  `tooltipManager`, `attach()`ed to `game.canvas` (idempotent, so a repeated
+  create/resume cannot stack listeners), `dismiss()`ed from `refreshAll()` and
+  destroyed on scene `SHUTDOWN`. A scene restart therefore leaves no leaked DOM
+  listener and no leaked suppression.
+
 ## ToneForge runtime audio (opt-in + fallback)
 
 Main Street's SFX play through `SoundManager` on the **WAV/Phaser path by

@@ -33,12 +33,28 @@ import Phaser from 'phaser';
 import { mainStreetAnchorPoint } from './MainStreetLayoutAdapter';
 import { canHumanSeatAct } from './MainStreetTurnControllerCompetitive';
 import { renderCompetitiveScoreboard } from './MainStreetRendererCompetitiveHud';
+import { isPrimaryButton } from '../MainStreetContextMenu';
 
 // Re-export for test imports
 export { buildUpgradeOverlaySpec, type UpgradeOverlaySpec };
 
 
 // markHudTransient and clearTransientHud are now imported from src/ui/Renderer
+
+/**
+ * Wrap a zero-argument button action so it only fires for a primary press.
+ *
+ * `createActionButton` invokes its callback with the Phaser pointer as the
+ * first argument even though its declared type is `() => void`; reading it
+ * through a rest parameter keeps the shared button API unchanged while making
+ * right-click inert (MS-0MX5AGGUI0080HVB).
+ */
+function primaryButtonOnly(action: () => void): () => void {
+  return (...args: unknown[]): void => {
+    if (!isPrimaryButton(args[0] as Phaser.Input.Pointer | undefined)) return;
+    action();
+  };
+}
 
 export function createHeader(renderer: MainStreetRendererContext): void {
 
@@ -83,6 +99,8 @@ function createCardPacksButton(s: MainStreetRendererContext['scene']): void {
 export function refreshAll(renderer: MainStreetRendererContext): void {
 
     const s = renderer.scene;
+    // A board change invalidates any presented context menu (MS-0MX5AGGUI0080HVB).
+    s.contextMenuController?.dismiss?.();
     renderer.refreshHud();
     renderer.refreshStreetGrid();
     renderer.refreshMarket();
@@ -99,6 +117,8 @@ export function refreshAll(renderer: MainStreetRendererContext): void {
 export function refreshAllExceptStreet(renderer: MainStreetRendererContext): void {
 
     const s = renderer.scene;
+    // A board change invalidates any presented context menu (MS-0MX5AGGUI0080HVB).
+    s.contextMenuController?.dismiss?.();
     renderer.refreshHud();
     renderer.refreshMarket();
     renderer.refreshIncidentQueue();
@@ -1031,7 +1051,7 @@ export function refreshApplicant(renderer: MainStreetRendererContext): boolean {
     const btnY = cardH / 2 + 12;
     const hireBtn = createActionButton(
       s, -cardW / 2, btnY, btnW, 'Hire',
-      () => { s.onHireApplicant(); },
+      primaryButtonOnly(() => { s.onHireApplicant(); }),
       {
         height: btnH,
         fillColor: 0x224422,
@@ -1046,7 +1066,7 @@ export function refreshApplicant(renderer: MainStreetRendererContext): boolean {
 
     const declineBtn = createActionButton(
       s, 0, btnY, btnW, 'Decline',
-      () => { s.onDeclineApplicant(); },
+      primaryButtonOnly(() => { s.onDeclineApplicant(); }),
       {
         height: btnH,
         fillColor: 0x442222,

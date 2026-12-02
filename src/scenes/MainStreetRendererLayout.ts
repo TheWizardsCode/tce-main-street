@@ -10,6 +10,7 @@
 
 import { mainStreetRenderCardSvg } from '@ui/Renderer/adapters/MainStreetAdapter';
 import type { EventCard } from '../MainStreetCards';
+import { isPrimaryButton } from '../MainStreetContextMenu';
 import { buildCardTooltipInfo } from '../MainStreetFormatting';
 import type { SceneLayout } from './MainStreetConstants';
 import { computeMainStreetLayoutWithSll } from './MainStreetLayoutAdapter';
@@ -106,7 +107,10 @@ export function drawHeldEventCard(renderer: MainStreetRendererContext,
       });
       hover.on('pointerout', () => s.tooltipManager?.hide());
       if (s.uiPhase === 'market') {
-        hover.on('pointerdown', () => s.onPlayHeldEvent());
+        hover.on('pointerdown', (pointer: Phaser.Input.Pointer) => {
+          if (!isPrimaryButton(pointer)) return;
+          s.onPlayHeldEvent();
+        });
       }
       container.add(hover);
     }

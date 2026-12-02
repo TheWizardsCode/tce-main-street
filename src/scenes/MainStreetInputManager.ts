@@ -2,6 +2,7 @@ import { FONT_FAMILY } from '@ui';
 import { LOG_FILTER_ROW_H, LOG_SCROLL_SPEED, LOG_TITLE_H } from './MainStreetConstants';
 import { shouldShowLogFilterControls } from '../MainStreetLogFilter';
 import { streetViewportRect } from '../MainStreetMapView';
+import { isPrimaryButton } from '../MainStreetContextMenu';
 
 /** Screen-pixel pan applied per arrow-key press (CG-0MTH9OVMC001V44E). */
 const STREET_KEY_PAN_STEP = 48;
@@ -142,6 +143,8 @@ export class MainStreetInputManager {
     }
     zone.on('pointerdown', (pointer: any) => {
       if (!pointer) return;
+      // Secondary input is inert: never start a drag-to-pan on right click.
+      if (!isPrimaryButton(pointer)) return;
       if (s.streetCamera.zoomLevel <= 1) return;
       s.streetPanDrag = { lastX: pointer.x, lastY: pointer.y };
     });

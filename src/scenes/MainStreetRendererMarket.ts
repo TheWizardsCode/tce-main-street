@@ -23,6 +23,7 @@ import type { MainStreetRendererContext } from './MainStreetRendererContext';
 import { buildUpgradeOverlaySpec } from './UpgradeOverlaySpec';
 import type { UpgradeOverlaySpec } from './UpgradeOverlaySpec';
 import { computeEffectiveCardValues } from '../MainStreetAdjacencyScoring';
+import { isPrimaryButton } from '../MainStreetContextMenu';
 import { createActionButton } from '@ui/Renderer';
 import Phaser from 'phaser';
 
@@ -452,6 +453,8 @@ export function drawMarketCard(renderer: MainStreetRendererContext,
         const dragClickDistance =
           s.input?.dragDistanceThreshold ?? DEFAULT_DRAG_DISTANCE_THRESHOLD;
         container.on('pointerup', (pointer: Phaser.Input.Pointer) => {
+          // Secondary input is inert: a right press/release is never a click.
+          if (!isPrimaryButton(pointer)) return;
           const moved = Phaser.Math.Distance.Between(
             pointer.downX, pointer.downY, pointer.x, pointer.y,
           );
@@ -482,7 +485,9 @@ export function drawMarketCard(renderer: MainStreetRendererContext,
         // draggable branch above when the action budget allows.
         const hitArea = s.add.rectangle(0, 0, marketCardW, marketCardH, 0x000000, 0.001);
         hitArea.setInteractive({ useHandCursor: true });
-        hitArea.on('pointerdown', () => {
+        hitArea.on('pointerdown', (pointer: Phaser.Input.Pointer) => {
+          // Secondary input is inert: a right press never selects or buys.
+          if (!isPrimaryButton(pointer)) return;
           // Re-clicking the already-selected card deselects it and suppresses
           // the action (toggle-off, MS-0MV767QTO008JUDJ).
           if (s.marketSelectionManager.getSelected() === selection) {

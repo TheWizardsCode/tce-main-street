@@ -17,6 +17,7 @@ import type { BusinessCard, CommunitySpaceCard, StaffCard } from '../MainStreetC
 import { synergyColor } from '../MainStreetCards';
 import { buildCardTooltipInfo, buildSynergyLinkTooltipInfo, formatDuplicatePenaltyLine, formatEffectiveIncomeLine, formatEffectiveReputationLine, formatEmployedStaffSummary, formatSoldCardTooltip, formatSynergyRate } from '../MainStreetFormatting';
 import { duplicateIncomeFactor, computeEffectiveCardValues } from '../MainStreetAdjacencyScoring';
+import { isPrimaryButton } from '../MainStreetContextMenu';
 import type { MapSlotNode, RoadBand } from '../MainStreetMapView';
 import { MAX_ZOOM_LEVEL, MIN_ZOOM_LEVEL, containerTransform, mapRoadBands, streetViewportRect, visibleMapSlots, zoomScale } from '../MainStreetMapView';
 import { BOX_RADIUS, BOX_STROKE, HAND_PANEL_DEPTH, HAND_PANEL_NAME, HAND_PANEL_PAD, HAND_SLOT_PITCH_PAD, LOG_FILTER_BTN_GAP, LOG_FILTER_BTN_H, LOG_FILTER_ROW_H, LOG_FILTER_ROW_PAD_X, LOG_TITLE_H, PANEL_FILL, PANEL_FILL_ALPHA, PANEL_STROKE_ALPHA, ROAD_COLOUR, ROAD_DASH_LENGTH, ROAD_DASH_PERIOD, ROAD_MARKING_COLOUR, ROAD_MARKING_WIDTH, ZOOM_ANIMATION_MS } from './MainStreetConstants';
@@ -135,7 +136,10 @@ export function createContainers(renderer: MainStreetRendererContext): void {
               // selects it and offers [Play] / [Discard] in the action bar,
               // rather than playing immediately. Preserves the one-click
               // play path via the [Play] button.
-              hover.on('pointerdown', () => s.onHandEventCardClick(cardIndex));
+              hover.on('pointerdown', (pointer: Phaser.Input.Pointer) => {
+                if (!isPrimaryButton(pointer)) return;
+                s.onHandEventCardClick(cardIndex);
+              });
             }
             container.add(hover);
           }
@@ -165,6 +169,7 @@ export function createContainers(renderer: MainStreetRendererContext): void {
               const dragClickDistance =
                 s.input?.dragDistanceThreshold ?? DEFAULT_DRAG_DISTANCE_THRESHOLD;
               container.on('pointerup', (pointer: Phaser.Input.Pointer) => {
+                if (!isPrimaryButton(pointer)) return;
                 const moved = Phaser.Math.Distance.Between(
                   pointer.downX, pointer.downY, pointer.x, pointer.y,
                 );
@@ -184,7 +189,8 @@ export function createContainers(renderer: MainStreetRendererContext): void {
                 s.tooltipManager?.show(info, container.x, container.y);
               });
               hover.on('pointerout', () => s.tooltipManager?.hide());
-              hover.on('pointerdown', () => {
+              hover.on('pointerdown', (pointer: Phaser.Input.Pointer) => {
+                if (!isPrimaryButton(pointer)) return;
                 s.onHandUpgradeCardClick(cardIndex);
               });
               container.add(hover);
@@ -223,6 +229,7 @@ export function createContainers(renderer: MainStreetRendererContext): void {
               const dragClickDistance =
                 s.input?.dragDistanceThreshold ?? DEFAULT_DRAG_DISTANCE_THRESHOLD;
               container.on('pointerup', (pointer: Phaser.Input.Pointer) => {
+                if (!isPrimaryButton(pointer)) return;
                 const moved = Phaser.Math.Distance.Between(
                   pointer.downX, pointer.downY, pointer.x, pointer.y,
                 );
@@ -246,7 +253,8 @@ export function createContainers(renderer: MainStreetRendererContext): void {
                 s.tooltipManager?.show(info, container.x, container.y);
               });
               hover.on('pointerout', () => s.tooltipManager?.hide());
-              hover.on('pointerdown', () => {
+              hover.on('pointerdown', (pointer: Phaser.Input.Pointer) => {
+                if (!isPrimaryButton(pointer)) return;
                 s.onHandBusinessCardClick(cardIndex);
               });
               container.add(hover);
@@ -1173,7 +1181,8 @@ export function drawBusinessSlot(renderer: MainStreetRendererContext, x: number,
 
       // Click handler for selling (only in MarketPhase, for non-sold cards)
       if (s.uiPhase === 'market' && !isSold) {
-        tooltipZone.on('pointerdown', () => {
+        tooltipZone.on('pointerdown', (pointer: Phaser.Input.Pointer) => {
+          if (!isPrimaryButton(pointer)) return;
           s.onSellCard(_index);
         });
       }
@@ -1182,7 +1191,8 @@ export function drawBusinessSlot(renderer: MainStreetRendererContext, x: number,
       // is pending, a business click is the destination — routed through the
       // turn controller so the 1-action moveStaffCommand is charged once.
       if (s.uiPhase === 'moving-staff' && !isSold) {
-        tooltipZone.on('pointerdown', () => {
+        tooltipZone.on('pointerdown', (pointer: Phaser.Input.Pointer) => {
+          if (!isPrimaryButton(pointer)) return;
           s.onMoveStaffDestination(_index);
         });
       }
@@ -1195,7 +1205,10 @@ export function drawBusinessSlot(renderer: MainStreetRendererContext, x: number,
       const pendingIdx = s.pendingHandIndex;
       const pendingHandCard = pendingIdx !== null ? s.state.hand?.[pendingIdx] : undefined;
       if (s.uiPhase === 'placing-from-hand' && pendingHandCard?.family === 'upgrade') {
-        tooltipZone.on('pointerdown', () => s.onSlotClick(_index));
+        tooltipZone.on('pointerdown', (pointer: Phaser.Input.Pointer) => {
+          if (!isPrimaryButton(pointer)) return;
+          s.onSlotClick(_index);
+        });
       }
 
       s.streetContainer.add(tooltipZone);
@@ -1471,7 +1484,10 @@ export function drawEmptySlot(renderer: MainStreetRendererContext, x: number, y:
     // Click to place
     if (isSelectable && (s.pendingBusinessCard || s.pendingHandIndex !== null)) {
       bg.setInteractive({ useHandCursor: true });
-      bg.on('pointerdown', () => s.onSlotClick(index));
+      bg.on('pointerdown', (pointer: Phaser.Input.Pointer) => {
+        if (!isPrimaryButton(pointer)) return;
+        s.onSlotClick(index);
+      });
       bg.on('pointerover', () => bg.setStrokeStyle(3, 0x44ff44));
       bg.on('pointerout', () => bg.setStrokeStyle(2, 0xffdd44));
     }

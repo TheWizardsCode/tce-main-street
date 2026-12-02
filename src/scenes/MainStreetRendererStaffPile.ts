@@ -45,6 +45,7 @@ import { mainStreetRenderCardSvg } from '@ui/Renderer/adapters/MainStreetAdapter
 import type Phaser from 'phaser';
 
 import type { StaffCard } from '../MainStreetCards';
+import { isPrimaryButton } from '../MainStreetContextMenu';
 import { selectManagementCompanyStaff } from '../MainStreetStaffBuffs';
 import {
   BOX_RADIUS,
@@ -219,7 +220,9 @@ export function drawStaffPile(renderer: MainStreetRendererContext): void {
     hit.on('pointerout', () => {
       s.tooltipManager?.hide();
     });
-    hit.on('pointerdown', () => {
+    hit.on('pointerdown', (pointer: Phaser.Input.Pointer) => {
+      // Secondary input is inert: a right press never opens the roster.
+      if (!isPrimaryButton(pointer)) return;
       s.tooltipManager?.hide();
       renderer.onOpenCompanyRoster?.();
     });
