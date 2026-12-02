@@ -1,5 +1,4 @@
-import { sellBusinessCommand, closeBusinessCommand, letGoStaffCommand } from '../MainStreetCommands';
-import { canCloseBusiness, canSellBusiness } from '../MainStreetMarket';
+import { letGoStaffCommand } from '../MainStreetCommands';
 import { addLog } from '../MainStreetState';
 import { flashError, flashConfirmation } from './MainStreetFeedback';
 import type { EventCard, StaffCard } from '../MainStreetCards';
@@ -690,13 +689,16 @@ export class MainStreetOverlayContent {
    * (MS-0MWCB36A8002NKBX).
    *
    * @param slotIndex The grid slot index of the card to manage.
-   * @param cardName  Display name of the card.
+   * @param _cardName Retained for call-site compatibility (`onSellCard`); the
+   *                  shared `sellStreetSlot` / `closeStreetSlot` seams re-read
+   *                  the live card name so both entry points name the same
+   *                  card.
    * @param refund    Calculated sell refund amount in coins (Sell only).
    * @param info      Detailed card info text for display.
    */
   public showSellConfirmation(
     slotIndex: number,
-    cardName: string,
+    _cardName: string,
     refund: number,
     info: string,
   ): void {
@@ -772,136 +774,35 @@ export class MainStreetOverlayContent {
     if (s.hudContainer) s.hudContainer.add(closeCostText);
     s.overlayObjects.push(closeCostText);
 
-    // Sell button — existing free/refund behaviour, unchanged
+    // Sell button — delegates to the shared `sellStreetSlot` seam
+    // (MS-0MX5AGJ9L000K3TO AC4) so the context-menu `Sell` action and this
+    // button run the same transition, undo step, transcript entry, animation
+    // and rejection feedback. The seam repaints the board and refreshes the
+    // undo buttons; the overlay only dismisses itself.
     const sellBtn = createOverlayButton(
       s, centerX - 150, panelY + 265,
       '[ Sell ]', 201,
     );
     if (s.hudContainer) s.hudContainer.add(sellBtn);
     sellBtn.on('pointerdown', () => {
-      // Defensive ownership/legality guard (MS-0MUVPGA3A001TGGT): the dialog
-      // is only opened for an owned, sellable slot, but guard the handler too
-      // so a stale overlay can never sell an opponent's business.
-      const sellLegality = canSellBusiness(s.state, slotIndex, false);
-      if (!sellLegality.legal) {
-        safePlaySound(s, COMMON_SFX_KEYS.ILLEGAL_MOVE);
-        flashError(s, `Cannot sell: ${sellLegality.reason ?? 'unknown'}`);
-        dismissOverlay(s.overlayObjects);
-        s.overlayObjects = [];
-        s.refreshAll();
-        return;
-      }
-
-      // Execute the sell
-      let sold = false;
-      try {
-        const cmd = sellBusinessCommand(s.state, slotIndex);
-        // Execute via undo manager if available, otherwise direct
-        if (s.undoManager) {
-          s.undoManager.execute(cmd);
-        } else {
-          cmd.execute();
-        }
-        addLog(s.state, `Sold ${cardName} from slot ${slotIndex} for +${refund} coins`, 'gain');
-        flashConfirmation(s, `Sold ${cardName} for +€${refund}`);
-        sold = true;
-      } catch (e) {
-        console.error('[Sell] Failed:', e);
-        flashError(s, `Error selling: ${(e as Error).message}`);
-      }
-
-      // Dismiss the overlay
+      s.sellStreetSlot(slotIndex);
       dismissOverlay(s.overlayObjects);
       s.overlayObjects = [];
-      s.refreshAll();
-      // The sale (when it succeeded) added a command to the undo stack —
-      // refresh the HUD buttons so Undo becomes clickable (CG-0MT5Y4DL8000AKKZ).
-      s.refreshUndoRedoButtons(s.undoManager.canUndo(), s.undoManager.canRedo());
-      // Sell demolition + refund coin fly when the sale succeeded
-      // (presentation-only; the dimmed SOLD state renders synchronously
-      // above and the animator's snapshot reveals it after the demolition).
-      if (sold) {
-        const soldCard = s.state.streetGrid[slotIndex];
-        try {
-          void s.msAnimator.animateSell({
-            slotIndex,
-            refund,
-            cardId: soldCard?.id ?? '',
-            family: soldCard?.family === 'community-space' ? 'community-space' : 'business',
-          });
-        } catch (_) {
-          // presentation-only — ignore
-        }
-      }
     });
     s.overlayObjects.push(sellBtn);
 
-    // Close button — 1 action, no coins, removes the card from the street
+    // Close button — 1 action, no coins, removes the card from the street.
+    // Delegates to the shared `closeStreetSlot` seam (MS-0MX5AGJ9L000K3TO
+    // AC4), which also fires the post-close out-of-actions trigger.
     const closeBtn = createOverlayButton(
       s, centerX, panelY + 265,
       '[ Close ]', 201,
     );
     if (s.hudContainer) s.hudContainer.add(closeBtn);
     closeBtn.on('pointerdown', () => {
-      let closed = false;
-      let failureReason = 'unknown';
-      let closedCardId = '';
-      let closedFamily: 'business' | 'community-space' = 'business';
-      try {
-        const legality = canCloseBusiness(s.state, slotIndex, false);
-        if (!legality.legal) {
-          failureReason = legality.reason ?? 'unknown';
-        } else {
-          // Capture identity before the card is removed from the grid.
-          const cardNow = s.state.streetGrid[slotIndex];
-          closedCardId = cardNow?.id ?? '';
-          closedFamily = cardNow?.family === 'community-space' ? 'community-space' : 'business';
-
-          const cmd = closeBusinessCommand(s.state, slotIndex);
-          if (s.undoManager) {
-            s.undoManager.execute(cmd);
-          } else {
-            cmd.execute();
-          }
-          flashConfirmation(s, `Closed ${cardName} (−1 action)`);
-          closed = true;
-        }
-      } catch (e) {
-        console.error('[Close] Failed:', e);
-        failureReason = (e as Error).message;
-      }
-
-      // Dismiss the overlay
+      s.closeStreetSlot(slotIndex);
       dismissOverlay(s.overlayObjects);
       s.overlayObjects = [];
-      s.refreshAll();
-      // A successful close added a command to the undo stack — refresh the
-      // HUD buttons (CG-0MT5Y4DL8000AKKZ).
-      s.refreshUndoRedoButtons(s.undoManager.canUndo(), s.undoManager.canRedo());
-
-      if (closed) {
-        // Demolition (card to discard) — no refund coin fly for a close.
-        try {
-          void s.msAnimator.animateClose({
-            slotIndex,
-            cardId: closedCardId,
-            family: closedFamily,
-          }).then(() => {
-            // Post-action out-of-actions hook (MS-0MW3O2NBM001CLKW): the
-            // close demolition animation and audio have completed — if it
-            // spent the last action point, fire the auto-advance / dialog
-            // trigger (the Manage-Card overlay is already dismissed).
-            s.maybeRunOutOfActionsTrigger?.();
-          });
-        } catch (_) {
-          // presentation-only — ignore
-        }
-      } else {
-        // Illegal close (no actions, sold, empty, wrong phase): auditable
-        // feedback with no state mutation.
-        safePlaySound(s, COMMON_SFX_KEYS.ILLEGAL_MOVE);
-        flashError(s, `Cannot close: ${failureReason}`);
-      }
     });
     s.overlayObjects.push(closeBtn);
 

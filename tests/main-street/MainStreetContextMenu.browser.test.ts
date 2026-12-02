@@ -25,6 +25,7 @@ import { dismissBootModals } from './helpers/bootModals';
 import { pumpFrames, waitForCondition } from './helpers/browserWait';
 import { TUTORIAL_STATE_STORAGE_KEY } from '../../src/TutorialState';
 import { isPrimaryButton, isSecondaryButton } from '../../src/MainStreetContextMenu';
+import { canPlaceFromHand } from '../../src/MainStreetEngineCommands';
 import { ContextMenuSceneController, computeContextMenuPosition, suppressCanvasContextMenu } from '@ui';
 import {
   createEventDeck,
@@ -925,8 +926,12 @@ describe('context menu: open at cursor and dismissal (MS-0MX5AGHG7002E19K)', () 
         `street slot ${slot} detail (expected ${(scene.state.streetGrid[slot] as any)?.name})`,
       ).toContain((scene.state.streetGrid[slot] as any)?.name);
       expectMenuAtCursor(client);
-      // Details-only: no action buttons are painted.
-      expect(menuRoot()?.querySelectorAll('button').length ?? 0).toBe(0);
+      // Owned, not-sold cards offer Sell + Close (MS-0MX5AGJ9L000K3TO); sold
+      // and opponent-owned cards stay details-only.
+      expect(
+        menuRoot()?.querySelectorAll('button').length ?? 0,
+        `street slot ${slot} menu actions`,
+      ).toBe(slot === 0 ? 2 : 0);
       resetMenu(scene);
     }
 
@@ -1217,6 +1222,145 @@ describe('market-row context menu actions (MS-0MX5AGI2W004EJ4H)', () => {
     expect(invariants(scene)).toEqual(before);
     resetMenu(scene);
   });
+});
+
+describe('street card context menu actions (MS-0MX5AGJ9L000K3TO)', () => {
+  let game: Phaser.Game | null = null;
+
+  afterEach(() => {
+    destroyGame(game);
+    game = null;
+    delete (globalThis as any).__CTX_GAME__;
+  });
+
+  /** Right-click a street slot and return its painted menu buttons. */
+  async function openStreetMenu(
+    scene: Scene,
+    slotIndex: number,
+  ): Promise<HTMLButtonElement[]> {
+    const centre = scene.getStreetSlotCenter(slotIndex) as { x: number; y: number };
+    await rightClickAt(scene.game as Phaser.Game, centre.x, centre.y);
+    await waitForMenuOpen(scene);
+    return Array.from(menuRoot()?.querySelectorAll('button') ?? []) as HTMLButtonElement[];
+  }
+
+  /** The painted menu entry whose visible label is `label`. */
+  function menuButtonByLabel(buttons: HTMLButtonElement[], label: string): HTMLButtonElement {
+    const button = buttons.find((b) => b.textContent === label);
+    if (!button) {
+      throw new Error(
+        `No menu entry "${label}" (painted: ${buttons.map((b) => b.textContent).join(', ')})`,
+      );
+    }
+    return button;
+  }
+
+  /** Choose a painted menu entry with a real DOM click. */
+  function clickMenuAction(button: HTMLButtonElement): void {
+    button.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+  }
+
+  it('own card: Sell leaves a sold marker, one undo step, transcript and the demolition animation, without opening Manage Card', async () => {
+    game = await bootGame();
+    (globalThis as any).__CTX_GAME__ = game;
+    const scene = getScene(game);
+    seedStreet(scene, [{ slot: 0, id: 'ctx-street-act-sell', ownerId: 0 }]);
+    await pumpFrames(game, 6);
+
+    const biz = scene.state.streetGrid[0] as BusinessCard;
+    const undoBefore = scene.undoManager.undoSize;
+    const logBefore = (scene.state.activityLog ?? []).length;
+    const manageCard = spyNoop(scene, 'onSellCard');
+    // Spy through: the shared seam must run, and the assertion proves the menu
+    // action routed through the same seam the dialog button uses.
+    const sellSpy = vi.spyOn(scene, 'sellStreetSlot');
+
+    const buttons = await openStreetMenu(scene, 0);
+    expect(buttons.map((b) => b.textContent)).toEqual(['Sell', 'Close']);
+    clickMenuAction(menuButtonByLabel(buttons, 'Sell'));
+
+    await waitForCondition(() => scene.state.soldSlots[0] === true, {
+      label: 'street card sold',
+    });
+    // The card stays on the grid as an inert sold marker.
+    expect((scene.state.streetGrid[0] as BusinessCard).id).toBe(biz.id);
+    expect(scene.contextMenuController.isOpen).toBe(false);
+    // Exactly one undo step and a transcript entry, identical to the dialog.
+    expect(scene.undoManager.undoSize).toBe(undoBefore + 1);
+    const log = scene.state.activityLog ?? [];
+    expect(log.length).toBe(logBefore + 2); // command log + dialog-parity sold line
+    expect(log[log.length - 1].text).toContain('Sold');
+    expect(log[log.length - 1].text).toContain('coins');
+    // No Manage Card dialog was opened by the click.
+    expect(manageCard).not.toHaveBeenCalled();
+    // The animation seam ran (both entry points share it).
+    expect(sellSpy).toHaveBeenCalledWith(0);
+  }, 30_000);
+
+  it('own card: Close removes it, frees the slot and consumes exactly one action', async () => {
+    game = await bootGame();
+    (globalThis as any).__CTX_GAME__ = game;
+    const scene = getScene(game);
+    seedStreet(scene, [{ slot: 1, id: 'ctx-street-act-close', ownerId: 0 }]);
+    await pumpFrames(game, 6);
+
+    const actionsBefore = scene.state.actionsRemaining;
+    const undoBefore = scene.undoManager.undoSize;
+
+    const buttons = await openStreetMenu(scene, 1);
+    expect(buttons.map((b) => b.textContent)).toEqual(['Sell', 'Close']);
+    // Prove the menu action routes through the same seam as the dialog button.
+    const closeSpy = vi.spyOn(scene, 'closeStreetSlot');
+    clickMenuAction(menuButtonByLabel(buttons, 'Close'));
+
+    await waitForCondition(() => scene.state.streetGrid[1] === null, {
+      label: 'street card closed',
+    });
+    expect(closeSpy).toHaveBeenCalledWith(1);
+    expect(scene.contextMenuController.isOpen).toBe(false);
+    expect(scene.state.actionsRemaining).toBe(actionsBefore - 1);
+    expect(scene.undoManager.undoSize).toBe(undoBefore + 1);
+    // The freed slot is placeable again: a hand business may be placed there.
+    const replacement = makeBusiness('ctx-street-act-replacement');
+    scene.state.hand = [replacement];
+    expect(canPlaceFromHand(scene.state, 0, 1).legal).toBe(true);
+  }, 30_000);
+
+  it('with no actions left Close is omitted while Sell remains (never disabled)', async () => {
+    game = await bootGame();
+    (globalThis as any).__CTX_GAME__ = game;
+    const scene = getScene(game);
+    seedStreet(scene, [{ slot: 0, id: 'ctx-street-act-no-actions', ownerId: 0 }]);
+    scene.state.actionsRemaining = 0;
+    scene.refreshAll();
+    await pumpFrames(game, 6);
+
+    const before = invariants(scene);
+    const buttons = await openStreetMenu(scene, 0);
+    expect(buttons.map((b) => b.textContent)).toEqual(['Sell']);
+    expect(invariants(scene)).toEqual(before);
+    resetMenu(scene);
+  }, 30_000);
+
+  it('sold and opponent-owned cards are details-only with no state change and no undo step', async () => {
+    game = await bootGame();
+    (globalThis as any).__CTX_GAME__ = game;
+    const scene = getScene(game);
+    seedStreet(scene, [
+      { slot: 0, id: 'ctx-street-act-sold', ownerId: 0, sold: true },
+      { slot: 1, id: 'ctx-street-act-opponent', ownerId: 1 },
+    ]);
+    await pumpFrames(game, 6);
+
+    const before = invariants(scene);
+    for (const slot of [0, 1]) {
+      const buttons = await openStreetMenu(scene, slot);
+      expect(buttons.length, `street slot ${slot} buttons`).toBe(0);
+      expect(menuDetailLines().length).toBeGreaterThan(0);
+      resetMenu(scene);
+    }
+    expect(invariants(scene)).toEqual(before);
+  }, 30_000);
 });
 
 describe('hand card context menu actions (MS-0MX5AGIOF0060C0G)', () => {

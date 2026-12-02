@@ -1189,6 +1189,25 @@ export class MainStreetScene extends CardGameScene {
     return (this.msTurnController as any).onSellCard.apply(this.msTurnController, args);
   }
 
+  /**
+   * Shared street-sale seam (MS-0MX5AGJ9L000K3TO): the Manage Card dialog's
+   * `[ Sell ]` button and the `street-sell` context-menu action both call this,
+   * so the state transition, undo step, transcript entry, animation and
+   * rejection feedback can never drift between the two entry points.
+   */
+  public sellStreetSlot(...args: any[]): any {
+    return (this.msTurnController as any).sellStreetSlot.apply(this.msTurnController, args);
+  }
+
+  /**
+   * Shared street-close seam (MS-0MX5AGJ9L000K3TO): the Manage Card dialog's
+   * `[ Close ]` button and the `street-close` context-menu action both call
+   * this.
+   */
+  public closeStreetSlot(...args: any[]): any {
+    return (this.msTurnController as any).closeStreetSlot.apply(this.msTurnController, args);
+  }
+
   // ── Activity Log ─────────────────────────────────────────
 
   /**

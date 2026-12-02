@@ -16,7 +16,7 @@ import type { TurnResult } from '../MainStreetEngine';
 import type { DragDropPayload } from '@ui/dragDrop';
 import { startTurnPhase, endTurn, finishTurnPresentation, handleGameOver, presentEventChoiceDialog, onEventChoice, onPiggybackChoice, onPlayHeldEvent, performUndo, performRedo, presentPiggybackDialog, presentLoanOfferDialog } from './MainStreetTurnControllerTurnFlow';
 import { onBusinessCardClick, onEventCardClick, onFreeMarketRerollClick, onMoveStaffClick, onMoveStaffDestinationClick, cancelStaffMove, onRefreshMarketClick, onPeekClick, onCommunityFavourClick, onUpgradeCardClick, onHandUpgradeCardClick, onStaffCardClick, onHandBusinessCardClick, onHandEventCardClick, onDiscardHandCard } from './MainStreetTurnControllerMarketActions';
-import { onSlotClick, onSellCard, applyHandUpgradeToSlot, hasPendingTargeting, cancelPendingPlacement, streetPairDims } from './MainStreetTurnControllerPlaceSell';
+import { onSlotClick, onSellCard, sellStreetSlot, closeStreetSlot, applyHandUpgradeToSlot, hasPendingTargeting, cancelPendingPlacement, streetPairDims } from './MainStreetTurnControllerPlaceSell';
 import { initDragDrop, canPickUpBusinessCard, canDropBusinessCard, onDragDropBusiness, canPickUpUpgradeCard, canDropUpgradeCard, onDragDropUpgrade, canPickUpHandCard, canDropHandCard, onDragDropHandUpgrade, onDragDropHandBusiness } from './MainStreetTurnControllerDragDrop';
 import { animateMarketDealIn, animateMarketSwap, animateNewSynergyPairs } from './MainStreetTurnControllerAnimation';
 import { canHumanSeatAct, continueCompetitiveLastStanding, continueEndlessMode } from './MainStreetTurnControllerCompetitive';
@@ -265,5 +265,27 @@ export class MainStreetTurnController implements MainStreetTurnControllerContext
   public onSellCard(slotIndex: number): void {
     if (!canHumanSeatAct(this.scene.state)) return;
     onSellCard(this, slotIndex);
+  }
+
+  /**
+   * Shared free-sale seam (MS-0MX5AGJ9L000K3TO AC4): called by the Manage Card
+   * dialog's `[ Sell ]` button and the `street-sell` context-menu action, so
+   * the transition, undo step, transcript, animation and feedback are the
+   * same code path.
+   */
+  public sellStreetSlot(slotIndex: number): void {
+    if (!canHumanSeatAct(this.scene.state)) return;
+    sellStreetSlot(this, slotIndex);
+  }
+
+  /**
+   * Shared 1-action close seam (MS-0MX5AGJ9L000K3TO AC4): called by the Manage
+   * Card dialog's `[ Close ]` button and the `street-close` context-menu
+   * action, so the transition, undo step, animation, out-of-actions trigger
+   * and feedback are the same code path.
+   */
+  public closeStreetSlot(slotIndex: number): void {
+    if (!canHumanSeatAct(this.scene.state)) return;
+    closeStreetSlot(this, slotIndex);
   }
 }

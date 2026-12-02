@@ -24,21 +24,28 @@ import {
   dispatchContextMenuAction,
   marketActions,
   handActions,
+  streetActions,
   tooltipDetailLines,
   resolvePointerScreenPoint,
   isMarketContextMenuAction,
   isHandContextMenuAction,
+  isStreetContextMenuAction,
   HAND_APPLY_ACTION_PREFIX,
   HAND_DISCARD_ACTION_PREFIX,
   HAND_PLACE_ACTION_PREFIX,
   HAND_PLAY_ACTION_PREFIX,
   MARKET_HIRE_ACTION_ID,
   MARKET_TAKE_TO_HAND_ACTION_ID,
+  STREET_CLOSE_ACTION_ID,
+  STREET_SELL_ACTION_ID,
   type CardContextMenuDispatchHost,
   type ContextMenuTarget,
   type HandContextMenuAction,
+  type StreetContextMenuAction,
 } from '../../src/MainStreetContextMenu';
 import { canPlaceFromHand } from '../../src/MainStreetEngineCommands';
+import { canSellBusiness, canCloseBusiness } from '../../src/MainStreetMarket';
+import { canActiveSeatActOnSlot } from '../../src/MainStreetAdjacencyOwner';
 import {
   buildCardTooltipInfo,
   formatSoldCardTooltip,
@@ -208,7 +215,8 @@ describe('detail reuse per surface (AC2)', () => {
     expect(text).toContain('Synergy:');
     expect(text).toContain('Level:');
     expect(text).toContain('Click to manage:');
-    expectDetailsOnly(target, state);
+    // Action lists are covered by the street action model tests below; this
+    // suite pins the detail half only.
   });
 
   it('sold street card: equals the sold-card tooltip', () => {
@@ -234,7 +242,6 @@ describe('detail reuse per surface (AC2)', () => {
     const text = tooltipDetailLines({ surface: 'street', slotIndex: 0 }, state).join('\n');
     expect(text).toContain('Community Space:');
     expect(text).not.toContain('Business:');
-    expectDetailsOnly({ surface: 'street', slotIndex: 0 }, state);
   });
 
   it('applicant overlay: equals the applicant card tooltip', () => {
@@ -477,8 +484,9 @@ describe('market-row action model', () => {
     state.staffCards = [managing];
     state.pendingApplicant = { card: staff, targetSlotIndex: 0 };
 
+    // The street surface gained its own action slice (MS-0MX5AGJ9L000K3TO);
+    // these remain details-only until their slices land.
     const targets: ContextMenuTarget[] = [
-      { surface: 'street', slotIndex: 0 },
       { surface: 'applicant' },
       { surface: 'staff-pile', memberIndex: 0 },
       { surface: 'incident-deck' },
@@ -509,6 +517,8 @@ function dispatchHost(state: ReturnType<typeof baseState>) {
     },
     onPlayHeldEvent: (handIndex) => { calls.push({ seam: 'onPlayHeldEvent', handIndex }); },
     onDiscardHandCard: (handIndex) => { calls.push({ seam: 'onDiscardHandCard', handIndex }); },
+    sellStreetSlot: (slotIndex) => { calls.push({ seam: 'sellStreetSlot', slotIndex }); },
+    closeStreetSlot: (slotIndex) => { calls.push({ seam: 'closeStreetSlot', slotIndex }); },
   };
   return { host, calls };
 }
@@ -989,5 +999,195 @@ describe('hand action dispatch translation (AC5)', () => {
     const action = handActions({ surface: 'hand', index: 0 }, state)[0];
     expect(isHandContextMenuAction(action)).toBe(true);
     expect(isMarketContextMenuAction(action)).toBe(false);
+  });
+});
+
+// ── Street action model (MS-0MX5AGJ9L000K3TO, AC1–AC3, AC6) ──
+
+/** A MarketPhase state holding one street card, a live budget and a purse. */
+function streetState(
+  slot: number,
+  card: BusinessCard,
+  options: { sold?: boolean; ownerId?: number | null } = {},
+): ReturnType<typeof baseState> {
+  const state = baseState();
+  state.phase = 'MarketPhase';
+  state.actionsRemaining = 5;
+  state.resourceBank.coins = 9999;
+  state.streetGrid[slot] = card;
+  if (options.sold) state.soldSlots[slot] = true;
+  if (options.ownerId !== undefined) {
+    state.activePlayerId = 0;
+    state.ownerTaggedGrid = state.streetGrid.map((occupant, index) => ({
+      card: occupant,
+      ownerId: index === slot ? options.ownerId ?? null : null,
+    })) as NonNullable<ReturnType<typeof baseState>['ownerTaggedGrid']>;
+  }
+  return state;
+}
+
+/** The action ids a street target offers, in menu order. */
+function streetIds(target: ContextMenuTarget, state: ReturnType<typeof baseState>): string[] {
+  return streetActions(target, state).map((action) => action.id);
+}
+
+describe('street action model (AC1–AC3, AC6)', () => {
+  it('an own, not-sold business offers Sell then Close with typed dispatch data', () => {
+    const biz = makeBusiness('ctx-street-sellable');
+    const state = streetState(2, biz);
+    const target: ContextMenuTarget = { surface: 'street', slotIndex: 2 };
+
+    const actions = buildCardContextMenu(target, state).actions;
+    expect(actions.map((a) => a.id)).toEqual([STREET_SELL_ACTION_ID, STREET_CLOSE_ACTION_ID]);
+
+    const [sell, close] = actions as StreetContextMenuAction[];
+    expect(sell.label).toBe('Sell');
+    expect(sell.kind).toBe('sell');
+    expect(sell.surface).toBe('street');
+    expect(sell.slotIndex).toBe(2);
+    expect(sell.cardId).toBe(biz.id);
+    expect(sell.enabled).not.toBe(false);
+    expect(isStreetContextMenuAction(sell)).toBe(true);
+
+    expect(close.label).toBe('Close');
+    expect(close.kind).toBe('close');
+    expect(close.surface).toBe('street');
+    expect(close.slotIndex).toBe(2);
+    expect(close.cardId).toBe(biz.id);
+    expect(close.enabled).not.toBe(false);
+    expect(isStreetContextMenuAction(close)).toBe(true);
+
+    // The model is exactly the shared predicates — no new legality rule.
+    expect(streetIds(target, state)).toEqual([
+      ...(canSellBusiness(state, 2, false).legal ? [STREET_SELL_ACTION_ID] : []),
+      ...(canCloseBusiness(state, 2, false).legal ? [STREET_CLOSE_ACTION_ID] : []),
+    ]);
+  });
+
+  it('a community-space street card offers the same two actions', () => {
+    const cs = makeCommunitySpace('ctx-street-cs');
+    const state = streetState(0, cs);
+    expect(streetIds({ surface: 'street', slotIndex: 0 }, state))
+      .toEqual([STREET_SELL_ACTION_ID, STREET_CLOSE_ACTION_ID]);
+  });
+
+  it('with no daily actions left Close is omitted while Sell remains (AC2)', () => {
+    const state = streetState(1, makeBusiness('ctx-street-no-actions'));
+    state.actionsRemaining = 0;
+
+    // Close costs an action, so it is absent — never offered disabled.
+    expect(streetIds({ surface: 'street', slotIndex: 1 }, state)).toEqual([STREET_SELL_ACTION_ID]);
+    expect(canCloseBusiness(state, 1, false).legal).toBe(false);
+    expect(canSellBusiness(state, 1, false).legal).toBe(true);
+  });
+
+  it('a zero-coin purse never hides Sell: the refund is not a gate (AC2)', () => {
+    const state = streetState(0, makeBusiness('ctx-street-broke'));
+    state.resourceBank.coins = 0;
+    // The dialog shows the refund for a free sale; the menu must not hide the
+    // entry just because the player is broke.
+    expect(streetIds({ surface: 'street', slotIndex: 0 }, state))
+      .toEqual([STREET_SELL_ACTION_ID, STREET_CLOSE_ACTION_ID]);
+  });
+
+  it('a sold street card is details-only (AC3)', () => {
+    const state = streetState(1, makeBusiness('ctx-street-already-sold'), { sold: true });
+    const target: ContextMenuTarget = { surface: 'street', slotIndex: 1 };
+    expect(streetActions(target, state)).toEqual([]);
+    expect(buildCardContextMenu(target, state).actions).toEqual([]);
+    // Details still paint (the card is on the board as an inert marker).
+    expect(buildCardContextMenu(target, state).detailLines.length).toBeGreaterThan(0);
+  });
+
+  it('an opponent-owned street card is details-only (AC3)', () => {
+    const state = streetState(3, makeBusiness('ctx-street-opponent'), { ownerId: 1 });
+    const target: ContextMenuTarget = { surface: 'street', slotIndex: 3 };
+    expect(streetActions(target, state)).toEqual([]);
+    expect(buildCardContextMenu(target, state).actions).toEqual([]);
+    // Ownership, not the action list, is what removes the entries.
+    expect(canActiveSeatActOnSlot(state, 3).legal).toBe(false);
+  });
+
+  it('an own, owner-tagged slot is actionable in competitive play (AC3)', () => {
+    const state = streetState(0, makeBusiness('ctx-street-own-tagged'), { ownerId: 0 });
+    expect(streetIds({ surface: 'street', slotIndex: 0 }, state))
+      .toEqual([STREET_SELL_ACTION_ID, STREET_CLOSE_ACTION_ID]);
+  });
+
+  it('an empty, out-of-range or non-street target yields no actions', () => {
+    const state = streetState(0, makeBusiness('ctx-street-empty-check'));
+    expect(streetActions({ surface: 'street', slotIndex: 1 }, state)).toEqual([]);
+    expect(streetActions({ surface: 'street', slotIndex: 99 }, state)).toEqual([]);
+    expect(streetActions({ surface: 'market', slotIndex: 0 }, state)).toEqual([]);
+  });
+});
+
+describe('street action dispatch translation (AC5)', () => {
+  it('maps Sell and Close to the shared sellStreetSlot / closeStreetSlot seams', () => {
+    const biz = makeBusiness('ctx-street-dispatch');
+    const state = streetState(4, biz);
+    const target: ContextMenuTarget = { surface: 'street', slotIndex: 4 };
+    const { host, calls } = dispatchHost(state);
+
+    const [sell, close] = streetActions(target, state);
+    expect(dispatchContextMenuAction(sell, target, host)).toBe('sellStreetSlot');
+    expect(dispatchContextMenuAction(close, target, host)).toBe('closeStreetSlot');
+    expect(calls).toEqual([
+      { seam: 'sellStreetSlot', slotIndex: 4 },
+      { seam: 'closeStreetSlot', slotIndex: 4 },
+    ]);
+  });
+
+  it('returns null for a foreign id and calls no seam', () => {
+    const state = streetState(0, makeBusiness('ctx-street-foreign'));
+    const target: ContextMenuTarget = { surface: 'street', slotIndex: 0 };
+    const { host, calls } = dispatchHost(state);
+
+    expect(dispatchContextMenuAction({ id: 'street-demolish', label: 'Demolish' }, target, host))
+      .toBeNull();
+    expect(calls).toEqual([]);
+  });
+
+  it('returns null when the target surface, slot or card disagrees', () => {
+    const biz = makeBusiness('ctx-street-mismatch');
+    const state = streetState(0, biz);
+    const target: ContextMenuTarget = { surface: 'street', slotIndex: 0 };
+    const action = streetActions(target, state)[0];
+    const { host, calls } = dispatchHost(state);
+
+    // Surface mismatch.
+    expect(dispatchContextMenuAction(action, { surface: 'market', slotIndex: 0 }, host)).toBeNull();
+    // Target slot mismatch.
+    expect(dispatchContextMenuAction(action, { surface: 'street', slotIndex: 2 }, host)).toBeNull();
+    // The pressed card left the slot and a different card now sits there.
+    state.streetGrid[0] = makeBusiness('ctx-street-mismatch-other', 1);
+    expect(dispatchContextMenuAction(action, target, host)).toBeNull();
+    expect(calls).toEqual([]);
+  });
+
+  it('returns null for a forged descriptor whose id and kind disagree', () => {
+    const biz = makeBusiness('ctx-street-forged');
+    const state = streetState(1, biz);
+    const target: ContextMenuTarget = { surface: 'street', slotIndex: 1 };
+    const { host, calls } = dispatchHost(state);
+    const forged = {
+      id: STREET_SELL_ACTION_ID,
+      label: 'Sell',
+      surface: 'street' as const,
+      slotIndex: 1,
+      cardId: biz.id,
+      kind: 'close' as const,
+    };
+
+    expect(dispatchContextMenuAction(forged, target, host)).toBeNull();
+    expect(calls).toEqual([]);
+  });
+
+  it('classifies street descriptors through the shared predicate', () => {
+    const state = streetState(0, makeBusiness('ctx-street-predicate'));
+    const [sell] = streetActions({ surface: 'street', slotIndex: 0 }, state);
+    expect(isStreetContextMenuAction(sell)).toBe(true);
+    expect(isMarketContextMenuAction(sell)).toBe(false);
+    expect(isHandContextMenuAction(sell)).toBe(false);
   });
 });

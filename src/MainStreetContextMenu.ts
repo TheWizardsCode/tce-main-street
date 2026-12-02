@@ -18,10 +18,11 @@
  *   the live state into the engine's {@link ContextMenuViewContent} shape.
  *   Surfaced actions are appended by their own slices: this module grows the
  *   **market-row** actions ({@link marketActions} — *Take to hand* and
- *   *Hire*) and the **hand** actions ({@link handActions} — *Place at Slot N*,
- *   *Apply to <business>*, *Play* and *Discard*), and
+ *   *Hire*), the **hand** actions ({@link handActions} — *Place at Slot N*,
+ *   *Apply to <business>*, *Play* and *Discard*) and the **street** actions
+ *   ({@link streetActions} — *Sell* and *Close*), and
  *   {@link dispatchContextMenuAction} translates them back to the existing
- *   left-click/drag turn-controller seams.
+ *   left-click/drag/dialog turn-controller seams.
  *
  * The module is renderer-free: it imports no Phaser symbol and is
  * unit-testable headlessly. It imports `@ui/ContextMenu` types only
@@ -44,6 +45,8 @@ import type {
 } from './MainStreetCards';
 import { canAddToHand } from './MainStreetMarketHand';
 import { canPlaceFromHand } from './MainStreetEngineCommands';
+import { canCloseBusiness, canSellBusiness } from './MainStreetMarket';
+import { canActiveSeatActOnSlot } from './MainStreetAdjacencyOwner';
 import {
   canPlayEvent,
   canPlayUpgradeFromHand,
@@ -219,10 +222,14 @@ export interface MarketContextMenuAction extends ContextMenuAction {
 /**
  * The unified Main Street menu-action shape.
  *
- * Market-row and hand actions exist so far; later surface slices widen this
- * union without changing the renderer-free {@link CardContextMenu} contract.
+ * Market-row, hand and street actions exist so far; later surface slices widen
+ * this union without changing the renderer-free {@link CardContextMenu}
+ * contract.
  */
-export type MainStreetContextMenuAction = MarketContextMenuAction | HandContextMenuAction;
+export type MainStreetContextMenuAction =
+  | MarketContextMenuAction
+  | HandContextMenuAction
+  | StreetContextMenuAction;
 
 /** True when the daily action budget still allows a card press. */
 function hasActionLeft(state: MainStreetState): boolean {
@@ -319,10 +326,31 @@ export function buildCardContextMenu(
 ): CardContextMenu {
   return {
     detailLines: tooltipDetailLines(target, state),
-    actions: target.surface === 'hand'
-      ? handActions(target, state)
-      : marketActions(target, state),
+    actions: actionsForTarget(target, state),
   };
+}
+
+/**
+ * Route a target to the action list of its own surface slice.
+ *
+ * One place maps a surface to its slice, so a new surface never silently
+ * inherits another surface's actions (every unowned surface stays a
+ * details-only menu).
+ */
+function actionsForTarget(
+  target: ContextMenuTarget,
+  state: MainStreetState,
+): readonly MainStreetContextMenuAction[] {
+  switch (target.surface) {
+    case 'market':
+      return marketActions(target, state);
+    case 'hand':
+      return handActions(target, state);
+    case 'street':
+      return streetActions(target, state);
+    default:
+      return [];
+  }
 }
 
 // ── Hand actions (MS-0MX5AGIOF0060C0G) ──────────────────────
@@ -514,6 +542,104 @@ export function handActions(
   return actions;
 }
 
+// ── Street actions (MS-0MX5AGJ9L000K3TO) ────────────────────
+
+/** Stable dispatch id of the street *Sell* action. */
+export const STREET_SELL_ACTION_ID = 'street-sell';
+
+/** Stable dispatch id of the street *Close* action. */
+export const STREET_CLOSE_ACTION_ID = 'street-close';
+
+/** The stable kind of a street menu action. */
+export type StreetActionKind = 'sell' | 'close';
+
+/**
+ * A street menu entry with its typed dispatch data.
+ *
+ * `id` is the stable handle the engine hands back; `surface`, `kind`,
+ * `slotIndex` and `cardId` carry the same identity in typed form, so dispatch
+ * never parses a label or re-derives which street slot was pressed.
+ */
+export interface StreetContextMenuAction extends ContextMenuAction {
+  /** The surface this action belongs to. */
+  readonly surface: 'street';
+  /** The action's typed kind, for dispatch without string parsing. */
+  readonly kind: StreetActionKind;
+  /** The 0-based street slot the action targets. */
+  readonly slotIndex: number;
+  /** The live card id the action targets (re-read when it is dispatched). */
+  readonly cardId: string;
+}
+
+function streetSellAction(slotIndex: number, cardId: string): StreetContextMenuAction {
+  return {
+    id: STREET_SELL_ACTION_ID,
+    label: 'Sell',
+    surface: 'street',
+    kind: 'sell',
+    slotIndex,
+    cardId,
+  };
+}
+
+function streetCloseAction(slotIndex: number, cardId: string): StreetContextMenuAction {
+  return {
+    id: STREET_CLOSE_ACTION_ID,
+    label: 'Close',
+    surface: 'street',
+    kind: 'close',
+    slotIndex,
+    cardId,
+  };
+}
+
+/**
+ * The ordered actions a placed street card offers, derived from live state.
+ *
+ * Every entry is gated by the predicate the equivalent Manage Card dialog
+ * button runs — no rule is re-implemented and no entry is offered disabled:
+ *
+ * - **ownership** — {@link canActiveSeatActOnSlot} must accept the slot; an
+ *   opponent-owned slot (competitive mode) offers nothing.
+ * - **`Sell`** (free, keeps the card on the grid as an inert sold marker) —
+ *   offered when {@link canSellBusiness} accepts the slot. A sale is free, so
+ *   an empty purse or a zero refund never hides it: the refund is shown by the
+ *   dialog and is not a gate.
+ * - **`Close`** (costs 1 action, removes the card and frees the slot) —
+ *   offered when {@link canCloseBusiness} accepts the slot, which includes the
+ *   daily-action budget; with no actions left `Close` is omitted while `Sell`
+ *   remains.
+ *
+ * A sold card, an empty/free slot, an opponent-owned slot or an unresolvable
+ * index therefore yields an empty list — the details-only menu (AC3).
+ *
+ * @param target The event-time street target.
+ * @param state  Live game state.
+ * @returns The ordered actions, or an empty list for a details-only menu.
+ */
+export function streetActions(
+  target: ContextMenuTarget,
+  state: MainStreetState,
+): readonly StreetContextMenuAction[] {
+  if (target.surface !== 'street') return [];
+  const slotIndex = target.slotIndex;
+  const card = state.streetGrid?.[slotIndex];
+  if (!card) return [];
+
+  // Ownership first: a slot the acting seat may not act on is details-only,
+  // exactly as parent criterion 11 requires for opponent-owned cards.
+  if (!canActiveSeatActOnSlot(state, slotIndex).legal) return [];
+
+  const actions: StreetContextMenuAction[] = [];
+  if (canSellBusiness(state, slotIndex, false).legal) {
+    actions.push(streetSellAction(slotIndex, card.id));
+  }
+  if (canCloseBusiness(state, slotIndex, false).legal) {
+    actions.push(streetCloseAction(slotIndex, card.id));
+  }
+  return actions;
+}
+
 // ── Action dispatch ──────────────────────────────────────────
 
 /** The turn-controller click seam a market menu action dispatches through. */
@@ -530,8 +656,14 @@ export type HandCardClickSeam =
   | 'onPlayHeldEvent'
   | 'onDiscardHandCard';
 
+/** The turn-controller seam a street menu action dispatches through. */
+export type StreetCardActionSeam = 'sellStreetSlot' | 'closeStreetSlot';
+
 /** Every seam a card context-menu action can dispatch through. */
-export type CardContextMenuSeam = MarketCardClickSeam | HandCardClickSeam;
+export type CardContextMenuSeam =
+  | MarketCardClickSeam
+  | HandCardClickSeam
+  | StreetCardActionSeam;
 
 /**
  * The scene surface dispatch needs: live state, the four market click seams
@@ -571,6 +703,18 @@ export interface CardContextMenuDispatchHost {
   onPlayHeldEvent(handIndex?: number): void;
   /** Discards a held card. */
   onDiscardHandCard(handIndex: number | null): void;
+
+  // ── Street seams (MS-0MX5AGJ9L000K3TO) ─────────────────────
+  /**
+   * The shared free-sale seam the Manage Card dialog's `[ Sell ]` button and
+   * the `street-sell` menu action both call.
+   */
+  sellStreetSlot(slotIndex: number): void;
+  /**
+   * The shared 1-action close seam the Manage Card dialog's `[ Close ]`
+   * button and the `street-close` menu action both call.
+   */
+  closeStreetSlot(slotIndex: number): void;
 }
 
 /** Whether `action` carries the typed market dispatch data this slice emits. */
@@ -598,6 +742,20 @@ export function isHandContextMenuAction(
       || candidate.kind === 'discard');
 }
 
+/** Whether `action` carries the typed street dispatch data this slice emits. */
+export function isStreetContextMenuAction(
+  action: ContextMenuAction,
+): action is StreetContextMenuAction {
+  const candidate = action as Partial<StreetContextMenuAction>;
+  if (candidate.surface !== 'street') return false;
+  if (typeof candidate.slotIndex !== 'number') return false;
+  if (typeof candidate.cardId !== 'string') return false;
+  // The id and kind must agree: a forged "sell" id carrying a close kind (or
+  // vice versa) is not a descriptor this slice emits.
+  return (candidate.id === STREET_SELL_ACTION_ID && candidate.kind === 'sell')
+    || (candidate.id === STREET_CLOSE_ACTION_ID && candidate.kind === 'close');
+}
+
 /**
  * Translate a chosen market action into the existing turn-controller seam.
  *
@@ -621,6 +779,9 @@ export function dispatchContextMenuAction(
 ): CardContextMenuSeam | null {
   if (isHandContextMenuAction(action)) {
     return dispatchHandContextMenuAction(action, target, host);
+  }
+  if (isStreetContextMenuAction(action)) {
+    return dispatchStreetContextMenuAction(action, target, host);
   }
   if (!isMarketContextMenuAction(action)) return null;
   if (target.surface !== 'market') return null;
@@ -720,6 +881,45 @@ function dispatchHandContextMenuAction(
     default:
       return null;
   }
+}
+
+/**
+ * Translate a chosen street action into the shared Manage Card dialog seam.
+ *
+ * The card is re-read from live state at the target slot, so a shifted or
+ * repainted street can never close/sell a different card than the player
+ * pressed. Dispatch calls the **same** `sellStreetSlot` / `closeStreetSlot`
+ * the dialog's `[ Sell ]` / `[ Close ]` buttons call, so the state transition,
+ * undo step, transcript entry, animation, flash confirmation, refresh and
+ * rejection feedback are identical — no command and no legality rule is
+ * duplicated. The seam itself re-guards legality, so a stale request shows
+ * the same rejection feedback the dialog shows.
+ *
+ * A foreign id, a non-street target, a slot mismatch or a card that has left
+ * the slot resolves to `null` — an explicit no-op.
+ *
+ * @param action The descriptor the engine handed back.
+ * @param target The event-time street target retained on the menu request.
+ * @param host   The scene's live state and street seams.
+ * @returns The seam invoked, or `null` when the action is not dispatchable.
+ */
+function dispatchStreetContextMenuAction(
+  action: StreetContextMenuAction,
+  target: ContextMenuTarget,
+  host: CardContextMenuDispatchHost,
+): StreetCardActionSeam | null {
+  if (target.surface !== 'street') return null;
+  if (target.slotIndex !== action.slotIndex) return null;
+
+  const card = host.state.streetGrid?.[action.slotIndex];
+  if (!card || card.id !== action.cardId) return null;
+
+  if (action.kind === 'sell') {
+    host.sellStreetSlot(action.slotIndex);
+    return 'sellStreetSlot';
+  }
+  host.closeStreetSlot(action.slotIndex);
+  return 'closeStreetSlot';
 }
 
 // ── Scene wiring helpers ─────────────────────────────────────

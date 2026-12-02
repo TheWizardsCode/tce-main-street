@@ -234,8 +234,10 @@ plays when a sale is confirmed: a brief demolition on the sold card (a
 pre-sold card snapshot shrinks/fades over ~380ms, revealing the dimmed SOLD
 state after), then a refund coin flies from the sold slot to the HUD coins
 counter with `sfx-coin-pop` and a "+€refund" pop lands at the counter.
-Triggered by `MainStreetOverlayContent.showSellConfirmation()`'s Sell button
-(only when the sell command succeeded). See
+Triggered by the shared `sellStreetSlot()` seam in
+`MainStreetTurnControllerPlaceSell.ts` (only when the sell command succeeded),
+which both the Manage Card dialog's `[ Sell ]` button and the `street-sell`
+right-click context-menu action call. See
 `docs/game/ux-visual-audio.md` for the design notes.
 
 - Reduced motion: single "+€refund" pop + coin SFX retained; demolition and
@@ -249,12 +251,14 @@ height sizes from the employed-staff row count below — flat 360px when nobody
 is employed):
 
 - **[Sell]** — free; refunds coins (`sellBusinessCommand`) and leaves the card
-  on the grid as an inert *sold* marker (existing behaviour).
+  on the grid as an inert *sold* marker (existing behaviour). Calls the shared
+  `sellStreetSlot()` seam.
 - **[Close]** — costs **1 action, no coins** (`closeBusinessCommand` via the
   shared `consumeAction` enforcement point); removes the card from `streetGrid`
-  into `discardPile`, recalculates neighbours, and frees the slot. Closing also
-  applies a **reputation consequence** (MS-0MURC6XO8005W57D): reputation changes
-  by `−(cardReputationPerTurn × closeReputationMultiplier)` (default 20, floored
+  into `discardPile`, recalculates neighbours, and frees the slot. Calls the
+  shared `closeStreetSlot()` seam. Closing also applies a **reputation
+  consequence** (MS-0MURC6XO8005W57D): reputation changes by
+  `−(cardReputationPerTurn × closeReputationMultiplier)` (default 20, floored
   at 0), so a reputation-positive card is a penalty and a nuisance card is a
   boost; the result is undoable and shown in the log. Illegal closes (no
   actions, sold slot, empty slot) produce illegal-move feedback and no state

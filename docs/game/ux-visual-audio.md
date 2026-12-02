@@ -112,7 +112,7 @@ predicate the equivalent click/drag seam itself runs, and an illegal action is
 | Hand | event (Investment) | `Play` | `canPlayEvent` |
 | Hand | event (Incident) | — (no `Play`) | Incident events cannot be played from hand |
 | Hand | any card | `Discard` (always offered) | the discard path is action-free; its own phase/tutorial guard supplies the rejection feedback |
-| Street / Applicant / Staff Pile | any | — details only | their action slices are pending |
+| Applicant / Staff Pile | any | — details only | their action slices are pending |
 
 - **Stable ids, typed data and 1-based labels.** Hand ids carry the **0-based**
   indices (`hand-place-<handIndex>-<slotIndex>`,
@@ -142,6 +142,43 @@ predicate the equivalent click/drag seam itself runs, and an illegal action is
 - **Every hand card offers `Discard`.** Even a card with no legal target (an
   upgrade with no matching business, an Incident event) still offers
   `Discard`, so a hand menu is never actions-empty.
+
+### Street actions (MS-0MX5AGJ9L000K3TO)
+
+Street cards append their own actions to the menu model:
+`streetActions(target, state)` returns the ordered entries and
+`buildCardContextMenu` supplies them as `actions`. Every entry is gated by the
+predicate the equivalent **Manage Card** dialog button runs, and an illegal
+action is **omitted** — never offered disabled.
+
+| Surface | Card family / state | Menu action | Gate |
+|---|---|---|---|
+| Street | own business / community-space, not sold | `Sell` (free) | `canSellBusiness(state, slotIndex, false)` plus `canActiveSeatActOnSlot` ownership |
+| Street | own business / community-space, not sold | `Close` (1 action) | `canCloseBusiness(state, slotIndex, false)` (includes the daily-action budget) plus `canActiveSeatActOnSlot` ownership |
+| Street | own, no daily actions left | `Sell` only | `Close` costs an action, so it is omitted |
+| Street | sold / opponent-owned | — details only | a sold card is inert and an opponent-owned slot is not actionable (ownership gate) |
+
+- **Stable ids and typed data.** Each entry carries a stable id
+  (`street-sell`, `street-close`) plus `surface`, `slotIndex`, `cardId` and
+  `kind`, so dispatch never parses a label.
+- **One shared seam with the Manage Card dialog.** The dialog's `[ Sell ]` and
+  `[ Close ]` button bodies were extracted into `sellStreetSlot()` /
+  `closeStreetSlot()` in `src/scenes/MainStreetTurnControllerPlaceSell.ts`;
+  the dialog buttons and the `street-sell` / `street-close` menu actions both
+  call them, so the state transition (free sale keeps the card as an inert
+  sold marker; close spends exactly one action and frees the slot), undo step,
+  transcript entry (`Sold … for +N coins`), sell-demolition + refund coin-fly
+  or close-demolition animation, flash confirmation, refresh/undo-button update
+  and rejection feedback are identical. `dispatchContextMenuAction` re-reads
+  the card from live state at the target slot and returns `null` for a foreign
+  id, a non-street target, a slot mismatch or a card that has left the slot —
+  an explicit no-op, never a fallback to a different seam.
+- **The Manage Card dialog remains for left-click.** The right-click menu is an
+  additional entry point; a left-click on a non-sold street card still opens
+  the dialog with `[ Sell ]` / `[ Close ]` / `[ Cancel ]`.
+- **Refund is not a gate.** A sale is free, so an empty purse (or a zero
+  refund) never hides `Sell`; the dialog still shows the sale value and the
+  menu offers the same transition.
 
 ## ToneForge runtime audio (opt-in + fallback)
 
