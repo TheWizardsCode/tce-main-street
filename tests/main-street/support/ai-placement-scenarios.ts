@@ -214,13 +214,11 @@ export function createPlacementScenario(
 
 /**
  * How far above the seat's coin balance a business still counts as
- * *reachable* for hand maintenance: within this multiple of current coins the
- * AI will hold the card so it can place it once the shortfall is earned.
- *
- * The exact value is the contract between the hand-maintenance tests and the
- * implementation slice (`MS-0MX6024GT006M5N4`), so both read the same number.
+ * *reachable* for hand maintenance. Re-exported from the implementation
+ * (`MS-0MX6024GT006M5N4`) so the slice's calibration is the single source of
+ * truth the tests read.
  */
-export const REACHABLE_BUSINESS_COST_MULTIPLE = 2;
+export { REACHABLE_BUSINESS_COST_MULTIPLE } from '../../../src/MainStreetAiStrategy';
 
 /** Whether *card* is a business card (community spaces are not businesses). */
 export function isBusinessCard(card: ScenarioCard): card is BusinessCard {
@@ -228,17 +226,10 @@ export function isBusinessCard(card: ScenarioCard): card is BusinessCard {
 }
 
 /**
- * Whether a business card is affordable now, or *reachable* — within
- * {@link REACHABLE_BUSINESS_COST_MULTIPLE} times the seat's current coins.
+ * Whether a business card is affordable now, or *reachable* — within the
+ * implementation's reach multiple of the seat's current coins.
  */
-export function isReachableBusiness(
-  state: MainStreetState,
-  card: BusinessCard,
-): boolean {
-  const coins = state.resourceBank.coins;
-  if (card.cost <= coins) return true;
-  return coins > 0 && card.cost <= coins * REACHABLE_BUSINESS_COST_MULTIPLE;
-}
+export { isReachableBusinessCard as isReachableBusiness } from '../../../src/MainStreetAiStrategy';
 
 /** Number of business cards held in hand. */
 export function businessCardsInHand(state: MainStreetState): number {

@@ -40,6 +40,7 @@ import {
   type PlayEventFromHandAction,
   type CommunityFavourAction,
   type CloseBusinessAction,
+  type DiscardFromHandAction,
   canPlaceStaffCardOnBusiness,
 } from './MainStreetEngine';
 import {
@@ -1297,6 +1298,50 @@ function isAcquisitionEligible(
  *   acquisition gates ({@link isAcquisitionEligible}); a gated card scores 0
  *   so the caller's `> 0` check never selects it (MS-0MV5VOIV40020KXT).
  */
+/**
+ * How far above the seat's coin balance a business still counts as
+ * *reachable* for hand maintenance: within this multiple the AI holds the card
+ * so it can place it once the shortfall is earned
+ * (`MS-0MX6024GT006M5N4`, parent AC2).
+ *
+ * Calibration evidence: the canonical greedy Monte Carlo set is run with the
+ * constant at 2; a business at most twice the current balance is reachable
+ * within the planning horizon (`aiPlanningHorizon`), while a farther target is
+ * the hoarding the acquisition gate (`MS-0MV5VOIV40020KXT`) exists to stop.
+ */
+export const REACHABLE_BUSINESS_COST_MULTIPLE = 2;
+
+/**
+ * Coin-equivalent bonus added to a reachable business's acquisition score
+ * while the seat holds no business card at all.
+ *
+ * Placement-first priority can only place what the hand contains
+ * (`MS-0MX5VC4C10071IW9` AC2), so a hand with no business is worth fixing even
+ * when another card's listed cost is a little higher. The bonus is large
+ * enough to outrank any single comparable acquisition (an eligible upgrade or
+ * event) but is only applied when the hand is business-less — once a business
+ * is held, acquisition reverts to the plain lock-in value.
+ */
+export const BUSINESS_IN_HAND_PREFERENCE_BONUS = 250;
+
+/** Whether the seat currently holds at least one business card. */
+function holdsBusinessCard(state: MainStreetState): boolean {
+  return (state.hand ?? []).some(card => card.family === 'business');
+}
+
+/**
+ * Whether *card* is affordable now, or close enough to be *reachable* — within
+ * {@link REACHABLE_BUSINESS_COST_MULTIPLE} times the seat's current coins.
+ */
+export function isReachableBusinessCard(
+  state: MainStreetState,
+  card: { cost: number },
+): boolean {
+  const coins = state.resourceBank.coins;
+  if (card.cost <= coins) return true;
+  return coins > 0 && card.cost <= coins * REACHABLE_BUSINESS_COST_MULTIPLE;
+}
+
 function scoreMarketAcquisition(
   state: MainStreetState,
   action: MoveToHandAction | BuyEventAction,
@@ -1306,8 +1351,51 @@ function scoreMarketAcquisition(
   }
   const card = state.market.cards.find(c => c.id === action.cardId);
   if (!card) return 0;
+  // The MS-0MV5VOIV40020KXT gates run first and are unchanged: an unaffordable
+  // business with no income stream, or an upgrade without an owned target,
+  // still scores 0 and is never taken.
   if (!isAcquisitionEligible(state, card)) return 0;
+  // Business-in-hand maintenance (parent AC2): while the hand holds no
+  // business, a reachable business outranks any comparable acquisition so the
+  // placement-first chain always has something to place.
+  if (
+    card.family === 'business' &&
+    !holdsBusinessCard(state) &&
+    isReachableBusinessCard(state, card)
+  ) {
+    return card.cost + BUSINESS_IN_HAND_PREFERENCE_BONUS;
+  }
   return card.cost;
+}
+
+/**
+ * Discard candidates for a full hand, protecting the seat's last business card
+ * (`MS-0MX6024GT006M5N4`, parent AC2).
+ *
+ * The discard tier values freeing a hand slot against the reputation paid, and
+ * previously could pick the last business card as the cheapest card to let go
+ * — leaving placement-first with nothing to place. The last business card is
+ * therefore excluded whenever any other card is discardable; if it is the only
+ * card left, it stays a candidate so the hand can still be freed.
+ *
+ * @param state        Current game state (read-only).
+ * @param legalActions Enumerated legal actions.
+ * @returns The `discard-from-hand` candidates to rank.
+ */
+export function discardCandidates(
+  state: MainStreetState,
+  legalActions: PlayerAction[],
+): DiscardFromHandAction[] {
+  const discards = legalActions.filter(
+    a => a.type === 'discard-from-hand',
+  ) as DiscardFromHandAction[];
+  const hand = state.hand ?? [];
+  const businessCount = hand.filter(card => card.family === 'business').length;
+  if (businessCount > 1) return discards;
+  const withoutLastBusiness = discards.filter(
+    a => hand[a.handIndex]?.family !== 'business',
+  );
+  return withoutLastBusiness.length > 0 ? withoutLastBusiness : discards;
 }
 
 /**
@@ -1607,7 +1695,9 @@ const chooseGreedyAction = (
     // Discarding costs the card's coin value in reputation, so only take it
     // when the capacity benefit outweighs the reputation loss; prefer the
     // lowest-cost card when several are worth discarding (CG-0MTQ7KUVF009ELQK).
-    const discardActions = legalActions.filter(a => a.type === 'discard-from-hand');
+    // The seat's last business card is protected while anything else can be
+    // discarded (parent AC2, {@link discardCandidates}).
+    const discardActions = discardCandidates(state, legalActions);
     if (discardActions.length > 0) {
       const best = pickBest(discardActions, a => scoreAction(state, a), rng);
       if (scoreAction(state, best) > 0) {

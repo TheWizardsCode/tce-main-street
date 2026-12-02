@@ -83,6 +83,24 @@ not itself enable a placement that same turn.
 | 10 | `hire-staff` | |
 | 11 | `end-turn` | |
 
+### Business-in-hand maintenance (AC2, MS-0MX6024GT006M5N4)
+
+Placement-first priority can only place what the hand holds, so the acquisition
+tier keeps a business available:
+
+- **Reachable-business preference** — while the hand contains **no** business
+  card, a business within `REACHABLE_BUSINESS_COST_MULTIPLE` (2×) of the seat's
+  current coins scores `cost + BUSINESS_IN_HAND_PREFERENCE_BONUS` (250) in the
+  `move-to-hand` tier, so it outranks a comparable upgrade or event acquisition.
+  Once a business is held, acquisition reverts to the plain lock-in value.
+- **Last-business discard protection** — `discardCandidates` excludes the
+  seat's last business card whenever any other card is discardable; if it is the
+  only card, it stays a candidate so the hand can still be freed.
+- The `MS-0MV5VOIV40020KXT` acquisition gates run **first** and are unchanged: an
+  unaffordable business with no income stream, and an upgrade without an owned
+  target, still score 0. "Reachable" is a preference between cards the gates
+  already admit, never a bypass.
+
 ### Same-turn enabler exception
 
 `enablesBusinessPlacement(state, action)` classifies the three actions that can

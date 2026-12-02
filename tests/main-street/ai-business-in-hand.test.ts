@@ -12,19 +12,25 @@
  * chosen actions), so the assertions describe observable behaviour rather than
  * a simulated copy of the strategy.
  *
- * Red-phase case
- * --------------
- * The upgrade-precedence case is authored `it.fails`: today the acquisition tier
- * ranks a market card by its listed cost, so an eligible (but unaffordable)
- * upgrade outscores a reachable business and the AI ends the turn with no
- * business. `MS-0MX6024GT006M5N4` implements the preference and flips it.
+ * Red-phase history
+ * -----------------
+ * The upgrade-precedence cases were authored `it.fails` in the test-first child
+ * (`MS-0MX6023XW000TEBP`): the acquisition tier ranked a market card by its
+ * listed cost, so an eligible (but unaffordable) upgrade outscored a reachable
+ * business and the AI ended the turn with no business. They are now active
+ * (`it`) — `MS-0MX6024GT006M5N4` added the business-in-hand preference.
  *
  * @module tests/main-street/ai-business-in-hand
  */
 
 import { describe, it, expect } from 'vitest';
 
-import { GreedyStrategy, BankingGreedyStrategy } from '../../src/MainStreetAiStrategy';
+import {
+  GreedyStrategy,
+  BankingGreedyStrategy,
+  discardCandidates,
+  enumerateLegalActions,
+} from '../../src/MainStreetAiStrategy';
 import {
   createPlacementScenario,
   makeBusinessCard,
@@ -120,7 +126,7 @@ describe('business-in-hand maintenance: affordable business available', () => {
 
 describe('business-in-hand maintenance: reachable business beats an upgrade', () => {
   for (const seed of SUITE_SEEDS) {
-    it.fails(`acquires the reachable business rather than the upgrade (seed ${seed})`, () => {
+    it(`acquires the reachable business rather than the upgrade (seed ${seed})`, () => {
       const state = createPlacementScenario({
         seed,
         coins: SUITE_COINS,
@@ -196,5 +202,58 @@ describe('business-in-hand maintenance: BankingGreedy', () => {
 
     expect(result.placements.length).toBe(1);
     expectBusinessMaintained(result, businessCardsInHand(state));
+  });
+});
+
+// ── Discard protects the last business card ─────────────────
+
+describe('business-in-hand maintenance: discard keeps the last business', () => {
+  /** A hand of *size* cards with exactly *businesses* business cards. */
+  function fullHand(businesses: number, size: number = 3) {
+    const hand = [] as ReturnType<typeof makeBusinessCard>[];
+    for (let i = 0; i < businesses; i += 1) {
+      hand.push(makeBusinessCard({ id: `biz-${i}`, name: `Biz ${i}`, cost: 50 }));
+    }
+    for (let i = businesses; i < size; i += 1) {
+      hand.push(
+        makeUpgradeCard({
+          id: `upg-${i}`,
+          name: `Upg ${i}`,
+          cost: 40,
+          targetBusiness: 'Somewhere',
+        }) as never,
+      );
+    }
+    return hand;
+  }
+
+  it('excludes the last business card from the discard candidates', () => {
+    const state = createPlacementScenario({ coins: SUITE_COINS, hand: fullHand(1) });
+    const candidates = discardCandidates(state, enumerateLegalActions(state));
+
+    expect(candidates.length).toBeGreaterThan(0);
+    for (const candidate of candidates) {
+      expect(state.hand[candidate.handIndex].family).not.toBe('business');
+    }
+  });
+
+  it('keeps the business card as a candidate when it is the only card', () => {
+    const state = createPlacementScenario({
+      coins: SUITE_COINS,
+      maxHandSize: 1,
+      hand: fullHand(1, 1),
+    });
+
+    const candidates = discardCandidates(state, enumerateLegalActions(state));
+
+    expect(candidates.map(a => state.hand[a.handIndex].family)).toEqual(['business']);
+  });
+
+  it('leaves both candidates when two businesses are held', () => {
+    const state = createPlacementScenario({ coins: SUITE_COINS, hand: fullHand(2) });
+    const candidates = discardCandidates(state, enumerateLegalActions(state));
+
+    expect(candidates.length).toBe(3);
+    expect(candidates.some(a => state.hand[a.handIndex].family === 'business')).toBe(true);
   });
 });
