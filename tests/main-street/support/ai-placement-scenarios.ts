@@ -23,7 +23,8 @@ import {
   setupMainStreetGame,
   type MainStreetState,
 } from '../../../src/MainStreetState';
-import { executeWeekStart } from '../../../src/MainStreetEngine';
+import { executeAction, executeWeekStart } from '../../../src/MainStreetEngine';
+import type { PlayerAction } from '../../../src/MainStreetEngine';
 import type {
   BusinessCard,
   CommunitySpaceCard,
@@ -207,4 +208,81 @@ export function createPlacementScenario(
   state.peekUsedThisTurn = false;
 
   return state;
+}
+
+// ── Business-in-hand maintenance helpers (AC2) ───────────────
+
+/**
+ * How far above the seat's coin balance a business still counts as
+ * *reachable* for hand maintenance: within this multiple of current coins the
+ * AI will hold the card so it can place it once the shortfall is earned.
+ *
+ * The exact value is the contract between the hand-maintenance tests and the
+ * implementation slice (`MS-0MX6024GT006M5N4`), so both read the same number.
+ */
+export const REACHABLE_BUSINESS_COST_MULTIPLE = 2;
+
+/** Whether *card* is a business card (community spaces are not businesses). */
+export function isBusinessCard(card: ScenarioCard): card is BusinessCard {
+  return card.family === 'business';
+}
+
+/**
+ * Whether a business card is affordable now, or *reachable* — within
+ * {@link REACHABLE_BUSINESS_COST_MULTIPLE} times the seat's current coins.
+ */
+export function isReachableBusiness(
+  state: MainStreetState,
+  card: BusinessCard,
+): boolean {
+  const coins = state.resourceBank.coins;
+  if (card.cost <= coins) return true;
+  return coins > 0 && card.cost <= coins * REACHABLE_BUSINESS_COST_MULTIPLE;
+}
+
+/** Number of business cards held in hand. */
+export function businessCardsInHand(state: MainStreetState): number {
+  return (state.hand ?? []).filter(isBusinessCard).length;
+}
+
+/** Outcome of driving one AI turn to its end. */
+export interface ScenarioTurnResult {
+  /** Action types chosen, in order (including the final `end-turn`). */
+  actions: string[];
+  /** `move-to-hand` targets, so callers can see what was acquired. */
+  movedToHand: string[];
+  /** `play-business-from-hand` / `buy-business` targets. */
+  placements: string[];
+}
+
+/**
+ * Drive one complete AI turn: choose and execute actions until the strategy
+ * returns `end-turn`.
+ *
+ * Uses the real engine (`executeAction`), so the returned action list is the
+ * AI's behaviour, not a simulation of it.
+ *
+ * @param state    Scenario state (mutated in place, as the engine expects).
+ * @param strategy Strategy under test.
+ * @param seed     Tie-break RNG seed (default 7).
+ */
+export function playScenarioTurn(
+  state: MainStreetState,
+  strategy: { chooseAction: (s: MainStreetState, rng: () => number) => PlayerAction },
+  seed: number = 7,
+): ScenarioTurnResult {
+  const rng = makeScenarioRng(seed);
+  const actions: string[] = [];
+  const movedToHand: string[] = [];
+  const placements: string[] = [];
+  for (let guard = 0; guard < 24; guard += 1) {
+    const action = strategy.chooseAction(state, rng);
+    actions.push(action.type);
+    if (action.type === 'move-to-hand') movedToHand.push(action.cardId);
+    if (action.type === 'buy-business') placements.push(action.cardId);
+    if (action.type === 'play-business-from-hand') placements.push(`hand:${action.handIndex}`);
+    if (action.type === 'end-turn') break;
+    executeAction(state, action);
+  }
+  return { actions, movedToHand, placements };
 }
