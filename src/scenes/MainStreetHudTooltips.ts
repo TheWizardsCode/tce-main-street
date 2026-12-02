@@ -119,6 +119,12 @@ export const HUD_TOOLTIP_I18N_KEYS = {
   companyRosterEmpty: 'hud.tooltip.companyRoster.empty',
   // Explicit *unassigned business staff* group (MS-0MWEWIJGU005FWYI).
   companyRosterUnassignedTitle: 'hud.tooltip.companyRoster.unassignedTitle',
+  // Face-down Incident deck neutral summary (MS-0MX5AGL9L006YTPZ): the count
+  // only — the composer never reads an incident card's content.
+  incidentDeckTitle: 'hud.tooltip.incidentDeck.title',
+  incidentDeckRemaining: 'hud.tooltip.incidentDeck.remaining',
+  incidentDeckRemainingOne: 'hud.tooltip.incidentDeck.remainingOne',
+  incidentDeckExplanation: 'hud.tooltip.incidentDeck.explanation',
 } as const;
 
 /** ARIA label i18n keys (for screen-reader accessibility). */
@@ -214,6 +220,12 @@ export const HUD_TOOLTIP_STRINGS = {
   // business staff who were never assigned are surfaced here, separate from
   // the management-company roster, with the assign affordance and a lay-off.
   companyRosterUnassignedTitle: 'Unassigned business staff',
+  // Face-down Incident deck neutral summary (MS-0MX5AGL9L006YTPZ).
+  incidentDeckTitle: 'Incident deck',
+  incidentDeckRemaining: 'Remaining: {count} cards',
+  incidentDeckRemainingOne: 'Remaining: {count} card',
+  incidentDeckExplanation:
+    'Incidents stay hidden until they resolve — nothing about them is shown here.',
 } as const;
 
 /** ARIA label default English strings. Registered as the `en` locale bundle. */
@@ -864,6 +876,36 @@ export function buildStaffPileTooltip(state: MainStreetState): string | null {
   ];
 
   return lines.join('\n');
+}
+
+/**
+ * Builds the face-down Incident deck's **neutral** summary lines
+ * (MS-0MX5AGL9L006YTPZ): a title, the remaining-card count and a generic
+ * "revealed only when they resolve" explanation.
+ *
+ * Deliberately reads **only** `state.incidentDeck.length` — never a card's
+ * name, effect/description, trigger or a per-type count. Incident content is
+ * hidden until it resolves (or a staff peek reveals it), so the menu must be
+ * structurally incapable of leaking it: the count-only signature is the
+ * guarantee, and a unit test pins several deck sizes (0, 1 and many) plus a
+ * "no card string appears" guard as a regression test against a future
+ * "helpful" reveal.
+ *
+ * @param state Current game state (read-only).
+ * @returns The menu's detail lines, in reading order.
+ */
+export function buildIncidentDeckSummaryLines(state: MainStreetState): string[] {
+  const remaining = Math.max(0, state.incidentDeck?.length ?? 0);
+  return [
+    t(HUD_TOOLTIP_I18N_KEYS.incidentDeckTitle),
+    t(
+      remaining === 1
+        ? HUD_TOOLTIP_I18N_KEYS.incidentDeckRemainingOne
+        : HUD_TOOLTIP_I18N_KEYS.incidentDeckRemaining,
+      { count: remaining },
+    ),
+    t(HUD_TOOLTIP_I18N_KEYS.incidentDeckExplanation),
+  ];
 }
 
 /**

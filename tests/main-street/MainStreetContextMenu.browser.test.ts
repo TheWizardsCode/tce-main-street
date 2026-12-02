@@ -860,7 +860,7 @@ describe('secondary input is inert on every card surface', () => {
     expect(openRoster).toHaveBeenCalled();
   });
 
-  it('face-down Incident deck: right-click is inert and the native menu is suppressed', async () => {
+  it('face-down Incident deck: right-click opens the menu but changes no state and the native menu is suppressed', async () => {
     game = await bootGame();
     (globalThis as any).__CTX_GAME__ = game;
     const scene = getScene(game);
@@ -871,8 +871,11 @@ describe('secondary input is inert on every card surface', () => {
 
     await secondaryGestureAt(deck.x, deck.y);
 
+    // The deck's right-click slice (MS-0MX5AGL9L006YTPZ) opens a details-only
+    // menu; that is presentation-only, so no game state may change.
     expect(invariants(scene)).toEqual(before);
     expect(canvasContextMenuPrevented(deck.x, deck.y)).toBe(true);
+    resetMenu(scene);
   });
 });
 
@@ -2007,5 +2010,137 @@ describe('Staff Pile member context menu (MS-0MX5AGKLE0087H5E)', () => {
     const hit = memberHit(scene, member.id);
     hit.emit('pointerdown', primaryPointer(hit.x, hit.y));
     expect(openRoster).toHaveBeenCalledTimes(2);
+  }, 30_000);
+});
+
+// ── Face-down Incident deck summary (MS-0MX5AGL9L006YTPZ) ──
+
+/**
+ * The face-down deck's right-click menu.
+ *
+ * The deck is a hidden pool: its menu may only report the remaining count. The
+ * specs here drive real secondary-button DOM events over the deck back and pin
+ * the details-only contract (no buttons, no undo step, no transcript entry),
+ * every dismissal path and that a shrunk deck reports the new count — so a
+ * future "helpful" reveal of an incident's name, effect or type fails loudly.
+ */
+describe('face-down Incident deck context menu (MS-0MX5AGL9L006YTPZ)', () => {
+  let game: Phaser.Game | null = null;
+
+  afterEach(() => {
+    destroyGame(game);
+    game = null;
+    delete (globalThis as any).__CTX_GAME__;
+  });
+
+  /** The deck back's hit area (covers the drawn card back). */
+  function deckHitArea(scene: Scene): Phaser.GameObjects.Rectangle {
+    const hit = scene.incidentQueueContainer?.getByName?.(
+      'ms-incident-deck-hit',
+    ) as Phaser.GameObjects.Rectangle | undefined;
+    if (!hit) throw new Error('Face-down Incident deck hit area not found');
+    return hit;
+  }
+
+  /** Seed the face-down deck with `size` distinct incidents and repaint. */
+  function seedIncidentDeck(scene: Scene, size: number): void {
+    scene.state.incidentDeck = Array.from({ length: size }, (_, index) =>
+      makeIncidentEvent(`ctx-deck-${index}`),
+    );
+    scene.refreshAll();
+  }
+
+  const NEUTRAL_LINES = (count: number): string[] => [
+    'Incident deck',
+    `Remaining: ${count} card${count === 1 ? '' : 's'}`,
+    'Incidents stay hidden until they resolve — nothing about them is shown here.',
+  ];
+
+  it('opens a neutral details-only menu at the cursor with the remaining count', async () => {
+    game = await bootGame();
+    (globalThis as any).__CTX_GAME__ = game;
+    const scene = getScene(game);
+    seedIncidentDeck(scene, 7);
+    await pumpFrames(game, 6);
+
+    const hit = deckHitArea(scene);
+    const client = worldToClient(hit.x, hit.y);
+    const canUndoBefore = scene.undoManager?.canUndo?.() ?? false;
+    const logCountBefore = (scene.state.activityLog ?? []).length;
+    const before = invariants(scene);
+
+    await rightClickAt(game, hit.x, hit.y);
+    await waitForMenuOpen(scene);
+
+    expect(menuIsVisible()).toBe(true);
+    expectMenuAtCursor(client);
+    expect(menuDetailLines()).toEqual(NEUTRAL_LINES(7));
+    // Details-only: zero action buttons, so no incident content can leak.
+    expect(menuRoot()?.querySelectorAll('button').length ?? 0).toBe(0);
+    // Presentation only: the deck keeps its size, no undo step, no transcript
+    // entry and no state change at all.
+    expect(scene.state.incidentDeck).toHaveLength(7);
+    expect(invariants(scene)).toEqual(before);
+    expect(scene.undoManager?.canUndo?.() ?? false).toBe(canUndoBefore);
+    expect((scene.state.activityLog ?? []).length).toBe(logCountBefore);
+    // The native browser menu stays suppressed over the deck back (AC7).
+    expect(canvasContextMenuPrevented(hit.x, hit.y)).toBe(true);
+    resetMenu(scene);
+  }, 30_000);
+
+  it('dismisses on Escape and an outside click, and a left-click on the deck does nothing', async () => {
+    game = await bootGame();
+    (globalThis as any).__CTX_GAME__ = game;
+    const scene = getScene(game);
+    seedIncidentDeck(scene, 3);
+    await pumpFrames(game, 6);
+
+    const hit = deckHitArea(scene);
+    const before = invariants(scene);
+
+    // Escape.
+    await rightClickAt(game, hit.x, hit.y);
+    await waitForMenuOpen(scene);
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(scene.contextMenuController.isOpen).toBe(false);
+
+    // Outside left click.
+    await rightClickAt(game, hit.x, hit.y);
+    await waitForMenuOpen(scene);
+    document.body.dispatchEvent(
+      new MouseEvent('pointerdown', { bubbles: true, button: 0, clientX: 2, clientY: 2 }),
+    );
+    expect(scene.contextMenuController.isOpen).toBe(false);
+
+    // There is no primary-button behaviour on the deck today: a left press
+    // changes no state and never opens the menu.
+    hit.emit('pointerdown', primaryPointer(hit.x, hit.y));
+    expect(scene.contextMenuController.isOpen).toBe(false);
+    expect(invariants(scene)).toEqual(before);
+  }, 30_000);
+
+  it('reports the new count after an incident resolves and the deck shrinks', async () => {
+    game = await bootGame();
+    (globalThis as any).__CTX_GAME__ = game;
+    const scene = getScene(game);
+    seedIncidentDeck(scene, 5);
+    await pumpFrames(game, 6);
+
+    const hit = deckHitArea(scene);
+    await rightClickAt(game, hit.x, hit.y);
+    await waitForMenuOpen(scene);
+    expect(menuDetailLines()).toEqual(NEUTRAL_LINES(5));
+    resetMenu(scene);
+
+    // An incident resolves at end of turn: the front card leaves the deck and
+    // the board repaints (which also dismisses the menu).
+    scene.state.incidentDeck = scene.state.incidentDeck.slice(1);
+    scene.refreshAll();
+    await pumpFrames(game, 6);
+
+    await rightClickAt(game, hit.x, hit.y);
+    await waitForMenuOpen(scene);
+    expect(menuDetailLines()).toEqual(NEUTRAL_LINES(4));
+    resetMenu(scene);
   }, 30_000);
 });

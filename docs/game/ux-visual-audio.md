@@ -48,8 +48,8 @@ action buttons; the action slices append entries to the same model.
   `drawBusinessSlot()`, which now calls it for its hover too); Staff Pile →
   `buildStaffPileMemberTooltipInfo(state, staffId)` for a pressed member face and
   `buildStaffPileTooltip(state)` for the aggregate badge/band target. The
-  face-down Incident deck has no hit area or tooltip yet and is wired by its own
-  slice.
+  face-down Incident deck → `buildIncidentDeckSummaryLines(state)`, a neutral
+  count-only summary (see below).
 - **Event-time targeting.** The target is a `ContextMenuTarget` union of live
   indices (`market` slot, `street` slot, `hand` index, `applicant`,
   `staff-pile` member id or aggregate `staff-pile`, `incident-deck`), resolved
@@ -253,6 +253,45 @@ predicate the overlay's own button path runs, and an illegal action is
   applicant — an explicit no-op, never a fallback to a different seam.
 - **The overlay buttons remain.** The right-click menu is an additional entry
   point; pressing **Hire** / **Decline** on the card is unchanged.
+
+### Face-down Incident deck summary (MS-0MX5AGL9L006YTPZ)
+
+The face-down deck card back is a right-click surface like any other, but its
+menu is deliberately **details-only and neutral**: it reports how many
+incidents remain and nothing else.
+
+| Surface | Card family / state | Menu action | Gate |
+|---|---|---|---|
+| Incident deck | face-down card back, any deck size (including 0) | — details only | never actionable: the deck is a hidden pool |
+
+- **Count only by construction.** `buildIncidentDeckSummaryLines(state)` in
+  `src/scenes/MainStreetHudTooltips.ts` reads **only**
+  `state.incidentDeck.length` and returns exactly three lines: the title
+  (`Incident deck`), the remaining count (`Remaining: 7 cards`, singular for 1)
+  and a generic explanation that incidents are revealed only when they resolve.
+  It never reads a card's name, effect/description, trigger or a per-type
+  count, so no information already hidden from the player can appear.
+  `tooltipDetailLines` / `buildCardContextMenu` route the `incident-deck`
+  target to that composer and return `actions: []` in every state, so the menu
+  paints no buttons and choosing nothing changes no state.
+- **Hit area.** `refreshIncidentQueue()` in
+  `src/scenes/MainStreetRendererMarket.ts` adds one transparent hit area
+  (`ms-incident-deck-hit`) over the drawn card back carrying a
+  secondary-button-only handler that calls
+  `showCardContextMenuAt(scene, pointer, { surface: 'incident-deck' })`. There
+  is no primary-button behaviour on the deck today, so a left-click still does
+  nothing; the hit area is skipped in replay mode like the other card surfaces.
+- **Dismissal, clamping and suppression** are the shared menu's: Escape, an
+  outside click, blur/hidden, a board repaint (`refreshAll()`) and the viewport
+  clamp all apply unchanged, and the canvas-scoped native-menu suppression
+  stays installed for the scene's lifetime (released on shutdown).
+- **Regression guard.** `tests/main-street/main-street-context-menu.test.ts`
+  pins the summary for deck sizes 0, 1 and many and asserts that no string from
+  any card in `state.incidentDeck` (name, effect, target, id) appears in the
+  painted lines. `tests/main-street/MainStreetContextMenu.browser.test.ts`
+  right-clicks the deck back and asserts open-at-cursor, the no-buttons
+  details-only menu, no undo step or transcript entry, Escape/outside-click
+  dismissal, and the updated count after the deck shrinks.
 
 ## ToneForge runtime audio (opt-in + fallback)
 

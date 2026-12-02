@@ -63,6 +63,7 @@ import {
   formatSoldCardTooltip,
 } from '../../src/MainStreetFormatting';
 import {
+  buildIncidentDeckSummaryLines,
   buildStaffPileMemberTooltipInfo,
   buildStaffPileTooltip,
   buildStreetBusinessTooltipInfo,
@@ -285,10 +286,10 @@ describe('detail reuse per surface (AC2)', () => {
     expectDetailsOnly(target, state);
   });
 
-  it('face-down incident deck is declared but not opened by this slice', () => {
+  it('face-down incident deck: a neutral, count-only summary (MS-0MX5AGL9L006YTPZ)', () => {
     const state = baseState();
     const menu = buildCardContextMenu({ surface: 'incident-deck' }, state);
-    expect(menu.detailLines).toEqual([]);
+    expect(menu.detailLines).toEqual(buildIncidentDeckSummaryLines(state));
     expect(menu.actions).toEqual([]);
   });
 });
@@ -504,15 +505,87 @@ describe('market-row action model', () => {
     state.staffCards = [managing];
     state.pendingApplicant = { card: staff, targetSlotIndex: 0 };
 
-    // The street and applicant surfaces gained their own action slices
-    // (MS-0MX5AGJ9L000K3TO, MS-0MX5AGJYC008UZ3B); these remain details-only
-    // until their slices land.
+    // The action slices have landed for every actionable surface; the Staff
+    // Pile's aggregate badge/band and the face-down Incident deck stay
+    // details-only by design, so they are the details-only contract's guard.
     const targets: ContextMenuTarget[] = [
       { surface: 'staff-pile' },
       { surface: 'incident-deck' },
     ];
     for (const target of targets) {
       expect(buildCardContextMenu(target, state).actions, target.surface).toEqual([]);
+    }
+  });
+});
+
+// ── Face-down Incident deck summary (MS-0MX5AGL9L006YTPZ) ──
+
+/** A deck of `size` distinct incident cards. */
+function incidentDeckOf(size: number): EventCard[] {
+  return Array.from({ length: size }, (_, index) => makeIncidentEvent(`ctx-deck-${index}`));
+}
+
+describe('face-down Incident deck summary (MS-0MX5AGL9L006YTPZ)', () => {
+  it('reports the remaining count with the correct singular/plural for 0, 1 and many', () => {
+    const state = baseState();
+    const cases: Array<{ size: number; countLine: string }> = [
+      { size: 0, countLine: 'Remaining: 0 cards' },
+      { size: 1, countLine: 'Remaining: 1 card' },
+      { size: 7, countLine: 'Remaining: 7 cards' },
+    ];
+    for (const { size, countLine } of cases) {
+      state.incidentDeck = incidentDeckOf(size);
+      const lines = tooltipDetailLines({ surface: 'incident-deck' }, state);
+      expect(lines, `deck size ${size}`).toEqual([
+        'Incident deck',
+        countLine,
+        'Incidents stay hidden until they resolve — nothing about them is shown here.',
+      ]);
+      // The menu and the hover summary share the one count-only composer.
+      expect(
+        buildCardContextMenu({ surface: 'incident-deck' }, state).detailLines,
+        `menu lines at deck size ${size}`,
+      ).toEqual(lines);
+    }
+  });
+
+  it('contains no string from any card in the deck (name, effect, target or id)', () => {
+    const state = baseState();
+    state.incidentDeck = [
+      { ...makeIncidentEvent('ctx-deck-a'), name: 'Bank Audit', effect: 'Lose 200 coins', trigger: 'Incident' },
+      { ...makeIncidentEvent('ctx-deck-b'), name: 'Street Fire', effect: 'Lose 150 reputation', trigger: 'Incident' },
+    ];
+    const lines = tooltipDetailLines({ surface: 'incident-deck' }, state);
+    const text = lines.join('\n');
+
+    for (const card of state.incidentDeck) {
+      expect(text).not.toContain(card.name);
+      expect(text).not.toContain(card.effect);
+      expect(text).not.toContain(card.target);
+      expect(text).not.toContain(card.id);
+    }
+    // `trigger` is deliberately not asserted: every incident's trigger is the
+    // literal "Incident", which is also the deck's own family label in the
+    // neutral title — its presence is not a leak. The exact-lines assertion
+    // below is what pins "no per-card trigger/type line".
+    expect(lines).toHaveLength(3);
+    expect(lines[0]).not.toMatch(/\d/);
+    expect(lines[2]).not.toMatch(/\d/);
+    expect(lines[1]).toBe('Remaining: 2 cards');
+  });
+
+  it('offers zero actions in every state and dispatch is an explicit no-op', () => {
+    const state = baseState();
+    const target: ContextMenuTarget = { surface: 'incident-deck' };
+    const { host, calls } = dispatchHost(state);
+    for (const size of [0, 1, 4]) {
+      state.incidentDeck = incidentDeckOf(size);
+      expect(buildCardContextMenu(target, state).actions, `deck size ${size}`).toEqual([]);
+      // The deck menu has no action ids, so any descriptor is foreign to it.
+      expect(
+        dispatchContextMenuAction({ id: 'incident-deck-reveal', label: 'Reveal' }, target, host),
+      ).toBeNull();
+      expect(calls, `no seam invoked at deck size ${size}`).toEqual([]);
     }
   });
 });

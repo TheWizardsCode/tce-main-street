@@ -656,6 +656,32 @@ export function refreshIncidentQueue(renderer: MainStreetRendererContext): void 
     const container = s.add.container(Math.round(cx + cardRenderW / 2), Math.round(cardY + cardRenderH / 2));
     mainStreetRenderCardSvg(s, container, CARD_BACK_TEMPLATE, cardRenderW, cardRenderH);
     s.incidentQueueContainer.add(container);
+
+    // Right-click the deck back opens its context menu (MS-0MX5AGL9L006YTPZ).
+    // The menu is **details-only and neutral by construction**: its summary is
+    // built from the remaining-deck count alone, so nothing about a hidden
+    // incident (name, effect, target or per-type mix) can leak before it
+    // resolves. There is no primary-button behaviour on the deck today — a
+    // left-click still does nothing — so only the secondary button is handled
+    // and the hit area keeps the default cursor (no click affordance).
+    if (!s.replayMode) {
+      const deckHit = s.add.rectangle(
+        Math.round(cx + cardRenderW / 2),
+        Math.round(cardY + cardRenderH / 2),
+        cardRenderW,
+        cardRenderH,
+        0x000000,
+        0.001,
+      );
+      deckHit.setName('ms-incident-deck-hit');
+      deckHit.setInteractive();
+      deckHit.on('pointerdown', (pointer: Phaser.Input.Pointer) => {
+        if (!isSecondaryButton(pointer)) return;
+        showCardContextMenuAt(s, pointer, { surface: 'incident-deck' });
+      });
+      s.incidentQueueContainer.add(deckHit);
+    }
+
     cardY += cardRenderH + 6;
 
     // Deck count below the stack

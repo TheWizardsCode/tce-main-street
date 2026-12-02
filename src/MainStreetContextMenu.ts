@@ -23,7 +23,9 @@
  *   ({@link streetActions} — *Sell* and *Close*), the **Staff Applicant**
  *   actions ({@link applicantActions} — *Hire* and *Decline*) and the **Staff
  *   Pile** member actions ({@link staffPileActions} — *Move to <business>*,
- *   *Lay off* and *Open roster*), and
+ *   *Lay off* and *Open roster*), while the face-down **Incident deck** stays
+ *   details-only with a neutral, count-only summary
+ *   ({@link buildIncidentDeckSummaryLines}), and
  *   {@link dispatchContextMenuAction} translates them back to the existing
  *   left-click/drag/dialog/turn-controller seams.
  *
@@ -62,6 +64,7 @@ import {
 } from './MainStreetMarketPurchase';
 import { buildCardTooltipInfo } from './MainStreetFormatting';
 import {
+  buildIncidentDeckSummaryLines,
   buildStaffPileMemberTooltipInfo,
   buildStaffPileTooltip,
   buildStreetBusinessTooltipInfo,
@@ -132,7 +135,11 @@ export type ContextMenuTarget =
    * (MS-0MX5AGKLE0087H5E).
    */
   | { readonly surface: 'staff-pile'; readonly staffId?: string }
-  /** The face-down Incident deck — declared here, wired by the deck's own slice. */
+  /**
+   * The face-down Incident deck card back (MS-0MX5AGL9L006YTPZ). The target
+   * carries **no** card identity: its menu is a neutral, count-only summary,
+   * so nothing about a hidden incident can be resolved from it.
+   */
   | { readonly surface: 'incident-deck' };
 
 /**
@@ -196,9 +203,10 @@ function tooltipTextForTarget(target: ContextMenuTarget, state: MainStreetState)
         ? buildStaffPileMemberTooltipInfo(state, target.staffId)
         : buildStaffPileTooltip(state)) ?? '';
     case 'incident-deck':
-      // The deck has no interactive hit area and no tooltip today; its own
-      // slice adds a neutral face-down summary (parent AC 12).
-      return '';
+      // A neutral, count-only summary (MS-0MX5AGL9L006YTPZ): the composer
+      // reads nothing but the deck length, so the menu cannot leak incident
+      // content before it resolves (AC3).
+      return buildIncidentDeckSummaryLines(state).join('\n');
   }
 }
 
@@ -371,6 +379,9 @@ function actionsForTarget(
       return applicantActions(target, state);
     case 'staff-pile':
       return staffPileActions(target, state);
+    case 'incident-deck':
+      // Details only in every state: the deck offers zero actions (AC3/AC5).
+      return [];
     default:
       return [];
   }
