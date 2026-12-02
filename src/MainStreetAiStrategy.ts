@@ -1649,6 +1649,35 @@ const chooseGreedyAction = (
     return { type: 'end-turn' };
 };
 
+/**
+ * A business placement the greedy chain would actually take this turn.
+ *
+ * Mirrors the Priority 1 / Priority 2 filters of {@link chooseGreedyAction}:
+ * the action must be legal (already true for an enumerated action) *and*
+ * placement-eligible, so a community space whose score does not clear
+ * {@link COMMUNITY_SPACE_SCORE_PENALTY} is never treated as a placement.
+ *
+ * @param state  Current game state (read-only).
+ * @param action Candidate action to classify.
+ * @returns `true` for a viable `play-business-from-hand` / `buy-business`.
+ */
+function isViableBusinessPlacement(
+  state: MainStreetState,
+  action: PlayerAction,
+): boolean {
+  if (action.type === 'buy-business') {
+    return isPlacementEligible(state, action, scoreBusinessAction(state, action));
+  }
+  if (action.type === 'play-business-from-hand') {
+    return isPlacementEligible(
+      state,
+      action,
+      scorePlayBusinessFromHandAction(state, action),
+    );
+  }
+  return false;
+}
+
 // ── GreedyStrategy ──────────────────────────────────────────
 
 /**
@@ -1682,6 +1711,13 @@ export const GreedyStrategy: MainStreetAiStrategy = {
  *
  * At bank cap (2) or with no actions remaining the bank option scores 0, so
  * the cap needs no special case (AC4).
+ *
+ * **Placement-first guard (`MS-0MX5VC4C10071IW9` AC1).** Banking never outranks
+ * a viable business placement, nor an action that enables one this same turn
+ * ({@link enablesBusinessPlacement}): with either available the strategy
+ * delegates straight to the greedy chain. "Smarter" must not mean "hoarding
+ * while the street stands empty" — banking only pays when nothing placeable is
+ * in reach (`MS-0MX6023DW001W6F1`).
  */
 export const BankingGreedyStrategy: MainStreetAiStrategy = {
   name: 'BankingGreedy',
@@ -1694,6 +1730,17 @@ export const BankingGreedyStrategy: MainStreetAiStrategy = {
     const freeComposite = pickFreeCompositePlay(state, legalActions, rng);
     if (freeComposite) {
       return freeComposite;
+    }
+
+    // Placement-first (MS-0MX5VC4C10071IW9 AC1): never bank an action away
+    // while a business can be placed, or while an action can set one up this
+    // turn. Banking stays available whenever neither exists, so the bank cap,
+    // pipeline look-ahead and difficulty scaling are untouched.
+    const placementAvailable = legalActions.some(
+      a => isViableBusinessPlacement(state, a) || enablesBusinessPlacement(state, a),
+    );
+    if (placementAvailable) {
+      return chooseGreedyAction(state, rng, legalActions);
     }
 
     // Deliberate hoarding: bank only when the expected value of the banked

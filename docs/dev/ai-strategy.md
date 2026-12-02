@@ -133,6 +133,15 @@ Look-ahead depth and aggressiveness are gated by `state.config.difficultyName` v
 
 Tuning table must stay in sync with `BANKING_DIFFICULTY_PROFILES` in `MainStreetAiStrategy.ts` — changing one without the other changes observable AI behaviour.
 
+### Placement-first guard (MS-0MX6023DW001W6F1)
+
+Banking never outranks a viable business placement, nor an action that enables
+one this same turn (`enablesBusinessPlacement`). With either available the
+strategy delegates straight to the greedy chain; banking still applies whenever
+nothing placeable is in reach, so the bank cap, pipeline look-ahead and
+difficulty scaling are unchanged. "Smarter" must not mean hoarding while the
+street stands empty.
+
 ### Decision (AC2)
 
 At the top of `BankingGreedyStrategy.chooseAction` (after free same-week composite plays, which consume no action), `scoreBankOption(state)` is compared against the best `scoreAction` across all non-`end-turn` spends. When the bank value **exceeds** the best spend, the AI deliberately returns `end-turn` with actions remaining — the engine's `processEndOfTurn` then banks the unused portion. Otherwise it delegates to the pure greedy chain.
