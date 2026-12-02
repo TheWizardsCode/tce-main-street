@@ -377,6 +377,20 @@ express the rule once and are reused by both scorers
 greedy-vs-banking scenario was re-based onto an income-bearing board so it stays
 distinguishable under the gate).
 
+## Competitive mirror of placement-first and bounded risk (MS-0MX602708009IAZH)
+
+`CompetitiveGreedyStrategy` mirrors both single-player changes so the two AIs
+cannot drift (producer answer Q1 = C):
+
+- **Placement-first ordering** — `buy-business` is promoted above
+  `play-upgrade-from-hand` and `buy-upgrade`, so a seat's default spend grows its
+  own street rather than upgrading it or buying events.
+- **Bounded risk against the seat's own coins** — `isCompetitiveRiskAcceptable`
+  mirrors `isPlacementRiskAffordable` using `player.coins`, with
+  `isCompetitiveStrongHand` reading `player.hand` (business + matching upgrade,
+  or a synergy cluster). Community spaces keep their positive-score gate.
+- **Staff-free** — unchanged: competitive enumeration never offers staff actions.
+
 ## Competitive placement: ownership-aware (own − opponent)
 
 **Work item:** MS-0MUZFVM86003IPSM / MS-0MUZFVLVS007S56L (parent

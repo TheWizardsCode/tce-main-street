@@ -11,10 +11,12 @@
  * wallets, which the single-player scenario builder does not model, so this
  * suite builds its own minimal board on top of `createCompetitiveState`.
  *
- * Red-phase cases
- * ---------------
- * Cases marked `it.fails` are the target behaviour of `MS-0MX602708009IAZH`
- * (implement competitive mirror).
+ * Red-phase history
+ * -----------------
+ * The upgrade-precedence and floor cases were authored `it.fails` in the
+ * test-first child (`MS-0MX6026HS006WEG0`) and are now active (`it`):
+ * `MS-0MX602708009IAZH` mirrored placement-first and bounded risk into the
+ * competitive chain.
  *
  * @module tests/main-street/ai-competitive-placement
  */
@@ -91,7 +93,7 @@ function choose(state: MainStreetState) {
 // ── Placement-first ordering ────────────────────────────────
 
 describe('competitive placement-first priority', () => {
-  it.fails('buys an affordable business before buying an upgrade', () => {
+  it('buys an affordable business before buying an upgrade', () => {
     const state = emptyBoard('comp-placement-order');
     placeOwned(state, makeBusiness({ id: 'own-bakery', name: 'Bakery', cost: 100 }), 0);
     const business = makeBusiness({ id: 'comp-florist', name: 'Florist', cost: 300 });
@@ -106,7 +108,7 @@ describe('competitive placement-first priority', () => {
     expect((action as { cardId: string }).cardId).toBe(business.id);
   });
 
-  it.fails('buys an affordable business before playing a held, action-costing upgrade', () => {
+  it('buys an affordable business before playing a held, action-costing upgrade', () => {
     const state = emptyBoard('comp-placement-hand');
     placeOwned(state, makeBusiness({ id: 'own-bakery-2', name: 'Bakery', cost: 100 }), 0);
     const upgrade = makeUpgrade({
@@ -137,7 +139,7 @@ describe('competitive placement-first priority', () => {
 // ── Bounded risk mirror ─────────────────────────────────────
 
 describe('competitive bounded risk', () => {
-  it.fails('refuses a non-positive-value placement that would breach the liquidity floor', () => {
+  it('refuses a non-positive-value placement that would breach the liquidity floor', () => {
     const state = emptyBoard('comp-floor', 100);
     state.market.cards = [
       makeBusiness({ id: 'comp-empty-unit', name: 'Empty Unit', cost: 100, baseIncome: 0 }),

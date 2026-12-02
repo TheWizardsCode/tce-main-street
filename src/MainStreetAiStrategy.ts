@@ -3299,6 +3299,62 @@ function isCompetitivePlacementEligible(
 }
 
 /**
+ * Competitive counterpart of {@link isStrongHand}: whether the acting seat's
+ * own hand qualifies for the risk exception (`MS-0MX602708009IAZH`).
+ *
+ * Mirrors the single-player predicate — a business plus an upgrade targeting it,
+ * or a business whose best placement anchors
+ * {@link STRONG_HAND_SYNERGY_MATCH_THRESHOLD} synergy neighbours — but reads the
+ * seat's `player.hand` rather than the shared `state.hand`.
+ */
+function isCompetitiveStrongHand(
+  state: MainStreetState,
+  player: PlayerRecord,
+): boolean {
+  const hand = player.hand ?? [];
+  const businesses = hand.filter(
+    (card): card is BusinessCard => card.family === 'business',
+  );
+  if (businesses.length === 0) return false;
+  const upgrades = hand.filter(
+    (card): card is UpgradeCard => card.family === 'upgrade',
+  );
+  if (
+    businesses.some(business =>
+      upgrades.some(upgrade => upgrade.targetBusiness === business.name),
+    )
+  ) {
+    return true;
+  }
+  return businesses.some(
+    business =>
+      bestSynergyMatchCount(state, business) >=
+      STRONG_HAND_SYNERGY_MATCH_THRESHOLD,
+  );
+}
+
+/**
+ * Competitive counterpart of {@link isRiskAcceptablePlacement}: a non-positive
+ * placement is accepted while the seat's own coins stay inside the liquidity
+ * floor (or the debt ceiling for a strong hand).
+ */
+function isCompetitiveRiskAcceptable(
+  state: MainStreetState,
+  player: PlayerRecord,
+  card: BusinessCard | CommunitySpaceCard,
+  score: number,
+): boolean {
+  if (score > 0) return true;
+  if (card.family !== 'business') return false;
+  const remaining =
+    (player.coins ?? 0) - computeEffectiveBusinessPurchaseCost(state, card.cost);
+  const floor = isCompetitiveStrongHand(state, player)
+    ? -MAX_PLACEMENT_DEBT
+    : PLACEMENT_LIQUIDITY_FLOOR;
+  return remaining >= floor;
+}
+
+/**
  * Ownership-aware, staff-free greedy strategy for competitive play.
  *
  * Mirrors the single-player {@link GreedyStrategy} priority chain but
@@ -3306,6 +3362,12 @@ function isCompetitivePlacementEligible(
  * player's own resources decide affordability, only their own businesses
  * are upgrade targets, staff actions are never offered, and the planning
  * horizon comes from their own score.
+ *
+ * Placement-first applies here too (`MS-0MX602708009IAZH`): a placeable
+ * business is bought before any upgrade or acquisition, and a non-positive
+ * placement is bounded by the seat's own coins via
+ * {@link isCompetitiveRiskAcceptable} (liquidity floor, or the debt ceiling for
+ * a competitive strong hand).
  */
 export const CompetitiveGreedyStrategy: MainStreetAiStrategy = {
   name: 'CompetitiveGreedy',
@@ -3318,9 +3380,19 @@ export const CompetitiveGreedyStrategy: MainStreetAiStrategy = {
 
     const handBusinessActions = (legalActions.filter(
       a => a.type === 'play-business-from-hand',
-    ) as PlayBusinessFromHandAction[]).filter(
-      a => player != null && isCompetitivePlacementEligible(state, player, a, score(a)),
-    );
+    ) as PlayBusinessFromHandAction[]).filter(a => {
+      if (player == null) return false;
+      const card = (player.hand ?? [])[a.handIndex] as
+        | BusinessCard
+        | CommunitySpaceCard
+        | undefined;
+      if (!card) return false;
+      const value = score(a);
+      return (
+        isCompetitivePlacementEligible(state, player, a, value) &&
+        isCompetitiveRiskAcceptable(state, player, card, value)
+      );
+    });
     const handUpgradeActions = legalActions.filter(
       a => a.type === 'play-upgrade-from-hand',
     ) as PlayUpgradeFromHandAction[];
@@ -3350,23 +3422,38 @@ export const CompetitiveGreedyStrategy: MainStreetAiStrategy = {
       return pickBest(handBusinessActions, score, rng);
     }
 
-    // Priority 2: play an affordable upgrade from hand.
+    // Priority 2: buy business for best synergy placement — promoted ahead of
+    // the upgrade tiers so the competitive seat's default spend grows its
+    // street, mirroring single-player placement-first
+    // (MS-0MX5VC4C10071IW9 AC1, MS-0MX602708009IAZH). Community spaces only
+    // qualify when their score clears the business-preference penalty, and a
+    // non-positive business placement is bounded by the seat's own coins.
+    const businessActions = (legalActions.filter(a => a.type === 'buy-business') as BuyBusinessAction[])
+      .filter(a => {
+        if (player == null) return false;
+        const card = state.market.cards.find(c => c.id === a.cardId);
+        if (!card || (card.family !== 'business' && card.family !== 'community-space')) {
+          return false;
+        }
+        const value = score(a);
+        return (
+          isCompetitivePlacementEligible(state, player, a, value) &&
+          isCompetitiveRiskAcceptable(state, player, card, value)
+        );
+      });
+    if (businessActions.length > 0) {
+      return pickBest(businessActions, score, rng);
+    }
+
+    // Priority 3: play an affordable upgrade from hand.
     if (handUpgradeActions.length > 0) {
       return pickBest(handUpgradeActions, score, rng);
     }
 
-    // Priority 3: buy upgrades (own businesses only).
+    // Priority 4: buy upgrades (own businesses only).
     const upgradeActions = legalActions.filter(a => a.type === 'buy-upgrade') as BuyUpgradeAction[];
     if (upgradeActions.length > 0) {
       return pickBest(upgradeActions, score, rng);
-    }
-
-    // Priority 4: buy business for best synergy placement. Community spaces
-    // only qualify when their score clears the business-preference penalty.
-    const businessActions = (legalActions.filter(a => a.type === 'buy-business') as BuyBusinessAction[])
-      .filter(a => player != null && isCompetitivePlacementEligible(state, player, a, score(a)));
-    if (businessActions.length > 0) {
-      return pickBest(businessActions, score, rng);
     }
 
     // Priority 5: spend this week's action on the best market acquisition
