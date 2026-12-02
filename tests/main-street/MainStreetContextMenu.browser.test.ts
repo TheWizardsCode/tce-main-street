@@ -1552,3 +1552,198 @@ describe('hand card context menu actions (MS-0MX5AGIOF0060C0G)', () => {
     expect(scene.uiPhase).toBe('market');
   });
 });
+
+describe('applicant card context menu actions (MS-0MX5AGJYC008UZ3B)', () => {
+  let game: Phaser.Game | null = null;
+
+  afterEach(() => {
+    destroyGame(game);
+    game = null;
+    delete (globalThis as any).__CTX_GAME__;
+  });
+
+  interface DecisionSnapshot {
+    staff: number;
+    actions: number;
+    coins: number;
+    reputation: number;
+    undo: number;
+    log: number;
+  }
+
+  function decisionSnapshot(scene: Scene): DecisionSnapshot {
+    return {
+      staff: scene.state.staffCards.length,
+      actions: scene.state.actionsRemaining,
+      coins: scene.state.resourceBank.coins,
+      reputation: scene.state.resourceBank.reputation,
+      undo: scene.undoManager.undoSize,
+      log: (scene.state.activityLog ?? []).length,
+    };
+  }
+
+  /** The observable outcome of an applicant decision, for parity comparison. */
+  function decisionOutcome(scene: Scene, before: DecisionSnapshot): Record<string, unknown> {
+    return {
+      staffDelta: scene.state.staffCards.length - before.staff,
+      actionsDelta: scene.state.actionsRemaining - before.actions,
+      coinsDelta: scene.state.resourceBank.coins - before.coins,
+      reputationDelta: scene.state.resourceBank.reputation - before.reputation,
+      undoDelta: scene.undoManager.undoSize - before.undo,
+      logDelta: (scene.state.activityLog ?? []).length - before.log,
+      employedAtSlot: scene.state.staffCards.length === before.staff + 1
+        ? (scene.state.staffCards[scene.state.staffCards.length - 1] as { employedAtSlot?: number })
+          .employedAtSlot
+        : null,
+      enginePending: (scene.state as { pendingApplicant?: unknown }).pendingApplicant ?? null,
+      scenePending: scene.pendingApplicant ?? null,
+      uiPhase: scene.uiPhase,
+      overlayPresent: Boolean(scene.applicantOverlayContainer),
+    };
+  }
+
+  /** Wait until the engine and scene agree the applicant decision landed. */
+  async function awaitApplicantDecision(scene: Scene): Promise<void> {
+    await waitForCondition(
+      () => (scene.state as { pendingApplicant?: unknown }).pendingApplicant == null
+        && scene.pendingApplicant == null
+        && scene.uiPhase === 'market',
+      { label: 'applicant decision applied' },
+    );
+    await pumpFrames(scene.game as Phaser.Game, 4);
+  }
+
+  /** Right-click the applicant card and return its painted menu buttons. */
+  async function openApplicantMenu(scene: Scene): Promise<HTMLButtonElement[]> {
+    const overlay = scene.applicantOverlayContainer as Phaser.GameObjects.Container;
+    expect(overlay, 'applicant overlay').toBeTruthy();
+    await rightClickAt(scene.game as Phaser.Game, overlay.x, overlay.y);
+    await waitForMenuOpen(scene);
+    return Array.from(menuRoot()?.querySelectorAll('button') ?? []) as HTMLButtonElement[];
+  }
+
+  /** The painted menu entry whose visible label is `label`. */
+  function menuButtonByLabel(buttons: HTMLButtonElement[], label: string): HTMLButtonElement {
+    const button = buttons.find((b) => b.textContent === label);
+    if (!button) {
+      throw new Error(
+        `No menu entry "${label}" (painted: ${buttons.map((b) => b.textContent).join(', ')})`,
+      );
+    }
+    return button;
+  }
+
+  /** Choose a painted menu entry with a real DOM click. */
+  function clickMenuAction(button: HTMLButtonElement): void {
+    button.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+  }
+
+  /** Seed a fresh applicant with an empty roster so both paths start alike. */
+  async function seedFreshApplicant(scene: Scene): Promise<StaffCard> {
+    scene.state.staffCards = [];
+    const card = seedApplicant(scene);
+    await pumpFrames(scene.game as Phaser.Game, 6);
+    return card;
+  }
+
+  it('opens at the cursor with the tooltip details and Hire / Decline actions', async () => {
+    game = await bootGame();
+    (globalThis as any).__CTX_GAME__ = game;
+    const scene = getScene(game);
+    const card = await seedFreshApplicant(scene);
+
+    const overlay = scene.applicantOverlayContainer as Phaser.GameObjects.Container;
+    const client = worldToClient(overlay.x, overlay.y);
+    const buttons = await openApplicantMenu(scene);
+
+    expect(menuIsVisible()).toBe(true);
+    expect(menuDetailLines().length).toBeGreaterThan(0);
+    expect(menuDetailLines().join('\n')).toContain(card.name);
+    expectMenuAtCursor(client);
+    expect(buttons.map((b) => b.textContent)).toEqual(['Hire', 'Decline']);
+    // Opening the menu changes nothing by itself.
+    expect(scene.state.pendingApplicant).not.toBeNull();
+    expect(scene.applicantOverlayContainer).toBeTruthy();
+    resetMenu(scene);
+  }, 30_000);
+
+  it('Hire applies exactly the same outcome as the overlay button', async () => {
+    game = await bootGame();
+    (globalThis as any).__CTX_GAME__ = game;
+    const scene = getScene(game);
+
+    // ── Menu-driven hire ─────────────────────────────────────
+    await seedFreshApplicant(scene);
+    const menuBefore = decisionSnapshot(scene);
+    const menuSeam = vi.spyOn(scene, 'onHireApplicant');
+    const buttons = await openApplicantMenu(scene);
+    clickMenuAction(menuButtonByLabel(buttons, 'Hire'));
+    await awaitApplicantDecision(scene);
+    expect(menuSeam).toHaveBeenCalledTimes(1);
+    const menuOutcome = decisionOutcome(scene, menuBefore);
+    menuSeam.mockRestore();
+
+    // Employed at the applicant's target slot, action-free and free of charge.
+    expect(menuOutcome.staffDelta).toBe(1);
+    expect(menuOutcome.employedAtSlot).toBe(0);
+    expect(menuOutcome.actionsDelta).toBe(0);
+    expect(menuOutcome.coinsDelta).toBe(0);
+    expect(menuOutcome.overlayPresent).toBe(false);
+    expect(scene.contextMenuController.isOpen).toBe(false);
+
+    // ── Button-driven hire (the unchanged entry point) ───────
+    await seedFreshApplicant(scene);
+    const buttonBefore = decisionSnapshot(scene);
+    const buttonSeam = vi.spyOn(scene, 'onHireApplicant');
+    const hireBg = applicantButton(scene, 'Hire').list[0] as Phaser.GameObjects.Rectangle;
+    hireBg.emit('pointerdown', primaryPointer(0, 0));
+    await awaitApplicantDecision(scene);
+    expect(buttonSeam).toHaveBeenCalledTimes(1);
+    const buttonOutcome = decisionOutcome(scene, buttonBefore);
+    buttonSeam.mockRestore();
+
+    // Identical state transition, undo step, transcript and animation result.
+    expect(menuOutcome).toEqual(buttonOutcome);
+  }, 30_000);
+
+  it('Decline applies exactly the same outcome as the overlay button', async () => {
+    game = await bootGame();
+    (globalThis as any).__CTX_GAME__ = game;
+    const scene = getScene(game);
+
+    // ── Menu-driven decline ──────────────────────────────────
+    await seedFreshApplicant(scene);
+    const menuBefore = decisionSnapshot(scene);
+    const declineSeam = vi.spyOn(scene, 'onDeclineApplicant');
+    const hireSeam = vi.spyOn(scene, 'onHireApplicant');
+    const buttons = await openApplicantMenu(scene);
+    clickMenuAction(menuButtonByLabel(buttons, 'Decline'));
+    await awaitApplicantDecision(scene);
+    expect(declineSeam).toHaveBeenCalledTimes(1);
+    expect(hireSeam).not.toHaveBeenCalled();
+    const menuOutcome = decisionOutcome(scene, menuBefore);
+    declineSeam.mockRestore();
+    hireSeam.mockRestore();
+
+    // Decline is free and side-effect free.
+    expect(menuOutcome.staffDelta).toBe(0);
+    expect(menuOutcome.coinsDelta).toBe(0);
+    expect(menuOutcome.reputationDelta).toBe(0);
+    expect(menuOutcome.actionsDelta).toBe(0);
+    expect(menuOutcome.overlayPresent).toBe(false);
+    expect(scene.contextMenuController.isOpen).toBe(false);
+
+    // ── Button-driven decline (the unchanged entry point) ────
+    await seedFreshApplicant(scene);
+    const buttonBefore = decisionSnapshot(scene);
+    const buttonSeam = vi.spyOn(scene, 'onDeclineApplicant');
+    const declineBg = applicantButton(scene, 'Decline').list[0] as Phaser.GameObjects.Rectangle;
+    declineBg.emit('pointerdown', primaryPointer(0, 0));
+    await awaitApplicantDecision(scene);
+    expect(buttonSeam).toHaveBeenCalledTimes(1);
+    const buttonOutcome = decisionOutcome(scene, buttonBefore);
+    buttonSeam.mockRestore();
+
+    expect(menuOutcome).toEqual(buttonOutcome);
+  }, 30_000);
+});

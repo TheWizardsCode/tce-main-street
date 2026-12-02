@@ -19,10 +19,11 @@
  *   Surfaced actions are appended by their own slices: this module grows the
  *   **market-row** actions ({@link marketActions} — *Take to hand* and
  *   *Hire*), the **hand** actions ({@link handActions} — *Place at Slot N*,
- *   *Apply to <business>*, *Play* and *Discard*) and the **street** actions
- *   ({@link streetActions} — *Sell* and *Close*), and
+ *   *Apply to <business>*, *Play* and *Discard*), the **street** actions
+ *   ({@link streetActions} — *Sell* and *Close*) and the **Staff Applicant**
+ *   actions ({@link applicantActions} — *Hire* and *Decline*), and
  *   {@link dispatchContextMenuAction} translates them back to the existing
- *   left-click/drag/dialog turn-controller seams.
+ *   left-click/drag/dialog/turn-controller seams.
  *
  * The module is renderer-free: it imports no Phaser symbol and is
  * unit-testable headlessly. It imports `@ui/ContextMenu` types only
@@ -44,7 +45,7 @@ import type {
   UpgradeCard,
 } from './MainStreetCards';
 import { canAddToHand } from './MainStreetMarketHand';
-import { canPlaceFromHand } from './MainStreetEngineCommands';
+import { canHireStaffApplicant, canPlaceFromHand } from './MainStreetEngineCommands';
 import { canCloseBusiness, canSellBusiness } from './MainStreetMarket';
 import { canActiveSeatActOnSlot } from './MainStreetAdjacencyOwner';
 import {
@@ -229,7 +230,8 @@ export interface MarketContextMenuAction extends ContextMenuAction {
 export type MainStreetContextMenuAction =
   | MarketContextMenuAction
   | HandContextMenuAction
-  | StreetContextMenuAction;
+  | StreetContextMenuAction
+  | ApplicantContextMenuAction;
 
 /** True when the daily action budget still allows a card press. */
 function hasActionLeft(state: MainStreetState): boolean {
@@ -348,6 +350,8 @@ function actionsForTarget(
       return handActions(target, state);
     case 'street':
       return streetActions(target, state);
+    case 'applicant':
+      return applicantActions(target, state);
     default:
       return [];
   }
@@ -640,6 +644,90 @@ export function streetActions(
   return actions;
 }
 
+// ── Applicant actions (MS-0MX5AGJYC008UZ3B) ────────────────
+
+/** Stable dispatch id of the applicant *Hire* action. */
+export const APPLICANT_HIRE_ACTION_ID = 'applicant-hire';
+
+/** Stable dispatch id of the applicant *Decline* action. */
+export const APPLICANT_DECLINE_ACTION_ID = 'applicant-decline';
+
+/** The stable kind of an applicant menu action. */
+export type ApplicantActionKind = 'hire' | 'decline';
+
+/**
+ * A Staff Applicant menu entry with its typed dispatch data.
+ *
+ * `id` is the stable handle the engine hands back; `surface`, `kind` and
+ * `cardId` carry the same identity in typed form, so dispatch never parses a
+ * label or re-derives which applicant was pressed. There is deliberately **no
+ * positional index**: the pending applicant is resolved from live state at
+ * press time (the overlay paints at most one applicant).
+ */
+export interface ApplicantContextMenuAction extends ContextMenuAction {
+  /** The surface this action belongs to. */
+  readonly surface: 'applicant';
+  /** The action's typed kind, for dispatch without string parsing. */
+  readonly kind: ApplicantActionKind;
+  /** The live applicant card id the action targets (re-read at dispatch time). */
+  readonly cardId: string;
+}
+
+function applicantHireAction(cardId: string): ApplicantContextMenuAction {
+  return {
+    id: APPLICANT_HIRE_ACTION_ID,
+    label: 'Hire',
+    surface: 'applicant',
+    kind: 'hire',
+    cardId,
+  };
+}
+
+function applicantDeclineAction(cardId: string): ApplicantContextMenuAction {
+  return {
+    id: APPLICANT_DECLINE_ACTION_ID,
+    label: 'Decline',
+    surface: 'applicant',
+    kind: 'decline',
+    cardId,
+  };
+}
+
+/**
+ * The ordered actions the Staff Applicant overlay card offers, derived from
+ * live state.
+ *
+ * No pending applicant means the overlay is not rendered, so there is no
+ * target to press and the model offers nothing (the menu cannot be opened
+ * without one) — AC5.
+ *
+ * - **`Hire`** — offered only when {@link canHireStaffApplicant} accepts it,
+ *   the predicate the overlay's **Hire** button path itself runs (a target
+ *   business with a free employment slot). When the slot filled up since the
+ *   applicant appeared the entry is **omitted**, never offered disabled.
+ * - **`Decline`** — always offered while an applicant is pending, because
+ *   declining is action-free and always legal.
+ *
+ * @param target The event-time applicant target.
+ * @param state  Live game state.
+ * @returns The ordered actions, or an empty list when no applicant is pending.
+ */
+export function applicantActions(
+  target: ContextMenuTarget,
+  state: MainStreetState,
+): readonly ApplicantContextMenuAction[] {
+  if (target.surface !== 'applicant') return [];
+  const card = state.pendingApplicant?.card;
+  if (!card) return [];
+
+  const actions: ApplicantContextMenuAction[] = [];
+  if (canHireStaffApplicant(state)) {
+    actions.push(applicantHireAction(card.id));
+  }
+  actions.push(applicantDeclineAction(card.id));
+  return actions;
+}
+
 // ── Action dispatch ──────────────────────────────────────────
 
 /** The turn-controller click seam a market menu action dispatches through. */
@@ -659,11 +747,15 @@ export type HandCardClickSeam =
 /** The turn-controller seam a street menu action dispatches through. */
 export type StreetCardActionSeam = 'sellStreetSlot' | 'closeStreetSlot';
 
+/** The turn-controller seam a Staff Applicant menu action dispatches through. */
+export type ApplicantCardActionSeam = 'onHireApplicant' | 'onDeclineApplicant';
+
 /** Every seam a card context-menu action can dispatch through. */
 export type CardContextMenuSeam =
   | MarketCardClickSeam
   | HandCardClickSeam
-  | StreetCardActionSeam;
+  | StreetCardActionSeam
+  | ApplicantCardActionSeam;
 
 /**
  * The scene surface dispatch needs: live state, the four market click seams
@@ -715,6 +807,16 @@ export interface CardContextMenuDispatchHost {
    * button and the `street-close` menu action both call.
    */
   closeStreetSlot(slotIndex: number): void;
+
+  // ── Staff Applicant seams (MS-0MX5AGJYC008UZ3B) ────────────
+  /**
+   * The same action-free hire seam the overlay's **Hire** button calls.
+   */
+  onHireApplicant(): void;
+  /**
+   * The same action-free decline seam the overlay's **Decline** button calls.
+   */
+  onDeclineApplicant(): void;
 }
 
 /** Whether `action` carries the typed market dispatch data this slice emits. */
@@ -756,6 +858,19 @@ export function isStreetContextMenuAction(
     || (candidate.id === STREET_CLOSE_ACTION_ID && candidate.kind === 'close');
 }
 
+/** Whether `action` carries the typed applicant dispatch data this slice emits. */
+export function isApplicantContextMenuAction(
+  action: ContextMenuAction,
+): action is ApplicantContextMenuAction {
+  const candidate = action as Partial<ApplicantContextMenuAction>;
+  if (candidate.surface !== 'applicant') return false;
+  if (typeof candidate.cardId !== 'string') return false;
+  // The id and kind must agree: a forged "hire" id carrying a decline kind
+  // (or vice versa) is not a descriptor this slice emits.
+  return (candidate.id === APPLICANT_HIRE_ACTION_ID && candidate.kind === 'hire')
+    || (candidate.id === APPLICANT_DECLINE_ACTION_ID && candidate.kind === 'decline');
+}
+
 /**
  * Translate a chosen market action into the existing turn-controller seam.
  *
@@ -782,6 +897,9 @@ export function dispatchContextMenuAction(
   }
   if (isStreetContextMenuAction(action)) {
     return dispatchStreetContextMenuAction(action, target, host);
+  }
+  if (isApplicantContextMenuAction(action)) {
+    return dispatchApplicantContextMenuAction(action, target, host);
   }
   if (!isMarketContextMenuAction(action)) return null;
   if (target.surface !== 'market') return null;
@@ -920,6 +1038,45 @@ function dispatchStreetContextMenuAction(
   }
   host.closeStreetSlot(action.slotIndex);
   return 'closeStreetSlot';
+}
+
+/**
+ * Translate a chosen Staff Applicant action into the overlay's button seam.
+ *
+ * The pending applicant is re-read from live state (there is no positional
+ * index) and must still be the card the menu was built from, so a dismissed
+ * or replaced applicant can never dispatch against a different card than the
+ * player pressed. Dispatch calls the **same** `onHireApplicant` /
+ * `onDeclineApplicant` methods the overlay's buttons call, so the walk-on /
+ * walk-off animation, engine transition, undo step, transcript entry, slot
+ * placement and rejection feedback are identical — no command and no legality
+ * rule is duplicated. The seam itself re-guards legality, so a stale request
+ * shows the same rejection feedback the button shows.
+ *
+ * A foreign id, a non-applicant target, a mismatched card id or no pending
+ * applicant resolves to `null` — an explicit no-op.
+ *
+ * @param action The descriptor the engine handed back.
+ * @param target The event-time applicant target retained on the request.
+ * @param host   The scene's live state and applicant seams.
+ * @returns The seam invoked, or `null` when the action is not dispatchable.
+ */
+function dispatchApplicantContextMenuAction(
+  action: ApplicantContextMenuAction,
+  target: ContextMenuTarget,
+  host: CardContextMenuDispatchHost,
+): ApplicantCardActionSeam | null {
+  if (target.surface !== 'applicant') return null;
+
+  const card = host.state.pendingApplicant?.card;
+  if (!card || card.id !== action.cardId) return null;
+
+  if (action.kind === 'hire') {
+    host.onHireApplicant();
+    return 'onHireApplicant';
+  }
+  host.onDeclineApplicant();
+  return 'onDeclineApplicant';
 }
 
 // ── Scene wiring helpers ─────────────────────────────────────

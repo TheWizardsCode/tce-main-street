@@ -112,7 +112,7 @@ predicate the equivalent click/drag seam itself runs, and an illegal action is
 | Hand | event (Investment) | `Play` | `canPlayEvent` |
 | Hand | event (Incident) | — (no `Play`) | Incident events cannot be played from hand |
 | Hand | any card | `Discard` (always offered) | the discard path is action-free; its own phase/tutorial guard supplies the rejection feedback |
-| Applicant / Staff Pile | any | — details only | their action slices are pending |
+| Staff Pile | any | — details only | its action slice is pending |
 
 - **Stable ids, typed data and 1-based labels.** Hand ids carry the **0-based**
   indices (`hand-place-<handIndex>-<slotIndex>`,
@@ -179,6 +179,37 @@ action is **omitted** — never offered disabled.
 - **Refund is not a gate.** A sale is free, so an empty purse (or a zero
   refund) never hides `Sell`; the dialog still shows the sale value and the
   menu offers the same transition.
+
+### Applicant actions (MS-0MX5AGJYC008UZ3B)
+
+The Staff Applicant overlay card appends its actions to the menu model:
+`applicantActions(target, state)` returns the ordered entries and
+`buildCardContextMenu` supplies them as `actions`. Every entry is gated by the
+predicate the overlay's own button path runs, and an illegal action is
+**omitted** — never offered disabled.
+
+| Surface | Card family / state | Menu action | Gate |
+|---|---|---|---|
+| Staff Applicant overlay | staff, pending, target slot has a free employment slot | `Hire` | `canHireStaffApplicant(state)` (the Hire button's predicate) |
+| Staff Applicant overlay | staff, pending, target slot filled since the applicant appeared | — `Hire` omitted | no free employment slot; the overlay's own button remains |
+| Staff Applicant overlay | staff, pending (any) | `Decline` | always offered — declining is action-free and always legal |
+| Staff Applicant overlay | no applicant pending | — no menu target | the overlay is not rendered, so the hover hit area does not exist |
+
+- **Stable ids and typed data.** Each entry carries a stable id
+  (`applicant-hire`, `applicant-decline`) plus `surface`, `cardId` and `kind`,
+  so dispatch never parses a label. There is deliberately **no positional
+  index**: the pending applicant is resolved from live state at press time.
+- **One shared seam with the overlay buttons.** The overlay's **Hire** and
+  **Decline** buttons call `onHireApplicant()` / `onDeclineApplicant()`; the
+  `applicant-hire` / `applicant-decline` menu actions call the **same**
+  methods, so the walk-on / walk-off animation, engine transition (employ at
+  the target slot / clear the pending applicant), undo step, transcript entry,
+  slot placement and rejection feedback are identical. `dispatchContextMenuAction`
+  re-reads the pending applicant from live state and returns `null` for a
+  foreign id, a non-applicant target, a replaced applicant or no pending
+  applicant — an explicit no-op, never a fallback to a different seam.
+- **The overlay buttons remain.** The right-click menu is an additional entry
+  point; pressing **Hire** / **Decline** on the card is unchanged.
 
 ## ToneForge runtime audio (opt-in + fallback)
 

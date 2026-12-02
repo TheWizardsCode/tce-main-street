@@ -25,8 +25,12 @@ upgrade / Investment event, *Hire* for staff) only when the equivalent left
 click would accept it; a non-purchasable Incident event shows details only.
 Hand cards offer every legal per-target action — *Place at Slot N* for each
 legal empty slot, *Apply to <business>* for each legal upgrade target, *Play*
-for an Investment event, and *Discard* on every hand card. Other surfaces are
-details-only until their action slices land. Right-click
+for an Investment event, and *Discard* on every hand card. A player-owned
+street card offers *Sell* and *Close* — the same transitions as the **Manage
+Card** dialog buttons — while a sold or opponent-owned card shows details only.
+The Staff Applicant overlay card offers *Hire* and *Decline* in addition to its
+own buttons. The Staff Pile and face-down Incident deck remain details-only
+until their action slices land. Right-click
 never behaves like a left-click (it does not select, buy, sell, manage, place,
 hire, discard or drag a card) and the browser's native context menu is
 suppressed on the game canvas only. Escape, an outside click, a window blur or

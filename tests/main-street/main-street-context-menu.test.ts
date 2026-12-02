@@ -25,11 +25,15 @@ import {
   marketActions,
   handActions,
   streetActions,
+  applicantActions,
   tooltipDetailLines,
   resolvePointerScreenPoint,
   isMarketContextMenuAction,
   isHandContextMenuAction,
   isStreetContextMenuAction,
+  isApplicantContextMenuAction,
+  APPLICANT_DECLINE_ACTION_ID,
+  APPLICANT_HIRE_ACTION_ID,
   HAND_APPLY_ACTION_PREFIX,
   HAND_DISCARD_ACTION_PREFIX,
   HAND_PLACE_ACTION_PREFIX,
@@ -38,12 +42,13 @@ import {
   MARKET_TAKE_TO_HAND_ACTION_ID,
   STREET_CLOSE_ACTION_ID,
   STREET_SELL_ACTION_ID,
+  type ApplicantContextMenuAction,
   type CardContextMenuDispatchHost,
   type ContextMenuTarget,
   type HandContextMenuAction,
   type StreetContextMenuAction,
 } from '../../src/MainStreetContextMenu';
-import { canPlaceFromHand } from '../../src/MainStreetEngineCommands';
+import { canHireStaffApplicant, canPlaceFromHand } from '../../src/MainStreetEngineCommands';
 import { canSellBusiness, canCloseBusiness } from '../../src/MainStreetMarket';
 import { canActiveSeatActOnSlot } from '../../src/MainStreetAdjacencyOwner';
 import {
@@ -253,7 +258,11 @@ describe('detail reuse per surface (AC2)', () => {
     const target: ContextMenuTarget = { surface: 'applicant' };
     const expected = buildCardTooltipInfo(staff, state.config, {}, { state });
     expect(tooltipDetailLines(target, state).join('\n')).toBe(expected);
-    expectDetailsOnly(target, state);
+    // The slice adds Hire/Decline alongside the same tooltip details.
+    expect(applicantIds(target, state)).toEqual([
+      APPLICANT_HIRE_ACTION_ID,
+      APPLICANT_DECLINE_ACTION_ID,
+    ]);
   });
 
   it('staff pile: equals the aggregate pile tooltip', () => {
@@ -471,7 +480,7 @@ describe('market-row action model', () => {
     expect(marketActions({ surface: 'market', slotIndex: 1 }, state)).toEqual([]);
   });
 
-  it('only non-action surfaces stay details-only in this slice', () => {
+  it('only surfaces without an action slice stay details-only', () => {
     const state = baseState();
     const biz = makeBusiness('ctx-only-biz');
     const event = makeEvent('ctx-only-event');
@@ -484,10 +493,10 @@ describe('market-row action model', () => {
     state.staffCards = [managing];
     state.pendingApplicant = { card: staff, targetSlotIndex: 0 };
 
-    // The street surface gained its own action slice (MS-0MX5AGJ9L000K3TO);
-    // these remain details-only until their slices land.
+    // The street and applicant surfaces gained their own action slices
+    // (MS-0MX5AGJ9L000K3TO, MS-0MX5AGJYC008UZ3B); these remain details-only
+    // until their slices land.
     const targets: ContextMenuTarget[] = [
-      { surface: 'applicant' },
       { surface: 'staff-pile', memberIndex: 0 },
       { surface: 'incident-deck' },
     ];
@@ -519,6 +528,8 @@ function dispatchHost(state: ReturnType<typeof baseState>) {
     onDiscardHandCard: (handIndex) => { calls.push({ seam: 'onDiscardHandCard', handIndex }); },
     sellStreetSlot: (slotIndex) => { calls.push({ seam: 'sellStreetSlot', slotIndex }); },
     closeStreetSlot: (slotIndex) => { calls.push({ seam: 'closeStreetSlot', slotIndex }); },
+    onHireApplicant: () => { calls.push({ seam: 'onHireApplicant' }); },
+    onDeclineApplicant: () => { calls.push({ seam: 'onDeclineApplicant' }); },
   };
   return { host, calls };
 }
@@ -1189,5 +1200,191 @@ describe('street action dispatch translation (AC5)', () => {
     expect(isStreetContextMenuAction(sell)).toBe(true);
     expect(isMarketContextMenuAction(sell)).toBe(false);
     expect(isHandContextMenuAction(sell)).toBe(false);
+  });
+});
+
+// ── Applicant action model (MS-0MX5AGJYC008UZ3B, AC1–AC6) ──
+
+/** A MarketPhase state presenting a staff applicant at street slot 0. */
+function applicantState(
+  options: { pending?: boolean; slotFull?: boolean; targetSlotIndex?: number } = {},
+): { state: ReturnType<typeof baseState>; card: StaffCard } {
+  const state = baseState();
+  state.phase = 'MarketPhase';
+  state.actionsRemaining = 5;
+  const card = makeStaff('ctx-applicant-action');
+  const business = makeBusiness('ctx-applicant-action-biz');
+  state.streetGrid[0] = business;
+  if (options.slotFull) {
+    // A level-0 business has one employment slot; filling it makes Hire
+    // illegal (the predicate the overlay's Hire button path itself runs).
+    const incumbent = { ...makeStaff('ctx-applicant-incumbent'), employedAtSlot: 0 };
+    state.staffCards = [incumbent];
+    (business as { employedStaff?: StaffCard[] }).employedStaff = [incumbent];
+  }
+  if (options.pending !== false) {
+    state.pendingApplicant = { card, targetSlotIndex: options.targetSlotIndex ?? 0 };
+  }
+  return { state, card };
+}
+
+/** The action ids an applicant target offers, in menu order. */
+function applicantIds(
+  target: ContextMenuTarget,
+  state: ReturnType<typeof baseState>,
+): string[] {
+  return applicantActions(target, state).map((action) => action.id);
+}
+
+describe('applicant action model (AC1–AC2, AC5–AC6)', () => {
+  it('a pending applicant offers Hire then Decline with typed dispatch data', () => {
+    const { state, card } = applicantState();
+    const target: ContextMenuTarget = { surface: 'applicant' };
+
+    const actions = buildCardContextMenu(target, state).actions;
+    expect(actions.map((a) => a.id)).toEqual([
+      APPLICANT_HIRE_ACTION_ID,
+      APPLICANT_DECLINE_ACTION_ID,
+    ]);
+
+    const [hire, decline] = actions as ApplicantContextMenuAction[];
+    expect(hire.label).toBe('Hire');
+    expect(hire.kind).toBe('hire');
+    expect(hire.surface).toBe('applicant');
+    expect(hire.cardId).toBe(card.id);
+    expect(hire.enabled).not.toBe(false);
+    // No positional index: the pending applicant is resolved from live state.
+    expect(hire).not.toHaveProperty('slotIndex');
+    expect(hire).not.toHaveProperty('handIndex');
+    expect(isApplicantContextMenuAction(hire)).toBe(true);
+
+    expect(decline.label).toBe('Decline');
+    expect(decline.kind).toBe('decline');
+    expect(decline.surface).toBe('applicant');
+    expect(decline.cardId).toBe(card.id);
+    expect(decline.enabled).not.toBe(false);
+    expect(isApplicantContextMenuAction(decline)).toBe(true);
+
+    // The model is exactly the shared predicate plus the always-legal decline.
+    expect(canHireStaffApplicant(state)).toBe(true);
+    expect(applicantIds(target, state)).toEqual([
+      APPLICANT_HIRE_ACTION_ID,
+      APPLICANT_DECLINE_ACTION_ID,
+    ]);
+  });
+
+  it('omits Hire when the target slot has filled up, keeping Decline (AC2)', () => {
+    const { state } = applicantState({ slotFull: true });
+    const target: ContextMenuTarget = { surface: 'applicant' };
+
+    expect(canHireStaffApplicant(state)).toBe(false);
+    // Hire is absent — never offered disabled.
+    expect(applicantIds(target, state)).toEqual([APPLICANT_DECLINE_ACTION_ID]);
+    expect(buildCardContextMenu(target, state).actions.map((a) => a.id))
+      .toEqual([APPLICANT_DECLINE_ACTION_ID]);
+    // Details still paint (the applicant card is still presented).
+    expect(buildCardContextMenu(target, state).detailLines.length).toBeGreaterThan(0);
+  });
+
+  it('offers no actions when no applicant is pending (AC5)', () => {
+    const { state } = applicantState({ pending: false });
+    const target: ContextMenuTarget = { surface: 'applicant' };
+
+    // The overlay is not rendered, so there is no target to press.
+    expect(applicantActions(target, state)).toEqual([]);
+    expect(buildCardContextMenu(target, state).actions).toEqual([]);
+    expect(tooltipDetailLines(target, state)).toEqual([]);
+  });
+
+  it('never leaks applicant actions into another surface (AC5)', () => {
+    const { state } = applicantState();
+    const otherTargets: ContextMenuTarget[] = [
+      { surface: 'market', slotIndex: 0 },
+      { surface: 'hand', index: 0 },
+      { surface: 'street', slotIndex: 0 },
+      { surface: 'staff-pile', memberIndex: 0 },
+      { surface: 'incident-deck' },
+    ];
+    for (const target of otherTargets) {
+      expect(applicantActions(target, state), target.surface).toEqual([]);
+      const ids = buildCardContextMenu(target, state).actions.map((a) => a.id);
+      expect(ids.filter((id) => id.startsWith('applicant-')), target.surface).toEqual([]);
+    }
+    // And the applicant surface offers nothing for a non-applicant target.
+    expect(applicantActions({ surface: 'market', slotIndex: 0 }, state)).toEqual([]);
+  });
+
+  it('keeps stable ids and rejects a forged descriptor whose id and kind disagree', () => {
+    const { state, card } = applicantState();
+    const target: ContextMenuTarget = { surface: 'applicant' };
+    const [hire, decline] = applicantActions(target, state);
+
+    expect(hire.id).toBe('applicant-hire');
+    expect(decline.id).toBe('applicant-decline');
+    expect(isApplicantContextMenuAction(hire)).toBe(true);
+    expect(isApplicantContextMenuAction(decline)).toBe(true);
+    // The shared predicates stay disjoint across slices.
+    expect(isMarketContextMenuAction(hire)).toBe(false);
+    expect(isHandContextMenuAction(hire)).toBe(false);
+    expect(isStreetContextMenuAction(hire)).toBe(false);
+
+    const forged = {
+      id: APPLICANT_HIRE_ACTION_ID,
+      label: 'Hire',
+      surface: 'applicant' as const,
+      cardId: card.id,
+      kind: 'decline' as const,
+    };
+    expect(isApplicantContextMenuAction(forged)).toBe(false);
+    const { host, calls } = dispatchHost(state);
+    expect(dispatchContextMenuAction(forged, target, host)).toBeNull();
+    expect(calls).toEqual([]);
+  });
+});
+
+describe('applicant action dispatch translation (AC3–AC4)', () => {
+  it('maps Hire and Decline to the overlay button seams', () => {
+    const { state } = applicantState();
+    const target: ContextMenuTarget = { surface: 'applicant' };
+    const { host, calls } = dispatchHost(state);
+
+    const [hire, decline] = applicantActions(target, state);
+    expect(dispatchContextMenuAction(hire, target, host)).toBe('onHireApplicant');
+    expect(dispatchContextMenuAction(decline, target, host)).toBe('onDeclineApplicant');
+    // Exactly the seams the overlay's own buttons call — no duplicated command.
+    expect(calls).toEqual([
+      { seam: 'onHireApplicant' },
+      { seam: 'onDeclineApplicant' },
+    ]);
+  });
+
+  it('returns null for a foreign id and calls no seam (AC3)', () => {
+    const { state } = applicantState();
+    const target: ContextMenuTarget = { surface: 'applicant' };
+    const { host, calls } = dispatchHost(state);
+
+    expect(dispatchContextMenuAction(
+      { id: 'applicant-promote', label: 'Promote' },
+      target,
+      host,
+    )).toBeNull();
+    expect(calls).toEqual([]);
+  });
+
+  it('returns null when the pending applicant changed or cleared (AC3)', () => {
+    const { state, card } = applicantState();
+    const target: ContextMenuTarget = { surface: 'applicant' };
+    const action = applicantActions(target, state)[0];
+    const { host, calls } = dispatchHost(state);
+
+    // Surface mismatch.
+    expect(dispatchContextMenuAction(action, { surface: 'market', slotIndex: 0 }, host)).toBeNull();
+    // The pending applicant was replaced by a different card.
+    state.pendingApplicant = { card: { ...card, id: 'ctx-applicant-action-other' }, targetSlotIndex: 0 };
+    expect(dispatchContextMenuAction(action, target, host)).toBeNull();
+    // The applicant is no longer pending.
+    state.pendingApplicant = null;
+    expect(dispatchContextMenuAction(action, target, host)).toBeNull();
+    expect(calls).toEqual([]);
   });
 });

@@ -1041,8 +1041,9 @@ export function refreshApplicant(renderer: MainStreetRendererContext): boolean {
         s.tooltipManager?.show(info, container.x, container.y);
       });
       hover.on('pointerout', () => s.tooltipManager?.hide());
-      // Right-click opens the details-only context menu for the applicant
-      // card (MS-0MX5AGHG7002E19K).
+      // Right-click opens the context menu for the applicant card: details
+      // plus Hire / Decline (MS-0MX5AGHG7002E19K + MS-0MX5AGJYC008UZ3B).
+      // No new hit area — this hover rectangle is already the tooltip target.
       hover.on('pointerdown', (pointer: Phaser.Input.Pointer) => {
         if (!isSecondaryButton(pointer)) return;
         showCardContextMenuAt(s, pointer, { surface: 'applicant' });
