@@ -1320,7 +1320,9 @@ export const REACHABLE_BUSINESS_COST_MULTIPLE = 2;
  * when another card's listed cost is a little higher. The bonus is large
  * enough to outrank any single comparable acquisition (an eligible upgrade or
  * event) but is only applied when the hand is business-less — once a business
- * is held, acquisition reverts to the plain lock-in value.
+ * is held, acquisition reverts to the plain lock-in value. Calibration
+ * (`MS-0MX6027IR009OU28`): the canonical set stays inside every guardrail with
+ * the bonus at 250, so it needs no retune.
  */
 export const BUSINESS_IN_HAND_PREFERENCE_BONUS = 250;
 
@@ -1332,9 +1334,13 @@ export const BUSINESS_IN_HAND_PREFERENCE_BONUS = 250;
  * placed while the balance left behind stays at or above this floor — the
  * "take a risk" bound. Debt is never taken on this path.
  *
- * Calibration evidence: the canonical greedy Monte Carlo set keeps the floor at
- * 50 coins, roughly half a day's typical income, so a placement can spend down
- * a thin wallet but always leaves enough for the next market row.
+ * Calibration evidence (`MS-0MX6027IR009OU28`, drift report on
+ * `55d42d13`): with the floor at 50 coins the canonical 200-seed / 60-turn set
+ * drifts +0.5pt win rate (Easy), +0.6pt (Medium) and 0.0pt (Hard) against the
+ * committed baseline, and coins/turn falls 1.8-3.1% — all far inside the
+ * +/-0.25 win-rate and 30% coin tolerances, so no retune was required. The
+ * floor is roughly half a day's typical income, so a placement can spend down a
+ * thin wallet but always leaves enough for the next market row.
  */
 export const PLACEMENT_LIQUIDITY_FLOOR = 50;
 
@@ -1345,7 +1351,10 @@ export const PLACEMENT_LIQUIDITY_FLOOR = 50;
  * The resulting balance must stay at or above `-MAX_PLACEMENT_DEBT`; beyond it
  * the placement is refused, so a single risky turn can never reach bankruptcy.
  * The bailout loan path (`MS-0MVPWS9L9001PVXG`) covers the temporary negative
- * balance in the meantime.
+ * balance in the meantime. Calibration evidence (`MS-0MX6027IR009OU28`): no
+ * legal placement path can currently breach it (engine legality requires
+ * affordability), and the canonical Monte Carlo set shows no bailout-driven
+ * drift, so the ceiling stays at 200 coins.
  */
 export const MAX_PLACEMENT_DEBT = 200;
 
@@ -1356,7 +1365,9 @@ export const MAX_PLACEMENT_DEBT = 200;
  *
  * Calibration evidence: two matching neighbours is the smallest cluster the
  * community-space scoring treats as genuinely anchored
- * (`MS-0MUX8J9KJ005ZKDW`), so the exception cannot fire on a lone card.
+ * (`MS-0MUX8J9KJ005ZKDW`), so the exception cannot fire on a lone card. The
+ * canonical Monte Carlo set (`MS-0MX6027IR009OU28`) stays inside every guardrail
+ * with this threshold, so it needs no retune.
  */
 export const STRONG_HAND_SYNERGY_MATCH_THRESHOLD = 2;
 

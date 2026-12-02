@@ -377,6 +377,31 @@ express the rule once and are reused by both scorers
 greedy-vs-banking scenario was re-based onto an income-bearing board so it stays
 distinguishable under the gate).
 
+## Calibration record: placement-first constants (MS-0MX6027IR009OU28)
+
+Measured with the canonical Monte Carlo profile (200 seeds, 60 turns, greedy
+strategy) against the committed baseline
+(`docs/dev/assets/monte-carlo-baseline.json`), on `55d42d13` after the
+placement-first, banking-guard, hand-maintenance and bounded-risk slices:
+
+| Difficulty | Win rate (current / baseline) | Coins per turn (current / baseline) | Delta |
+|---|---|---|---|
+| Easy | 0.930 / 0.925 | 551.0 / 561.1 | win +0.5pt, coins −1.8% |
+| Medium | 0.895 / 0.890 | 526.6 / 536.5 | win +0.6pt, coins −1.8% |
+| Hard | 0.560 / 0.560 | 337.8 / 348.6 | win 0.0pt, coins −3.1% |
+
+- **Drifted difficulties:** 0 of 3. Tolerances are win rate ±0.25 and coins ±30%
+  (`docs/dev/balance-guardrail-recommendations.md`); the largest observed drift is
+  0.005 win rate and 3.1% coins.
+- **Ladder:** Easy (0.930) ≥ Medium (0.895) ≥ Hard (0.560) — intact.
+- **Constants kept:** `PLACEMENT_LIQUIDITY_FLOOR` = 50,
+  `MAX_PLACEMENT_DEBT` = 200, `STRONG_HAND_SYNERGY_MATCH_THRESHOLD` = 2,
+  `BUSINESS_IN_HAND_PREFERENCE_BONUS` = 250, `REACHABLE_BUSINESS_COST_MULTIPLE`
+  = 2. No retune was required, so the committed baseline stands (it is **not**
+  regenerated — that needs the producer's explicit approval per the
+  drift-report-then-ask workflow).
+- **Reproduce:** `npm run balance:drift-report -- --json`.
+
 ## Competitive mirror of placement-first and bounded risk (MS-0MX602708009IAZH)
 
 `CompetitiveGreedyStrategy` mirrors both single-player changes so the two AIs
