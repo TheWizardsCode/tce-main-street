@@ -117,6 +117,15 @@ export class MainStreetScene extends CardGameScene {
    * scene shutdown.
    */
   public contextMenuController?: ContextMenuSceneController<ContextMenuTarget>;
+  /**
+   * The event-time target the open menu was built from
+   * (MS-0MX5AGI2W004EJ4H): `showCardContextMenuAt` mirrors it here so the
+   * controller's action handler can hand the same target to
+   * `dispatchContextMenuAction` without reading the controller's private
+   * request. Overwritten on every open; a stale value is unreachable because
+   * the engine only offers actions from a menu it just painted.
+   */
+  public lastContextMenuTarget?: ContextMenuTarget;
   public msRenderer!: MainStreetRenderer;
   public msAnimator!: MainStreetAnimator;
   public msTurnController!: MainStreetTurnController;

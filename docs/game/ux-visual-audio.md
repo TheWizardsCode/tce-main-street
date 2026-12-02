@@ -67,6 +67,37 @@ action buttons; the action slices append entries to the same model.
   `showCardContextMenuAt(scene, pointer, target)`, which forwards
   `{ content, screenX, screenY, target }` to the scene's controller.
 
+### Market-row actions (MS-0MX5AGI2W004EJ4H)
+
+Market-row cards append their single-step action to the menu model:
+`marketActions(target, state)` returns the ordered entries and
+`buildCardContextMenu` supplies them as `actions`. Every entry is gated by the
+predicate the equivalent left-click seam itself runs, and an illegal action is
+**omitted** — never offered disabled.
+
+| Surface | Card family / state | Menu action | Gate |
+|---|---|---|---|
+| Market row | business / community-space | `Take to hand` | an action remains and `canAddToHand` has room |
+| Market row | upgrade | `Take to hand` | an action remains and `canAddToHand` has room |
+| Market row | event (Investment) | `Take to hand` | `canPurchaseEvent` (hand room, action left, Investment trigger) |
+| Market row | staff | `Hire` | an action remains and `canPurchaseStaff` |
+| Market row | event (Incident) | — details only | never purchasable |
+| Street / hand / Applicant / Staff Pile | any | — details only | their action slices are pending |
+
+- **Stable ids and typed data.** Each entry carries a stable id
+  (`market-take-to-hand`, `market-hire`) plus `surface`, `cardId` and `kind`,
+  so dispatch never parses a label.
+- **Dispatch is the left-click seam.** `dispatchContextMenuAction(action,
+  target, scene)` re-reads the card by its typed `cardId` and calls the same
+  `onBusinessCardClick` / `onUpgradeCardClick` / `onEventCardClick` /
+  `onStaffCardClick` the left click uses, so the state transition, undo step,
+  transcript entry, animation and rejection feedback are identical. A foreign
+  id, a non-market target, or a card that has left the target slot resolves to
+  `null` — an explicit no-op, never a fallback to a different seam.
+- **Incident events.** A non-purchasable Incident event has no interactive
+  left-click path but still gets a secondary-button hit area, so its
+  right-click menu shows details and no action buttons.
+
 ## ToneForge runtime audio (opt-in + fallback)
 
 Main Street's SFX play through `SoundManager` on the **WAV/Phaser path by

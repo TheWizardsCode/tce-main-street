@@ -19,12 +19,15 @@ verified.
 Left-click and drag are the primary gestures: click a card to select, buy,
 place, manage or hire, and drag a hand/market card to move or play it. A
 **right-click** on any card face opens a context menu at the cursor whose
-detail lines are the same as that card's hover tooltip — currently details
-only, with action entries arriving in later slices. Right-click never behaves
-like a left-click (it does not select, buy, sell, manage, place, hire, discard
-or drag a card) and the browser's native context menu is suppressed on the
-game canvas only. Escape, an outside click, a window blur or a board repaint
-closes the menu without changing state. See
+detail lines are the same as that card's hover tooltip. Market-row cards offer
+their single-step action (*Take to hand* for business / community-space /
+upgrade / Investment event, *Hire* for staff) only when the equivalent left
+click would accept it; a non-purchasable Incident event shows details only.
+Other surfaces are details-only until their action slices land. Right-click
+never behaves like a left-click (it does not select, buy, sell, manage, place,
+hire, discard or drag a card) and the browser's native context menu is
+suppressed on the game canvas only. Escape, an outside click, a window blur or
+a board repaint closes the menu without changing state. See
 [docs/game/ux-visual-audio.md](docs/game/ux-visual-audio.md).
 
 ## Auto advance turn

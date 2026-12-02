@@ -30,6 +30,7 @@ import {
   createEventDeck,
   createStaffDeck,
   getBusinessTemplates,
+  getEventTemplates,
   getUpgradeTemplates,
   type BusinessCard,
   type StaffCard,
@@ -367,6 +368,13 @@ function makeUpgrade(id = 'ctx-upgrade', targetBusiness?: string): UpgradeCard {
 
 function makeEvent(id = 'ctx-event'): any {
   return { ...createEventDeck(1)[0], id };
+}
+
+/** A non-purchasable Incident event card (details-only menu). */
+function makeIncidentEvent(id = 'ctx-incident'): any {
+  const tpl = getEventTemplates().find((t) => t.trigger === 'Incident');
+  if (!tpl) throw new Error('No Incident event template');
+  return { ...tpl, id };
 }
 
 function makeStaff(id = 'ctx-staff'): StaffCard {
@@ -1068,5 +1076,138 @@ describe('details-only context menu: open at cursor and dismissal (MS-0MX5AGHG70
     // A dismissal is presentation-only: no undo step and no transcript entry.
     expect(scene.undoManager?.canUndo?.() ?? false).toBe(canUndoBefore);
     expect((scene.state.activityLog ?? []).length).toBe(logCountBefore);
+  });
+});
+
+describe('market-row context menu actions (MS-0MX5AGI2W004EJ4H)', () => {
+  let game: Phaser.Game | null = null;
+
+  afterEach(() => {
+    destroyGame(game);
+    game = null;
+    delete (globalThis as any).__CTX_GAME__;
+  });
+
+  /** Right-click a market card container and return its single action button. */
+  async function openMarketMenu(scene: Scene, cardId: string): Promise<HTMLButtonElement> {
+    const container = scene.marketContainer.getByName(
+      `ms-market-card-${cardId}`,
+    ) as Phaser.GameObjects.Container;
+    expect(container, `market container for ${cardId}`).toBeTruthy();
+    await rightClickAt(scene.game as Phaser.Game, container.x, container.y);
+    await waitForMenuOpen(scene);
+    const buttons = menuRoot()?.querySelectorAll('button') ?? [];
+    expect(buttons.length, 'exactly one menu action').toBe(1);
+    return buttons[0] as HTMLButtonElement;
+  }
+
+  /** Choose a painted menu entry with a real DOM click. */
+  function clickMenuAction(button: HTMLButtonElement): void {
+    button.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+  }
+
+  it('business: Take to hand moves it to the hand with one undo step and a transcript entry', async () => {
+    game = await bootGame();
+    (globalThis as any).__CTX_GAME__ = game;
+    const scene = getScene(game);
+    const biz = makeBusiness('ctx-act-market-biz');
+    seedMarket(scene, [biz, makeEvent('ctx-act-filler-event'), makeUpgrade('ctx-act-filler-upgrade')]);
+    await waitForMarketSettled(scene);
+
+    const undoBefore = scene.undoManager.undoSize;
+    const logBefore = (scene.state.activityLog ?? []).length;
+
+    const button = await openMarketMenu(scene, biz.id);
+    expect(button.textContent).toBe('Take to hand');
+    clickMenuAction(button);
+
+    await waitForCondition(
+      () => scene.state.hand?.some((c: any) => c.id === biz.id),
+      { label: 'market business taken to hand' },
+    );
+    expect(scene.state.market.cards.some((c: any) => c.id === biz.id)).toBe(false);
+    expect(scene.contextMenuController.isOpen).toBe(false);
+    // Exactly one undo step and one transcript entry, identical to a click.
+    expect(scene.undoManager.undoSize).toBe(undoBefore + 1);
+    const log = scene.state.activityLog ?? [];
+    expect(log.length).toBe(logBefore + 1);
+    expect(log[log.length - 1].text).toContain('Moved');
+    expect(log[log.length - 1].text).toContain(biz.name);
+  });
+
+  it('staff: Hire employs the staff card with the same undo step as a left click', async () => {
+    game = await bootGame();
+    (globalThis as any).__CTX_GAME__ = game;
+    const scene = getScene(game);
+    const staff = makeStaff('ctx-act-market-staff');
+    seedMarket(scene, [staff, makeBusiness('ctx-act-staff-filler'), makeEvent('ctx-act-staff-event')]);
+    await waitForMarketSettled(scene);
+
+    const undoBefore = scene.undoManager.undoSize;
+    const button = await openMarketMenu(scene, staff.id);
+    expect(button.textContent).toBe('Hire');
+    clickMenuAction(button);
+
+    await waitForCondition(
+      () => scene.state.staffCards?.some((c: any) => c.id === staff.id),
+      { label: 'market staff hired' },
+    );
+    expect(scene.state.market.cards.some((c: any) => c.id === staff.id)).toBe(false);
+    expect(scene.contextMenuController.isOpen).toBe(false);
+    expect(scene.undoManager.undoSize).toBe(undoBefore + 1);
+  });
+
+  it('Incident event: details-only, no action buttons and no state change', async () => {
+    game = await bootGame();
+    (globalThis as any).__CTX_GAME__ = game;
+    const scene = getScene(game);
+    const incident = makeIncidentEvent('ctx-act-incident');
+    seedMarket(scene, [incident, makeBusiness('ctx-act-incident-filler'), makeEvent('ctx-act-incident-event')]);
+    await waitForMarketSettled(scene);
+
+    const container = scene.marketContainer.getByName(
+      `ms-market-card-${incident.id}`,
+    ) as Phaser.GameObjects.Container;
+    expect(container).toBeTruthy();
+
+    const before = invariants(scene);
+    await rightClickAt(game, container.x, container.y);
+    await waitForMenuOpen(scene);
+
+    expect(menuDetailLines().join('\n')).toContain(incident.name);
+    expect(menuRoot()?.querySelectorAll('button').length ?? 0).toBe(0);
+    expect(invariants(scene)).toEqual(before);
+    resetMenu(scene);
+  });
+
+  it('omits the action entirely when the hand is full (never disabled)', async () => {
+    game = await bootGame();
+    (globalThis as any).__CTX_GAME__ = game;
+    const scene = getScene(game);
+    const biz = makeBusiness('ctx-act-full-biz');
+    seedMarket(scene, [biz, makeEvent('ctx-act-full-event'), makeUpgrade('ctx-act-full-upgrade')]);
+    // Fill the hand so the move-to-hand seam would reject the press.
+    scene.state.hand = [
+      makeBusiness('ctx-act-hand-a'),
+      makeBusiness('ctx-act-hand-b'),
+      makeBusiness('ctx-act-hand-c'),
+    ];
+    scene.refreshAll();
+    await waitForMarketSettled(scene);
+
+    const container = scene.marketContainer.getByName(
+      `ms-market-card-${biz.id}`,
+    ) as Phaser.GameObjects.Container;
+    expect(container).toBeTruthy();
+    const before = invariants(scene);
+
+    await rightClickAt(game, container.x, container.y);
+    await waitForMenuOpen(scene);
+
+    // Details-only: the illegal action is absent, not offered disabled.
+    expect(menuRoot()?.querySelectorAll('button').length ?? 0).toBe(0);
+    expect(menuDetailLines().join('\n')).toContain(biz.name);
+    expect(invariants(scene)).toEqual(before);
+    resetMenu(scene);
   });
 });

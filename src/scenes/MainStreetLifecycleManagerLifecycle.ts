@@ -12,6 +12,7 @@ import { SaveLoadStore, UndoRedoManager, markSceneInvalid, markSceneValid } from
 import type { Command } from '@core-engine';
 import { ContextMenuSceneController, TooltipManager, createSingleSelectionManager } from '@ui';
 import type { HelpSection } from '@ui';
+import { dispatchContextMenuAction } from '../MainStreetContextMenu';
 import { getEndTurnKeybind } from '@ui/SettingsStore';
 import { DIFFICULTY_NAMES } from '../MainStreetDifficulty';
 import { buildMainStreetHelpContent, helpContentConfigFor, SYNERGY_HELP_ICONS } from '../MainStreetHelpContent';
@@ -546,14 +547,21 @@ function createScene(lmCtx: MainStreetLifecycleManagerContext): void {
     // the shared engine controller owns the canvas-scoped native-menu
     // suppression, the DOM overlay and the event-time request. Created in
     // every mode so playback never shows the browser menu over the canvas.
-    // The action handler is a no-op in this details-only slice; later slices
-    // dispatch a chosen action through the existing turn-controller seams.
+    // The action handler dispatches a chosen market-row entry through the same
+    // turn-controller seams the left click uses (MS-0MX5AGI2W004EJ4H): no rule
+    // or command is duplicated, so state, undo, transcript, animation and
+    // rejection feedback are identical to the equivalent click. The event-time
+    // target is mirrored on the scene by `showCardContextMenuAt`.
     try {
       s.contextMenuController = new ContextMenuSceneController({
         dismissTooltip: () => {
           try { s.tooltipManager?.hide(); } catch { /* presentation-only */ }
         },
-        onAction: () => { /* actions arrive in later slices */ },
+        onAction: (action) => {
+          const target = s.lastContextMenuTarget;
+          if (!target) return;
+          try { dispatchContextMenuAction(action, target, s); } catch { /* presentation-only */ }
+        },
       });
       s.contextMenuController.attach(s.game?.canvas ?? null);
     } catch (_) {

@@ -524,6 +524,27 @@ export function drawMarketCard(renderer: MainStreetRendererContext,
       }
     }
 
+    // Non-purchasable Incident events are never interactive for a left click,
+    // but they are still a card face: a right press opens their details-only
+    // menu (MS-0MX5AGI2W004EJ4H AC2/AC6) and hover shows the same details.
+    if (isIncidentEvent) {
+      const hitArea = s.add.rectangle(0, 0, marketCardW, marketCardH, 0x000000, 0.001);
+      hitArea.setInteractive({ useHandCursor: false });
+      hitArea.on('pointerdown', (pointer: Phaser.Input.Pointer) => {
+        if (!isSecondaryButton(pointer)) return;
+        showCardContextMenuAt(s, pointer, { surface: 'market', slotIndex });
+      });
+      hitArea.on('pointerover', () => {
+        if (s.replayMode) return;
+        const info = buildCardTooltipInfo(card, s.state.config, { includeEventDetail: true }, { state: s.state });
+        s.tooltipManager?.show(info, container.x, container.y);
+      });
+      hitArea.on('pointerout', () => {
+        if (!s.replayMode) s.tooltipManager?.hide();
+      });
+      container.add(hitArea);
+    }
+
     // Dim visual feedback + tooltip for action-gaited cards (business /
     // community-space / staff hire / upgrades — CG-0MSTOF1N5005PK2R +
     // CG-0MT3KZOUX007GQ44 + CG-0MT3IYSRL001VVUP).

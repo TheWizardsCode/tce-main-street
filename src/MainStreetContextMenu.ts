@@ -13,11 +13,13 @@
  *   scene-lifecycle controller live in the shared engine
  *   (`@ui/ContextMenu` → `ContextMenuSceneController`), installed next to the
  *   scene's `tooltipManager` — see `MainStreetLifecycleManagerLifecycle`.
- * - **The menu model (this slice).** {@link ContextMenuTarget} is the
- *   event-time identity of the pressed card; {@link buildCardContextMenu}
- *   turns one target plus the live state into the engine's
- *   {@link ContextMenuViewContent} shape. This slice returns a **details-only**
- *   menu (`actions: []`) — the action slices append entries to the same shape.
+ * - **The menu model.** {@link ContextMenuTarget} is the event-time identity
+ *   of the pressed card; {@link buildCardContextMenu} turns one target plus
+ *   the live state into the engine's {@link ContextMenuViewContent} shape.
+ *   Surfaced actions are appended by their own slices: this module currently
+ *   grows the **market-row** actions ({@link marketActions}) — *Take to hand*
+ *   and *Hire* — and {@link dispatchContextMenuAction} translates them back
+ *   to the existing left-click turn-controller seams.
  *
  * The module is renderer-free: it imports no Phaser symbol and is
  * unit-testable headlessly. It imports `@ui/ContextMenu` types only
@@ -32,6 +34,14 @@ import type {
   ContextMenuViewContent,
 } from '@ui/ContextMenu';
 import type { MainStreetState } from './MainStreetState';
+import type {
+  BusinessCard,
+  EventCard,
+  StaffCard,
+  UpgradeCard,
+} from './MainStreetCards';
+import { canAddToHand } from './MainStreetMarketHand';
+import { canPurchaseEvent, canPurchaseStaff } from './MainStreetMarketPurchase';
 import { buildCardTooltipInfo } from './MainStreetFormatting';
 import {
   buildStaffPileTooltip,
@@ -103,14 +113,15 @@ export type ContextMenuTarget =
 
 /**
  * The renderer-free menu model: the detail lines paint what the hover tooltip
- * shows, and the (ordered) actions the host offers. This slice always returns
- * an empty action list — the action slices append entries to this exact shape.
+ * shows, and the (ordered) actions the host offers. Surfaces without an action
+ * slice (or a target with no legal action) return an empty action list — the
+ * details-only menu the engine paints without action buttons.
  */
 export interface CardContextMenu {
   /** The logical detail lines, in reading order. */
   readonly detailLines: readonly string[];
   /** The offered actions, in reading order (empty = details-only menu). */
-  readonly actions: readonly ContextMenuAction[];
+  readonly actions: readonly MainStreetContextMenuAction[];
 }
 
 /**
@@ -163,13 +174,136 @@ function tooltipTextForTarget(target: ContextMenuTarget, state: MainStreetState)
   }
 }
 
+// ── Market-row actions ───────────────────────────────────────
+
+/**
+ * Stable dispatch id of the market-row *Take to hand* action.
+ *
+ * Mirrors the left-click seams (`onBusinessCardClick` /
+ * `onUpgradeCardClick` / `onEventCardClick`): one step moves the card to the
+ * hand, exactly as a left-click does.
+ */
+export const MARKET_TAKE_TO_HAND_ACTION_ID = 'market-take-to-hand';
+
+/** Stable dispatch id of the market-row staff *Hire* action. */
+export const MARKET_HIRE_ACTION_ID = 'market-hire';
+
+/** The stable kind of a market-row action. */
+export type MarketActionKind = 'take-to-hand' | 'hire';
+
+/**
+ * A market-row menu entry with its typed dispatch data.
+ *
+ * `id` is the stable handle the engine hands back; `surface` and `cardId`
+ * carry the same identity in typed form, so dispatch never parses a label or
+ * re-derives which card was pressed. `kind` separates the four hand-bound
+ * families (`take-to-hand`) from staff (`hire`).
+ */
+export interface MarketContextMenuAction extends ContextMenuAction {
+  /** The surface this action belongs to. */
+  readonly surface: 'market';
+  /** The live card id the action targets (re-read when it is dispatched). */
+  readonly cardId: string;
+  /** The action's typed kind, for dispatch without string parsing. */
+  readonly kind: MarketActionKind;
+}
+
+/**
+ * The unified Main Street menu-action shape.
+ *
+ * Only market-row actions exist so far; later surface slices widen this union
+ * without changing the renderer-free {@link CardContextMenu} contract.
+ */
+export type MainStreetContextMenuAction = MarketContextMenuAction;
+
+/** True when the daily action budget still allows a card press. */
+function hasActionLeft(state: MainStreetState): boolean {
+  return (state.actionsRemaining ?? 0) > 0;
+}
+
+function takeToHandAction(cardId: string): MarketContextMenuAction {
+  return {
+    id: MARKET_TAKE_TO_HAND_ACTION_ID,
+    label: 'Take to hand',
+    surface: 'market',
+    cardId,
+    kind: 'take-to-hand',
+  };
+}
+
+function hireAction(cardId: string): MarketContextMenuAction {
+  return {
+    id: MARKET_HIRE_ACTION_ID,
+    label: 'Hire',
+    surface: 'market',
+    cardId,
+    kind: 'hire',
+  };
+}
+
+/**
+ * The ordered actions a market-row card offers, derived from live state.
+ *
+ * Every entry is gated by the predicate the equivalent left-click seam itself
+ * runs — no rule is re-implemented and no entry is offered disabled (illegal
+ * actions are omitted):
+ *
+ * - **business / community-space / upgrade** — *Take to hand* when the move-to-
+ *   hand seam would accept it: an action remains and
+ *   {@link canAddToHand} has room. The card's listed cost is paid later (at
+ *   placement / application), so affordability is deliberately **not** a gate
+ *   here — adding one would be a new rule and would hide an action the left
+ *   click still accepts.
+ * - **Investment event** — *Take to hand* when {@link canPurchaseEvent}
+ *   accepts it (hand room, an action left, and an Investment trigger).
+ * - **staff** — *Hire* when an action remains and {@link canPurchaseStaff}
+ *   accepts it (the renderer only routes a press to the hire seam while the
+ *   action budget is live).
+ * - **Incident event** — no actions: a details-only menu.
+ *
+ * An unresolvable target (empty or shifted slot) yields no actions.
+ *
+ * @param target The event-time market target.
+ * @param state  Live game state.
+ * @returns The ordered actions, or an empty list for a details-only menu.
+ */
+export function marketActions(
+  target: ContextMenuTarget,
+  state: MainStreetState,
+): readonly MainStreetContextMenuAction[] {
+  if (target.surface !== 'market') return [];
+  const card = state.market?.cards?.[target.slotIndex];
+  if (!card) return [];
+
+  if (card.family === 'staff') {
+    if (!hasActionLeft(state)) return [];
+    return canPurchaseStaff(state, card.id).legal ? [hireAction(card.id)] : [];
+  }
+
+  if (!hasActionLeft(state)) return [];
+  if (!canAddToHand(state).legal) return [];
+
+  switch (card.family) {
+    case 'business':
+    case 'community-space':
+    case 'upgrade':
+      return [takeToHandAction(card.id)];
+    case 'event':
+      // `canPurchaseEvent` composes the hand-room and action gates plus the
+      // Investment-trigger gate the click seam runs; an Incident event never
+      // offers an action (details-only menu).
+      return canPurchaseEvent(state, card.id).legal ? [takeToHandAction(card.id)] : [];
+    default:
+      return [];
+  }
+}
+
 /**
  * Build the renderer-free menu content for a pressed card.
  *
- * This slice returns a **details-only** menu — the tooltip lines and no
- * actions — on every surface. Action slices append entries to the returned
- * `actions` list (stable ids per surface/family), so later reviewers consume
- * one proven shape.
+ * Detail lines reuse the surface's tooltip composition; the action list is
+ * supplied by the surface's own slice (currently the market row). Every other
+ * surface stays a details-only menu until its action slice lands.
  */
 export function buildCardContextMenu(
   target: ContextMenuTarget,
@@ -177,8 +311,97 @@ export function buildCardContextMenu(
 ): CardContextMenu {
   return {
     detailLines: tooltipDetailLines(target, state),
-    actions: [],
+    actions: marketActions(target, state),
   };
+}
+
+// ── Action dispatch ──────────────────────────────────────────
+
+/** The turn-controller click seam a market menu action dispatches through. */
+export type MarketCardClickSeam =
+  | 'onBusinessCardClick'
+  | 'onUpgradeCardClick'
+  | 'onEventCardClick'
+  | 'onStaffCardClick';
+
+/**
+ * The scene surface dispatch needs: live state plus the four market click
+ * seams the left-click path already uses.
+ */
+export interface CardContextMenuDispatchHost {
+  /** Live game state (re-read at dispatch time). */
+  readonly state: MainStreetState;
+  /** The market business / community-space left-click seam. */
+  onBusinessCardClick(card: BusinessCard): void;
+  /** The market upgrade left-click seam. */
+  onUpgradeCardClick(card: UpgradeCard): void;
+  /** The market event left-click seam. */
+  onEventCardClick(card: EventCard): void;
+  /** The market staff hire seam. */
+  onStaffCardClick(card: StaffCard): void;
+}
+
+/** Whether `action` carries the typed market dispatch data this slice emits. */
+export function isMarketContextMenuAction(
+  action: ContextMenuAction,
+): action is MarketContextMenuAction {
+  const candidate = action as Partial<MarketContextMenuAction>;
+  return candidate.surface === 'market'
+    && typeof candidate.cardId === 'string'
+    && (candidate.kind === 'take-to-hand' || candidate.kind === 'hire')
+    && (candidate.id === MARKET_TAKE_TO_HAND_ACTION_ID || candidate.id === MARKET_HIRE_ACTION_ID);
+}
+
+/**
+ * Translate a chosen market action into the existing turn-controller seam.
+ *
+ * The card is re-read from live state by its typed `cardId`, and the
+ * event-time target must still resolve to that card, so a shifted or repainted
+ * market can never dispatch against a different card than the player pressed.
+ * A descriptor that does not belong to this target's menu (a foreign id, a
+ * non-market surface, a card no longer at the target slot, or an id/family
+ * mismatch) resolves to `null` — an explicit no-op, never a silent fallback to
+ * a different seam.
+ *
+ * @param action The descriptor the engine handed back.
+ * @param target The event-time target retained on the menu request.
+ * @param host   The scene's live state and the four market click seams.
+ * @returns The seam invoked, or `null` when the action is not dispatchable.
+ */
+export function dispatchContextMenuAction(
+  action: ContextMenuAction,
+  target: ContextMenuTarget,
+  host: CardContextMenuDispatchHost,
+): MarketCardClickSeam | null {
+  if (!isMarketContextMenuAction(action)) return null;
+  if (target.surface !== 'market') return null;
+
+  const cards = host.state.market?.cards ?? [];
+  if (cards[target.slotIndex]?.id !== action.cardId) return null;
+  const card = cards.find(c => c.id === action.cardId);
+  if (!card) return null;
+
+  if (action.kind === 'hire') {
+    if (card.family !== 'staff') return null;
+    host.onStaffCardClick(card as StaffCard);
+    return 'onStaffCardClick';
+  }
+
+  switch (card.family) {
+    case 'business':
+    case 'community-space':
+      host.onBusinessCardClick(card as BusinessCard);
+      return 'onBusinessCardClick';
+    case 'upgrade':
+      host.onUpgradeCardClick(card as UpgradeCard);
+      return 'onUpgradeCardClick';
+    case 'event':
+      if ((card as EventCard).trigger !== 'Investment') return null;
+      host.onEventCardClick(card as EventCard);
+      return 'onEventCardClick';
+    default:
+      return null;
+  }
 }
 
 // ── Scene wiring helpers ─────────────────────────────────────
@@ -210,6 +433,15 @@ export interface ContextMenuHostScene {
   } | null;
   readonly game?: { readonly canvas?: CardMenuCanvas | null } | null;
   readonly scale?: { readonly width: number; readonly height: number } | null;
+  /**
+   * The target most recently opened at the cursor.
+   *
+   * The engine retains its own copy on the request (and drops it on every
+   * dismissal); this event-time mirror lets the scene's action handler hand
+   * the same target to {@link dispatchContextMenuAction} without reading the
+   * controller's private request.
+   */
+  lastContextMenuTarget?: ContextMenuTarget;
 }
 
 /**
@@ -262,5 +494,8 @@ export function showCardContextMenuAt(
   if (!controller || !target) return;
   const { x, y } = resolvePointerScreenPoint(host, pointer);
   const content: ContextMenuViewContent = buildCardContextMenu(target, host.state);
+  // Mirror the event-time target for the scene's action handler; the
+  // controller keeps its own copy on the request and drops it on dismissal.
+  host.lastContextMenuTarget = target;
   controller.show({ content, screenX: x, screenY: y, target });
 }

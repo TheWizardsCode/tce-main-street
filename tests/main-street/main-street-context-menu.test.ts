@@ -21,8 +21,14 @@ import { describe, it, expect } from 'vitest';
 
 import {
   buildCardContextMenu,
+  dispatchContextMenuAction,
+  marketActions,
   tooltipDetailLines,
   resolvePointerScreenPoint,
+  isMarketContextMenuAction,
+  MARKET_HIRE_ACTION_ID,
+  MARKET_TAKE_TO_HAND_ACTION_ID,
+  type CardContextMenuDispatchHost,
   type ContextMenuTarget,
 } from '../../src/MainStreetContextMenu';
 import {
@@ -39,8 +45,10 @@ import {
   createStaffDeck,
   getBusinessTemplates,
   getCommunitySpaceTemplates,
+  getEventTemplates,
   getUpgradeTemplates,
   type BusinessCard,
+  type EventCard,
   type StaffCard,
   type UpgradeCard,
 } from '../../src/MainStreetCards';
@@ -66,8 +74,22 @@ function makeUpgrade(id = 'ctx-upgrade'): UpgradeCard {
   return { ...tpl, id, family: 'upgrade' };
 }
 
-function makeEvent(id = 'ctx-event') {
+function makeEvent(id = 'ctx-event'): EventCard {
   return { ...createEventDeck(1, undefined, () => 0)[0], id };
+}
+
+function makeIncidentEvent(id = 'ctx-incident'): EventCard {
+  const tpl = getEventTemplates().find((t) => t.trigger === 'Incident');
+  if (!tpl) throw new Error('No Incident event template');
+  return { ...tpl, id };
+}
+
+function makeCommunitySpace(id = 'ctx-community'): BusinessCard {
+  return {
+    ...getCommunitySpaceTemplates()[0],
+    id,
+    family: 'community-space',
+  } as unknown as BusinessCard;
 }
 
 function makeStaff(id = 'ctx-staff'): StaffCard {
@@ -105,7 +127,9 @@ describe('detail reuse per surface (AC2)', () => {
     const target: ContextMenuTarget = { surface: 'market', slotIndex: 0 };
     const expected = buildCardTooltipInfo(card, state.config, { includeEventDetail: true }, { state });
     expect(tooltipDetailLines(target, state).join('\n')).toBe(expected);
-    expectDetailsOnly(target, state);
+    // The detail lines still carry an action in this slice; the menu is not
+    // details-only for a legal market business.
+    expect(buildCardContextMenu(target, state).actions).toHaveLength(1);
   });
 
   it('market Investment event: includes the coin/rep detail lines', () => {
@@ -121,7 +145,8 @@ describe('detail reuse per surface (AC2)', () => {
     const lines = tooltipDetailLines(target, state);
     expect(lines.join('\n')).toBe(expected);
     expect(lines.some(line => line.startsWith('Coins:'))).toBe(true);
-    expectDetailsOnly(target, state);
+    expect(buildCardContextMenu(target, state).actions.map(a => a.id))
+      .toEqual([MARKET_TAKE_TO_HAND_ACTION_ID]);
   });
 
   it('hand business: equals buildCardTooltipInfo with default options', () => {
@@ -272,14 +297,168 @@ describe('event-time target resolution (AC3)', () => {
 
 // ── Details-only contract (AC1/AC9) ─────────────────────────
 
-describe('details-only menus', () => {
-  it('every in-scope surface returns an empty action list', () => {
+// ── Market-row action model (MS-0MX5AGI2W004EJ4H) ───────────
+
+/** A state with one market row, a live action budget and a full purse. */
+function marketState(cards: any[]): ReturnType<typeof baseState> {
+  const state = baseState();
+  state.market.cards = cards;
+  state.actionsRemaining = 5;
+  state.resourceBank.coins = 9999;
+  state.hand = [];
+  return state;
+}
+
+function fillHand(state: ReturnType<typeof baseState>): void {
+  state.hand = [
+    makeBusiness('ctx-hand-fill-a'),
+    makeBusiness('ctx-hand-fill-b'),
+    makeBusiness('ctx-hand-fill-c'),
+  ];
+  expect(state.hand.length).toBeGreaterThanOrEqual(state.maxHandSize);
+}
+
+/** Assert one live action with the given stable id and typed dispatch data. */
+function expectSingleAction(
+  target: ContextMenuTarget,
+  state: ReturnType<typeof baseState>,
+  expected: { id: string; label: string; kind: 'take-to-hand' | 'hire'; cardId: string },
+): void {
+  const actions = buildCardContextMenu(target, state).actions;
+  expect(actions).toHaveLength(1);
+  const [action] = actions;
+  expect(action.id).toBe(expected.id);
+  expect(action.label).toBe(expected.label);
+  expect(action.surface).toBe('market');
+  expect(action.cardId).toBe(expected.cardId);
+  expect(action.kind).toBe(expected.kind);
+  // Offered actions are always live: illegal ones are omitted, never disabled.
+  expect(action.enabled).not.toBe(false);
+  expect(isMarketContextMenuAction(action)).toBe(true);
+}
+
+describe('market-row action model', () => {
+  it('business and community-space offer exactly Take to hand', () => {
+    const biz = makeBusiness('ctx-act-biz');
+    const cs = makeCommunitySpace('ctx-act-cs');
+    const state = marketState([biz, cs]);
+
+    expectSingleAction({ surface: 'market', slotIndex: 0 }, state, {
+      id: MARKET_TAKE_TO_HAND_ACTION_ID,
+      label: 'Take to hand',
+      kind: 'take-to-hand',
+      cardId: biz.id,
+    });
+    expectSingleAction({ surface: 'market', slotIndex: 1 }, state, {
+      id: MARKET_TAKE_TO_HAND_ACTION_ID,
+      label: 'Take to hand',
+      kind: 'take-to-hand',
+      cardId: cs.id,
+    });
+  });
+
+  it('upgrade offers exactly Take to hand', () => {
+    const upgrade = makeUpgrade('ctx-act-upgrade');
+    const state = marketState([upgrade]);
+    expectSingleAction({ surface: 'market', slotIndex: 0 }, state, {
+      id: MARKET_TAKE_TO_HAND_ACTION_ID,
+      label: 'Take to hand',
+      kind: 'take-to-hand',
+      cardId: upgrade.id,
+    });
+  });
+
+  it('Investment event offers exactly Take to hand', () => {
+    const event = makeEvent('ctx-act-investment');
+    expect(event.trigger).toBe('Investment');
+    const state = marketState([event]);
+    expectSingleAction({ surface: 'market', slotIndex: 0 }, state, {
+      id: MARKET_TAKE_TO_HAND_ACTION_ID,
+      label: 'Take to hand',
+      kind: 'take-to-hand',
+      cardId: event.id,
+    });
+  });
+
+  it('staff offers exactly Hire', () => {
+    const staff = makeStaff('ctx-act-staff');
+    const state = marketState([staff]);
+    expectSingleAction({ surface: 'market', slotIndex: 0 }, state, {
+      id: MARKET_HIRE_ACTION_ID,
+      label: 'Hire',
+      kind: 'hire',
+      cardId: staff.id,
+    });
+  });
+
+  it('Incident event offers no actions (details-only)', () => {
+    const incident = makeIncidentEvent('ctx-act-incident');
+    expect(incident.trigger).toBe('Incident');
+    const state = marketState([incident]);
+
+    expect(marketActions({ surface: 'market', slotIndex: 0 }, state)).toEqual([]);
+    const menu = buildCardContextMenu({ surface: 'market', slotIndex: 0 }, state);
+    expect(menu.actions).toEqual([]);
+    expect(menu.detailLines.length).toBeGreaterThan(0);
+  });
+
+  it('omits every action when the daily budget is spent', () => {
+    const biz = makeBusiness('ctx-act-spent-biz');
+    const upgrade = makeUpgrade('ctx-act-spent-upgrade');
+    const event = makeEvent('ctx-act-spent-event');
+    const staff = makeStaff('ctx-act-spent-staff');
+    const state = marketState([biz, upgrade, event, staff]);
+    state.actionsRemaining = 0;
+
+    for (let slotIndex = 0; slotIndex < state.market.cards.length; slotIndex += 1) {
+      expect(
+        marketActions({ surface: 'market', slotIndex }, state),
+        `market slot ${slotIndex}`,
+      ).toEqual([]);
+    }
+  });
+
+  it('omits take-to-hand when the hand is full but still hires staff', () => {
+    const biz = makeBusiness('ctx-act-full-biz');
+    const upgrade = makeUpgrade('ctx-act-full-upgrade');
+    const event = makeEvent('ctx-act-full-event');
+    const staff = makeStaff('ctx-act-full-staff');
+    const state = marketState([biz, upgrade, event, staff]);
+    fillHand(state);
+
+    for (const slotIndex of [0, 1, 2]) {
+      expect(
+        marketActions({ surface: 'market', slotIndex }, state),
+        `hand-bound market slot ${slotIndex}`,
+      ).toEqual([]);
+    }
+    // Staff are hired into the row, not the hand, so a full hand is no bar.
+    expect(marketActions({ surface: 'market', slotIndex: 3 }, state).map(a => a.id))
+      .toEqual([MARKET_HIRE_ACTION_ID]);
+  });
+
+  it('omits Hire when unaffordable but keeps the free Take to hand', () => {
+    const biz = makeBusiness('ctx-act-poor-biz');
+    const staff = makeStaff('ctx-act-poor-staff');
+    const state = marketState([biz, staff]);
+    state.resourceBank.coins = 0;
+
+    // Take to hand is free and the card's cost is paid later, so a coin
+    // shortage must not hide it (that would be a new rule).
+    expect(marketActions({ surface: 'market', slotIndex: 0 }, state).map(a => a.id))
+      .toEqual([MARKET_TAKE_TO_HAND_ACTION_ID]);
+    // Hire charges coins now, so an unaffordable hire is omitted.
+    expect(marketActions({ surface: 'market', slotIndex: 1 }, state)).toEqual([]);
+  });
+
+  it('only market targets expose actions (every other surface stays details-only)', () => {
     const state = baseState();
     const biz = makeBusiness('ctx-only-biz');
     const event = makeEvent('ctx-only-event');
     const upgrade = makeUpgrade('ctx-only-upgrade');
     const staff = makeStaff('ctx-only-staff');
     state.market.cards = [biz, event, upgrade, staff];
+    state.actionsRemaining = 5;
     state.hand = [biz, event, upgrade];
     state.streetGrid[0] = biz;
     const managing = { ...makeStaff('ctx-only-mgmt'), handSlotsAdded: 1 };
@@ -287,22 +466,157 @@ describe('details-only menus', () => {
     state.pendingApplicant = { card: staff, targetSlotIndex: 0 };
 
     const targets: ContextMenuTarget[] = [
-      { surface: 'market', slotIndex: 0 },
-      { surface: 'market', slotIndex: 1 },
-      { surface: 'market', slotIndex: 2 },
-      { surface: 'market', slotIndex: 3 },
       { surface: 'street', slotIndex: 0 },
       { surface: 'hand', index: 0 },
       { surface: 'hand', index: 1 },
       { surface: 'hand', index: 2 },
       { surface: 'applicant' },
       { surface: 'staff-pile', memberIndex: 0 },
+      { surface: 'incident-deck' },
     ];
     for (const target of targets) {
       expect(buildCardContextMenu(target, state).actions, target.surface).toEqual([]);
     }
   });
+});
 
+// ── Market action dispatch translation (AC4) ────────────────
+
+function dispatchHost(state: ReturnType<typeof baseState>) {
+  const calls: Array<{ seam: string; card: unknown }> = [];
+  const host: CardContextMenuDispatchHost = {
+    state,
+    onBusinessCardClick: (card) => { calls.push({ seam: 'onBusinessCardClick', card }); },
+    onUpgradeCardClick: (card) => { calls.push({ seam: 'onUpgradeCardClick', card }); },
+    onEventCardClick: (card) => { calls.push({ seam: 'onEventCardClick', card }); },
+    onStaffCardClick: (card) => { calls.push({ seam: 'onStaffCardClick', card }); },
+  };
+  return { host, calls };
+}
+
+describe('market action dispatch translation', () => {
+  it('maps Take to hand on business and community-space to onBusinessCardClick', () => {
+    const biz = makeBusiness('ctx-dispatch-biz');
+    const cs = makeCommunitySpace('ctx-dispatch-cs');
+    const state = marketState([biz, cs]);
+    const target: ContextMenuTarget = { surface: 'market', slotIndex: 0 };
+    const { host, calls } = dispatchHost(state);
+
+    expect(dispatchContextMenuAction(marketActions(target, state)[0], target, host))
+      .toBe('onBusinessCardClick');
+    expect(calls).toHaveLength(1);
+    expect(calls[0].seam).toBe('onBusinessCardClick');
+    expect((calls[0].card as BusinessCard).id).toBe(biz.id);
+
+    const csTarget: ContextMenuTarget = { surface: 'market', slotIndex: 1 };
+    expect(dispatchContextMenuAction(marketActions(csTarget, state)[0], csTarget, host))
+      .toBe('onBusinessCardClick');
+    expect((calls[1].card as BusinessCard).id).toBe(cs.id);
+  });
+
+  it('maps Take to hand on an upgrade to onUpgradeCardClick', () => {
+    const upgrade = makeUpgrade('ctx-dispatch-upgrade');
+    const state = marketState([upgrade]);
+    const target: ContextMenuTarget = { surface: 'market', slotIndex: 0 };
+    const { host, calls } = dispatchHost(state);
+
+    expect(dispatchContextMenuAction(marketActions(target, state)[0], target, host))
+      .toBe('onUpgradeCardClick');
+    expect(calls).toHaveLength(1);
+    expect(calls[0].seam).toBe('onUpgradeCardClick');
+    expect((calls[0].card as UpgradeCard).id).toBe(upgrade.id);
+  });
+
+  it('maps Take to hand on an Investment event to onEventCardClick', () => {
+    const event = makeEvent('ctx-dispatch-event');
+    const state = marketState([event]);
+    const target: ContextMenuTarget = { surface: 'market', slotIndex: 0 };
+    const { host, calls } = dispatchHost(state);
+
+    expect(dispatchContextMenuAction(marketActions(target, state)[0], target, host))
+      .toBe('onEventCardClick');
+    expect(calls).toHaveLength(1);
+    expect(calls[0].seam).toBe('onEventCardClick');
+    expect((calls[0].card as EventCard).id).toBe(event.id);
+  });
+
+  it('maps Hire to onStaffCardClick', () => {
+    const staff = makeStaff('ctx-dispatch-staff');
+    const state = marketState([staff]);
+    const target: ContextMenuTarget = { surface: 'market', slotIndex: 0 };
+    const { host, calls } = dispatchHost(state);
+
+    expect(dispatchContextMenuAction(marketActions(target, state)[0], target, host))
+      .toBe('onStaffCardClick');
+    expect(calls).toHaveLength(1);
+    expect(calls[0].seam).toBe('onStaffCardClick');
+    expect((calls[0].card as StaffCard).id).toBe(staff.id);
+  });
+
+  it('returns null for a foreign id and calls no seam', () => {
+    const biz = makeBusiness('ctx-dispatch-foreign');
+    const state = marketState([biz]);
+    const target: ContextMenuTarget = { surface: 'market', slotIndex: 0 };
+    const { host, calls } = dispatchHost(state);
+
+    expect(dispatchContextMenuAction(
+      { id: 'some-other-action', label: 'Nope' },
+      target,
+      host,
+    )).toBeNull();
+    expect(calls).toEqual([]);
+  });
+
+  it('returns null when the action and target surfaces disagree', () => {
+    const biz = makeBusiness('ctx-dispatch-surface');
+    const state = marketState([biz]);
+    const action = marketActions({ surface: 'market', slotIndex: 0 }, state)[0];
+    const { host, calls } = dispatchHost(state);
+
+    expect(dispatchContextMenuAction(action, { surface: 'hand', index: 0 }, host)).toBeNull();
+    expect(calls).toEqual([]);
+  });
+
+  it('returns null when the card has left the market or the slot shifted', () => {
+    const first = makeBusiness('ctx-dispatch-first');
+    const second = makeBusiness('ctx-dispatch-second', 1);
+    const state = marketState([first, second]);
+    const target: ContextMenuTarget = { surface: 'market', slotIndex: 0 };
+    const action = marketActions(target, state)[0];
+    const { host, calls } = dispatchHost(state);
+
+    // The market shifted: slot 0 now holds a different card.
+    state.market.cards = [second, first];
+    expect(dispatchContextMenuAction(action, target, host)).toBeNull();
+    expect(calls).toEqual([]);
+
+    // The card left the market entirely.
+    state.market.cards = [second];
+    expect(dispatchContextMenuAction(action, target, host)).toBeNull();
+    expect(calls).toEqual([]);
+  });
+
+  it('returns null for a hire descriptor aimed at a non-staff card', () => {
+    const biz = makeBusiness('ctx-dispatch-forged');
+    const state = marketState([biz]);
+    const target: ContextMenuTarget = { surface: 'market', slotIndex: 0 };
+    const { host, calls } = dispatchHost(state);
+    const forged = {
+      id: MARKET_HIRE_ACTION_ID,
+      label: 'Hire',
+      surface: 'market' as const,
+      cardId: biz.id,
+      kind: 'hire' as const,
+    };
+
+    expect(dispatchContextMenuAction(forged, target, host)).toBeNull();
+    expect(calls).toEqual([]);
+  });
+});
+
+// ── Detail lines ────────────────────────────────────────────
+
+describe('detail lines', () => {
   it('detail lines are plain strings in reading order (newline split)', () => {
     const state = baseState();
     state.market.cards = [makeBusiness('ctx-lines')];
