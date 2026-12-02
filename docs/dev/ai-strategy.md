@@ -83,6 +83,27 @@ not itself enable a placement that same turn.
 | 10 | `hire-staff` | |
 | 11 | `end-turn` | |
 
+### Bounded risk and the liquidity floor (AC3, MS-0MX6025H8003L6KB)
+
+`aiPlanningHorizon` discounts future income late in a run, so a genuinely useful
+marginal business can score at or below zero and used to be skipped. Placement
+acceptance is now split:
+
+| Hand | Acceptance rule |
+|------|-----------------|
+| Any | `score > 0` is always accepted (unchanged) |
+| Weak hand | a business with `score <= 0` is accepted while the balance left behind stays at or above `PLACEMENT_LIQUIDITY_FLOOR` (50) |
+| `isStrongHand(state)` | the floor is relaxed to `-MAX_PLACEMENT_DEBT` (200) |
+| Community spaces | unchanged: still requires `score > 0` (`COMMUNITY_SPACE_SCORE_PENALTY`) |
+
+`isPlacementRiskAffordable(state, cost)` is the single bound: the resulting
+balance must clear the floor (or the debt ceiling for a strong hand). Engine
+legality already requires affordability, so a purchase cannot by itself push the
+balance negative — the ceiling is the defensive bound any future placement path
+must respect. `isStrongHand(state)` is true for a business plus an upgrade
+targeting it, or a business whose best placement anchors at least
+`STRONG_HAND_SYNERGY_MATCH_THRESHOLD` (2) synergy neighbours.
+
 ### Business-in-hand maintenance (AC2, MS-0MX6024GT006M5N4)
 
 Placement-first priority can only place what the hand holds, so the acquisition

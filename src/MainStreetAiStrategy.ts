@@ -1594,6 +1594,39 @@ function isPlacementEligible(
 }
 
 /**
+ * Whether a business placement must be accepted even though its naive net
+ * score is non-positive (`MS-0MX6025H8003L6KB`, parent AC3, producer Q2 = B).
+ *
+ * `aiPlanningHorizon` discounts future income late in a run, so a genuinely
+ * useful marginal business can score at or below zero. The AI therefore takes
+ * such a placement while the balance left behind stays at or above
+ * {@link PLACEMENT_LIQUIDITY_FLOOR} (or, for a {@link isStrongHand strong hand},
+ * inside {@link MAX_PLACEMENT_DEBT}) — see
+ * {@link isPlacementRiskAffordable}.
+ *
+ * Community spaces are deliberately excluded: they keep their positive-score
+ * gate (`COMMUNITY_SPACE_SCORE_PENALTY`, MS-0MUX8J9KJ005ZKDW), so this change
+ * only ever admits income-producing businesses.
+ *
+ * @param state Current game state (read-only).
+ * @param card  Business/community-space card being placed.
+ * @param score The naive net placement score.
+ * @returns `true` when the placement is acceptable under bounded risk.
+ */
+function isRiskAcceptablePlacement(
+  state: MainStreetState,
+  card: BusinessCard | CommunitySpaceCard,
+  score: number,
+): boolean {
+  if (score > 0) return true;
+  if (card.family !== 'business') return false;
+  return isPlacementRiskAffordable(
+    state,
+    computeEffectiveBusinessPurchaseCost(state, card.cost),
+  );
+}
+
+/**
  * Selects a uniformly random legal action each turn.
  *
  * Baseline strategy used for Monte Carlo balance testing and as a
@@ -1753,9 +1786,18 @@ const chooseGreedyAction = (
     // their score clears the business-preference penalty (AC2/AC3).
     const handBusinessActions = (legalActions.filter(
       a => a.type === 'play-business-from-hand',
-    ) as PlayBusinessFromHandAction[]).filter(a =>
-      isPlacementEligible(state, a, scorePlayBusinessFromHandAction(state, a)),
-    );
+    ) as PlayBusinessFromHandAction[]).filter(a => {
+      const card = (state.hand ?? [])[a.handIndex] as
+        | BusinessCard
+        | CommunitySpaceCard
+        | undefined;
+      if (!card) return false;
+      const score = scorePlayBusinessFromHandAction(state, a);
+      // Community spaces keep their positive-score gate; a business may be
+      // placed at non-positive value while it stays inside the liquidity bound
+      // (MS-0MX6025H8003L6KB).
+      return isPlacementEligible(state, a, score) && isRiskAcceptablePlacement(state, card, score);
+    });
     if (handBusinessActions.length > 0) {
       return pickBest(handBusinessActions, a => scorePlayBusinessFromHandAction(state, a), rng);
     }
@@ -1766,7 +1808,16 @@ const chooseGreedyAction = (
     // Community spaces only qualify when their score clears the
     // business-preference penalty (AC2/AC3).
     const businessActions = (legalActions.filter(a => a.type === 'buy-business') as BuyBusinessAction[])
-      .filter(a => isPlacementEligible(state, a, scoreBusinessAction(state, a)));
+      .filter(a => {
+        const card = state.market.cards.find(c => c.id === a.cardId);
+        // `buy-business` is enumerated only for business / community-space
+        // cards, so narrowing here is safe (and keeps the risk gate typed).
+        if (!card || (card.family !== 'business' && card.family !== 'community-space')) {
+          return false;
+        }
+        const score = scoreBusinessAction(state, a);
+        return isPlacementEligible(state, a, score) && isRiskAcceptablePlacement(state, card, score);
+      });
     if (businessActions.length > 0) {
       return pickBest(businessActions, a => scoreBusinessAction(state, a), rng);
     }

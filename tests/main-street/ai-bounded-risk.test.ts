@@ -13,13 +13,11 @@
  * `MAX_PLACEMENT_DEBT`, `STRONG_HAND_SYNERGY_MATCH_THRESHOLD`) so calibration
  * (`MS-0MX6027IR009OU28`) can retune them without rewriting these tests.
  *
- * Red-phase cases
- * ---------------
- * Cases marked `it.fails` are the *target* behaviour of `MS-0MX6025H8003L6KB`
- * (liquidity floor) and `MS-0MX6025ZO0051IKZ` (debt ceiling). They are authored
- * red-phase — the repo's test-first convention — so the suite stays green while
- * the guards land. A `it.fails` case that starts passing fails loudly, which is
- * the signal that the guard has landed.
+ * Red-phase history
+ * -----------------
+ * The default-path floor cases were authored `it.fails` in the test-first child
+ * (`MS-0MX6024YP001NC7A`) and are now active (`it`): `MS-0MX6025H8003L6KB`
+ * wired the liquidity floor into the placement tiers.
  *
  * @module tests/main-street/ai-bounded-risk
  */
@@ -161,7 +159,7 @@ describe('bounded risk: default path honours the liquidity floor', () => {
     expect(state.resourceBank.coins - 250).toBeGreaterThanOrEqual(PLACEMENT_LIQUIDITY_FLOOR);
   });
 
-  it.fails('refuses a non-positive-value placement that would breach the floor', () => {
+  it('refuses a non-positive-value placement that would breach the floor', () => {
     const business = noValueBusiness(100);
     // Spending 100 from 100 leaves 0 — inside the engine's legality but below
     // the documented liquidity floor, so the default path must decline.
@@ -172,7 +170,7 @@ describe('bounded risk: default path honours the liquidity floor', () => {
     expect(action.type).not.toBe('buy-business');
   });
 
-  it.fails('never leaves the seat below the floor on the default path', () => {
+  it('never leaves the seat below the floor on the default path', () => {
     const business = noValueBusiness(100);
     const state = createPlacementScenario({ coins: 100, market: [business] });
 
