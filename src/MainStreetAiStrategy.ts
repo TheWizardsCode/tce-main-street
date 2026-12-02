@@ -1388,6 +1388,55 @@ export const RandomStrategy: MainStreetAiStrategy = {
 // ── Greedy spending routine ─────────────────────────────────
 
 /**
+ * Whether *action* directly enables a business placement that can still be
+ * taken this turn — the same-turn enabler exception to placement-first.
+ *
+ * Placement-first (`MS-0MX5VC4C10071IW9` AC1) means an affordable, legally
+ * placeable business outranks every action that does not create or raise a
+ * placement. Three kinds of action can:
+ *
+ *  - a **free same-week composite play** (`play-upgrade-from-hand` /
+ *    `play-event-from-hand` for a card moved to hand this turn) costs no
+ *    action, so it lifts value *and* leaves the placement budget intact
+ *    (CG-0MT40HTYN008TJ6Q, CG-0MTH5CC4H003Q4B3);
+ *  - a **move-to-hand of an affordable business** when a second action remains
+ *    to spend on placing it, and the hand has capacity for it;
+ *  - (nothing else — buying an upgrade, playing a held event, hiring staff or
+ *    banking consume the action without creating a placement.)
+ *
+ * @param state  Current game state (read-only).
+ * @param action Candidate action to classify.
+ * @returns `true` when taking *action* leaves a business placement reachable
+ *          in the same turn.
+ */
+export function enablesBusinessPlacement(
+  state: MainStreetState,
+  action: PlayerAction,
+): boolean {
+  if (action.type === 'play-upgrade-from-hand') {
+    return isFreeSameWeekUpgradePlay(state, action.handIndex);
+  }
+  if (action.type === 'play-event-from-hand') {
+    return isFreeSameWeekEventPlay(state, action.handIndex);
+  }
+  if (action.type === 'move-to-hand') {
+    // The move spends one action; a placement must remain affordable *after*
+    // it, so require a second action, an empty slot and a free hand slot.
+    if ((state.actionsRemaining ?? 0) < 2) return false;
+    if (!state.streetGrid.some(slot => slot === null)) return false;
+    const hand = state.hand ?? [];
+    if (hand.length >= (state.maxHandSize ?? 3)) return false;
+    const card = state.market.cards.find(c => c.id === action.cardId);
+    if (!card || card.family !== 'business') return false;
+    // Reachable, not merely present: the placement must be affordable and the
+    // acquisition gates (MS-0MV5VOIV40020KXT) must accept the card.
+    if (state.resourceBank.coins < card.cost) return false;
+    return isAcquisitionEligible(state, card);
+  }
+  return false;
+}
+
+/**
  * Selects the best *free* same-week composite play (upgrade apply or event
  * play) — these consume no action, so they must be taken before any spending
  * or banking decision (CG-0MT40HTYN008TJ6Q, CG-0MTH5CC4H003Q4B3).
@@ -1414,11 +1463,11 @@ function pickFreeCompositePlay(
 /**
  * Shared greedy spending routine following the PRD M3 priority chain:
  *
- *   0. Free same-week composite play (no action cost)
+ *   0. Free same-week composite play (no action cost — a same-turn enabler)
  *   1. Play an affordable business from hand (best synergy placement)
- *   2. Play an affordable upgrade from hand
- *   3. Buy an upgrade (highest income gain per coin)
- *   4. Buy a business (best synergy placement)
+ *   2. Buy a business (best synergy placement; promoted ahead of upgrades)
+ *   3. Play an affordable (action-costing) upgrade from hand
+ *   4. Buy an upgrade (highest income gain per coin)
  *   5. Spend the action on the best market acquisition
  *   6. Play a held Investment event with positive ROI
  *   7. Close a nuisance street card for a reputation boost
@@ -1427,6 +1476,18 @@ function pickFreeCompositePlay(
  *   9. Community Favour fallback
  *  10. Hire staff
  *  11. End turn
+ *
+ * **Placement-first ordering (`MS-0MX5VC4C10071IW9` AC1).** Business placement
+ * is the chain's default intent: an affordable business is played from hand or
+ * bought from the market *before* any action that does not itself enable a
+ * placement this turn (upgrade apply or purchase, market acquisition, staff,
+ * banking). The only actions allowed ahead of a placement are the free
+ * same-week composite play at Priority 0, and — when no placement is directly
+ * available — an enabling acquisition in the acquisition tier, both classified
+ * by {@link enablesBusinessPlacement}. A `move-to-hand` never outranks an
+ * affordable placement: buying the card *is* the placement, so the direct buy
+ * wins; the move classification matters only when the direct purchase is
+ * unavailable.
  *
  * This is the pure greedy baseline: it never banks actions with budget still
  * available. {@link BankingGreedyStrategy} layers the hoarding gate on top
@@ -1453,10 +1514,15 @@ const chooseGreedyAction = (
     // Priority 0: a free same-week composite play (upgrade apply or event
     // play) consumes no action, so it is taken before anything that spends
     // the budget — the rest of the day's plays stay available
-    // (CG-0MT40HTYN008TJ6Q, CG-0MTH5CC4H003Q4B3).
-    const freeComposite = pickFreeCompositePlay(state, legalActions, rng);
-    if (freeComposite) {
-      return freeComposite;
+    // (CG-0MT40HTYN008TJ6Q, CG-0MTH5CC4H003Q4B3). Classified as a same-turn
+    // enabler: it can only raise a placement, never displace one.
+    const enablingFreePlays = legalActions.filter(
+      a =>
+        (a.type === 'play-upgrade-from-hand' || a.type === 'play-event-from-hand') &&
+        enablesBusinessPlacement(state, a),
+    );
+    if (enablingFreePlays.length > 0) {
+      return pickBest(enablingFreePlays, a => scoreAction(state, a), rng);
     }
 
     // Priority 1: play an affordable business from hand (cost-at-play) with
@@ -1471,26 +1537,28 @@ const chooseGreedyAction = (
       return pickBest(handBusinessActions, a => scorePlayBusinessFromHandAction(state, a), rng);
     }
 
-    // Priority 2: play an affordable upgrade from hand (cost-at-play). Upgrades
+    // Priority 2: buy business for best synergy placement (direct, immediate
+    // pay) — promoted ahead of every upgrade/staff/acquisition tier so a
+    // placeable business is the default spend (MS-0MX5VC4C10071IW9 AC1).
+    // Community spaces only qualify when their score clears the
+    // business-preference penalty (AC2/AC3).
+    const businessActions = (legalActions.filter(a => a.type === 'buy-business') as BuyBusinessAction[])
+      .filter(a => isPlacementEligible(state, a, scoreBusinessAction(state, a)));
+    if (businessActions.length > 0) {
+      return pickBest(businessActions, a => scoreBusinessAction(state, a), rng);
+    }
+
+    // Priority 3: play an affordable upgrade from hand (cost-at-play). Upgrades
     // held from a previous day consume the daily action; the free same-week
     // composite was already handled by Priority 0 above.
     if (handUpgradeActions.length > 0) {
       return pickBest(handUpgradeActions, a => scorePlayUpgradeFromHandAction(state, a), rng);
     }
 
-    // Priority 3: buy upgrades (highest income gain per coin)
+    // Priority 4: buy upgrades (highest income gain per coin)
     const upgradeActions = legalActions.filter(a => a.type === 'buy-upgrade') as BuyUpgradeAction[];
     if (upgradeActions.length > 0) {
       return pickBest(upgradeActions, a => scoreUpgradeAction(state, a), rng);
-    }
-
-    // Priority 4: buy business for best synergy placement (direct, immediate
-    // pay). Community spaces only qualify when their score clears the
-    // business-preference penalty (AC2/AC3).
-    const businessActions = (legalActions.filter(a => a.type === 'buy-business') as BuyBusinessAction[])
-      .filter(a => isPlacementEligible(state, a, scoreBusinessAction(state, a)));
-    if (businessActions.length > 0) {
-      return pickBest(businessActions, a => scoreBusinessAction(state, a), rng);
     }
 
     // Priority 5: spend this week's action on the best market acquisition.

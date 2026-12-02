@@ -40,7 +40,7 @@ Banking-aware behaviour lives in a **new** `BankingGreedyStrategy` (`MainStreetA
 
 | Strategy | Name (selectable) | Behaviour |
 |----------|-------------------|-----------|
-| `GreedyStrategy` | `Greedy` / `greedy` | Pure PRD M3 priority chain (upgrade → business → event → acquisitions → … → end-turn). **Never banks** while actions remain. |
+| `GreedyStrategy` | `Greedy` / `greedy` | Pure PRD M3 priority chain, now **placement-first** (business placement → upgrade → acquisition → … → end-turn). **Never banks** while actions remain. |
 | `BankingGreedyStrategy` | `BankingGreedy` / `banking-greedy` | Runs the same greedy chain, but first evaluates the *bank option* — ending the turn early with actions remaining to hoard them for a future high-value play. Delegates to the shared greedy chain when spending is better. |
 | `RandomStrategy` | `Random` / `random` | Unchanged — uniform random legal pick. |
 
@@ -59,6 +59,53 @@ reputation delta converted at the Community Favour exchange rate minus the
 card's lost income over `aiPlanningHorizon`. It is taken by the greedy chain at
 Priority 7 (after the held-event play, before discard) only when the score is
 positive, so a high-income nuisance is retained.
+
+## Placement-first priority (MS-0MX5VC4C10071IW9)
+
+The heuristic AI's default intent is to put a business on the street. Both the
+single-player (`GreedyStrategy` / `BankingGreedyStrategy` via
+`chooseGreedyAction`) and competitive (`CompetitiveGreedyStrategy`) chains
+place an affordable, legally placeable business **before** any action that does
+not itself enable a placement that same turn.
+
+| Priority | Tier | Notes |
+|----------|------|-------|
+| 0 | Free same-week composite play | No action cost — a same-turn enabler, so it stays first |
+| 1 | `play-business-from-hand` | Best synergy placement; community spaces still gated |
+| 2 | `buy-business` | Best synergy placement — **promoted** ahead of upgrades |
+| 3 | `play-upgrade-from-hand` | Action-costing apply (the free composite is Priority 0) |
+| 4 | `buy-upgrade` | Highest income gain per coin |
+| 5 | Market acquisition (`move-to-hand` / `buy-event`) | Value-ranked tier, acquisition gates apply |
+| 6 | Held Investment event (positive ROI) | |
+| 7 | Close nuisance card | Only when the close scores positive |
+| 8 | `discard-from-hand` | Only when freeing a slot beats the reputation cost |
+| 9 | Community Favour | Only genuinely value-creating exchanges |
+| 10 | `hire-staff` | |
+| 11 | `end-turn` | |
+
+### Same-turn enabler exception
+
+`enablesBusinessPlacement(state, action)` classifies the three actions that can
+create or raise a placement in the same turn:
+
+1. a **free same-week composite play** (`play-upgrade-from-hand` /
+   `play-event-from-hand` for a card moved to hand this turn) — costs no action,
+   so the placement budget is untouched (Priority 0, selected through the
+   predicate);
+2. a **`move-to-hand` of an affordable business** while a second action
+   remains, the hand has capacity and an empty street slot is available — the
+   move spends one action and the remaining action places the card. In practice
+   a `move-to-hand` never outranks an *affordable* placement, because buying the
+   card is itself the placement (Priority 2); the classification is the shared
+   contract the business-in-hand maintenance and banking-guard slices build on;
+3. nothing else. Buying an upgrade, a held event, staff or banking consume the
+   action without creating a placement, so they never outrank a placement.
+
+Placement eligibility is unchanged: income-producing businesses are always
+eligible once affordable and legal, while a community space must still clear
+`COMMUNITY_SPACE_SCORE_PENALTY` (see *Business-preference threshold* below).
+The acquisition gates (expensive business without income, untargeted upgrade)
+are unchanged.
 
 ### Hybrid heuristic: `scoreBankOption(state, difficulty?)` (AC3)
 
@@ -182,7 +229,7 @@ spaces use `scoreCommunitySpacePlacement`:
 from every community-space placement score. A community space must therefore
 beat an income-producing business by at least 600, so income takes priority
 over synergy-only value when the two are comparable. Because the greedy spend
-chain (`chooseGreedyAction` Priority 1 / Priority 4, and the competitive
+chain (`chooseGreedyAction` Priority 1 / Priority 2, and the competitive
 `CompetitiveGreedyStrategy` equivalent) only accepts a community space whose
 (penalised) score is **positive**, the same constant is also the minimum
 net-value bar an "empty synergy" placement must clear — which is what stops

@@ -12,19 +12,21 @@
  *
  * Red-phase cases
  * ---------------
- * The cases marked `it.fails` are the *target* behaviour of the implementation
- * slice (`MS-0MX6022P6006VAMN`, "Implement placement-first priority reorder").
- * They are authored red-phase — the repo's test-first convention — so the suite
- * stays green while the implementation lands; the implementation child flips
- * them to plain `it` cases. A `it.fails` case that starts passing fails loudly,
- * which is exactly the signal that the reorder has landed.
+ * The reorder they describe landed in `MS-0MX6022P6006VAMN`, so the cases are
+ * active (`it`). They were authored red-phase as `it.fails` in the test-first
+ * child `MS-0MX602225005MOP2`, which is how they proved the defect before the
+ * implementation existed.
  *
  * @module tests/main-street/ai-placement-priority
  */
 
 import { describe, it, expect } from 'vitest';
 
-import { GreedyStrategy, BankingGreedyStrategy } from '../../src/MainStreetAiStrategy';
+import {
+  GreedyStrategy,
+  BankingGreedyStrategy,
+  enablesBusinessPlacement,
+} from '../../src/MainStreetAiStrategy';
 import { executeAction, type PlayerAction } from '../../src/MainStreetEngine';
 import { createPlacementScenario, makeBusinessCard, makeCommunitySpaceCard, makeUpgradeCard, makeScenarioRng } from './support/ai-placement-scenarios';
 
@@ -83,7 +85,7 @@ describe('placement-first priority: placement from hand', () => {
 // ── Competing non-enabling actions (red-phase) ──────────────
 
 describe('placement-first priority: non-enabling actions must not outrank a placement', () => {
-  it.fails('buys an affordable business before buying an upgrade', () => {
+  it('buys an affordable business before buying an upgrade', () => {
     const upgrade = makeUpgradeCard({
       id: 'upg-bakery-oven',
       name: 'Bakery Oven',
@@ -101,12 +103,12 @@ describe('placement-first priority: non-enabling actions must not outrank a plac
     const action = chooseWith(GreedyStrategy, state);
 
     // The market row offers both tiers; the business is placeable this turn,
-    // so it must win over the income upgrade (Priority 3 today).
+    // so it must win over the income upgrade (Priority 5).
     expect(action.type).toBe('buy-business');
     expect((action as { cardId: string }).cardId).toBe(business.id);
   });
 
-  it.fails('buys an affordable business before playing a held, action-costing upgrade', () => {
+  it('buys an affordable business before playing a held, action-costing upgrade', () => {
     const upgrade = makeUpgradeCard({
       id: 'upg-bakery-sign',
       name: 'Bakery Sign',
@@ -157,6 +159,97 @@ describe('placement-first priority: same-turn enablers may go first', () => {
 
     expect(action.type).toBe('play-upgrade-from-hand');
     expect((action as { handIndex: number }).handIndex).toBe(0);
+  });
+});
+
+// ── Enabler classification ──────────────────────────────────
+
+describe('placement-first priority: enablesBusinessPlacement', () => {
+  it('classifies a free same-week upgrade apply as an enabler', () => {
+    const upgrade = makeUpgradeCard({
+      id: 'upg-bakery-lamp',
+      name: 'Bakery Lamp',
+      cost: 100,
+      targetBusiness: 'Bakery',
+      incomeBonus: 50,
+    });
+    const state = createPlacementScenario({
+      hand: [upgrade],
+      street: [ownedBakery()],
+      freeSameWeekUpgradeId: upgrade.id,
+    });
+
+    expect(enablesBusinessPlacement(state, { type: 'play-upgrade-from-hand', handIndex: 0 })).toBe(true);
+  });
+
+  it('does not classify an action-costing upgrade apply as an enabler', () => {
+    const upgrade = makeUpgradeCard({
+      id: 'upg-bakery-till',
+      name: 'Bakery Till',
+      cost: 100,
+      targetBusiness: 'Bakery',
+      incomeBonus: 50,
+    });
+    const state = createPlacementScenario({ hand: [upgrade], street: [ownedBakery()] });
+
+    expect(enablesBusinessPlacement(state, { type: 'play-upgrade-from-hand', handIndex: 0 })).toBe(false);
+  });
+
+  it('classifies a move-to-hand of an affordable business as an enabler only with a second action', () => {
+    const business = makeBusinessCard({ id: 'biz-bakery-two', name: 'Second Bakery', cost: 200 });
+    const oneAction = createPlacementScenario({ actionsRemaining: 1, market: [business] });
+    const twoActions = createPlacementScenario({ actionsRemaining: 2, market: [business] });
+
+    expect(enablesBusinessPlacement(oneAction, { type: 'move-to-hand', cardId: business.id })).toBe(false);
+    expect(enablesBusinessPlacement(twoActions, { type: 'move-to-hand', cardId: business.id })).toBe(true);
+  });
+
+  it('does not classify a move-to-hand as an enabler when the hand is full', () => {
+    const business = makeBusinessCard({ id: 'biz-bakery-three', name: 'Third Bakery', cost: 200 });
+    const filler = makeBusinessCard({ id: 'biz-filler', name: 'Filler', cost: 10 });
+    const state = createPlacementScenario({
+      actionsRemaining: 2,
+      maxHandSize: 1,
+      hand: [filler],
+      market: [business],
+    });
+
+    expect(enablesBusinessPlacement(state, { type: 'move-to-hand', cardId: business.id })).toBe(false);
+  });
+
+  it('does not classify an upgrade purchase or end-turn as an enabler', () => {
+    const state = createPlacementScenario({ coins: SCENARIO_COINS, street: [ownedBakery()] });
+
+    expect(enablesBusinessPlacement(state, { type: 'buy-upgrade', cardId: 'upg-any', targetSlot: 0 })).toBe(false);
+    expect(enablesBusinessPlacement(state, { type: 'end-turn' })).toBe(false);
+  });
+});
+
+// ── Acquisition gates still apply ───────────────────────────
+
+describe('placement-first priority: acquisition gates preserved', () => {
+  it('still rejects an unaffordable business with no income stream', () => {
+    const business = makeBusinessCard({ id: 'biz-yacht', name: 'Yacht Broker', cost: 900 });
+    const state = createPlacementScenario({ coins: 50, market: [business] });
+
+    const action = chooseWith(GreedyStrategy, state);
+
+    expect(action.type).not.toBe('move-to-hand');
+  });
+
+  it('still rejects an upgrade without an owned target', () => {
+    const upgrade = makeUpgradeCard({
+      id: 'upg-orphan',
+      name: 'Orphan Upgrade',
+      cost: 50,
+      targetBusiness: 'Nonexistent Bakery',
+      incomeBonus: 50,
+    });
+    const state = createPlacementScenario({ coins: SCENARIO_COINS, market: [upgrade] });
+
+    const action = chooseWith(GreedyStrategy, state);
+
+    expect(action.type).not.toBe('move-to-hand');
   });
 });
 

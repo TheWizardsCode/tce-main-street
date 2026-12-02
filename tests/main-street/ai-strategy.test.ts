@@ -307,9 +307,10 @@ describe('GreedyStrategy', () => {
     expect(GreedyStrategy.name).toBe('Greedy');
   });
 
-  it('prefers upgrades over business purchases when both are available', () => {
-    // Set up a state where both an upgrade and a business purchase are available
-    const state = createTestState('greedy-upgrade-test');
+  it('prefers an affordable business placement over an upgrade purchase when both are available', () => {
+    // Placement-first (MS-0MX5VC4C10071IW9 AC1): with a placeable business and
+    // a legal upgrade in the same market row, the business wins.
+    const state = createTestState('greedy-placement-test');
     // Place a Bakery on the grid so an upgrade can target it
     const bakery: BusinessCard = {
       family: 'business',
@@ -329,8 +330,6 @@ describe('GreedyStrategy', () => {
       appliedUpgrades: [],
     };
     state.streetGrid[0] = bakery;
-    // Clear the development market so no business purchases are available
-    state.market.cards = [];
 
     // Add an affordable upgrade card for the Bakery to the investments row
     const upgradeCard: UpgradeCard = {
@@ -344,7 +343,63 @@ describe('GreedyStrategy', () => {
       description: 'Test',
       requiredLevel: 0,
     };
-    state.market.cards.push(upgradeCard);
+    // Plus an affordable business with an empty slot to place it in.
+    const businessCard: BusinessCard = {
+      family: 'business',
+      id: 'test-florist',
+      name: 'Florist',
+      cost: 5,
+      baseIncome: 3,
+      synergyTypes: ['Commerce'],
+      maxLevel: 1,
+      description: 'Test',
+      level: 0,
+      incomeBonus: 0,
+      synergyRangeBonus: 0,
+      reputationBonus: 0,
+      ongoingCost: 0,
+    };
+    state.market.cards = [upgradeCard, businessCard];
+    state.resourceBank.coins = 10;
+
+    const rng = makeRng();
+    const action = GreedyStrategy.chooseAction(state, rng);
+    expect(action.type).toBe('buy-business');
+    expect((action as { cardId: string }).cardId).toBe(businessCard.id);
+  });
+
+  it('buys an upgrade when no business placement is available', () => {
+    const state = createTestState('greedy-upgrade-test');
+    const bakery: BusinessCard = {
+      family: 'business',
+      id: 'biz-bakery-98',
+      name: 'Bakery',
+      cost: 6,
+      baseIncome: 1,
+      synergyTypes: ['Food'],
+      maxLevel: 2,
+      description: 'Test',
+      level: 0,
+      incomeBonus: 0,
+      synergyRangeBonus: 0,
+      reputationBonus: 0,
+      ongoingCost: 0,
+    };
+    state.streetGrid[0] = bakery;
+    // No business on the market: the upgrade is the best remaining spend.
+    state.market.cards = [
+      {
+        family: 'upgrade',
+        id: 'test-upgrade-2',
+        name: 'Test Upgrade',
+        targetBusiness: 'Bakery',
+        cost: 1,
+        incomeBonus: 2,
+        synergyRangeBonus: 0,
+        description: 'Test',
+        requiredLevel: 0,
+      } as UpgradeCard,
+    ];
     state.resourceBank.coins = 10;
 
     const rng = makeRng();
