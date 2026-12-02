@@ -125,10 +125,13 @@ The Activity Log has three complementary suites:
   blank-log restart repro for MS-0MV14JDUG000E1V6.
 
 Browser tests must be run **explicitly**, because `npm test` runs only the
-`unit` Vitest project — `*.browser.test.ts` files are excluded from CI:
+`unit` Vitest project — `*.browser.test.ts` files are excluded from that
+command. Route the run through the gate runner (retry-once + drop
+classification, see `docs/dev/testing.md`):
 
 ```bash
-npx vitest run --project browser tests/main-street/activity-log-rendering.browser.test.ts
+npx tsx core/scripts/vitest-run-with-retry.ts --project browser --timeout-ms 2400000 \
+  tests/main-street/activity-log-rendering.browser.test.ts
 ```
 
 Assertion-helper note: a Phaser `Text` game object stores its rendered string in

@@ -13,13 +13,81 @@ are defined in `vite.config.ts`:
 npm test                                                              # unit-cli + unit, one invocation
 npx vitest run --project unit                                         # unit suite only
 npx vitest run --project unit-cli                                     # serialized CLI suite
-npx vitest run --project browser                                      # full browser suite
-npx vitest run --project browser tests/e2e/<name>.browser.test.ts     # a single file
+npx tsx core/scripts/vitest-run-with-retry.ts --project browser --timeout-ms 2400000   # full browser suite
+npx tsx core/scripts/vitest-run-with-retry.ts --project browser --timeout-ms 2400000 \
+  tests/e2e/<name>.browser.test.ts                                    # a single browser file
 ```
 
 Every one of these invocations — including the changed-scope gate's direct
 `npx vitest run <files>` calls — passes through the **engine-checkout
 preflight** first (below).
+
+### Browser stages route through the retry runner
+
+Every browser invocation goes through the engine retry runner:
+
+```bash
+npx tsx core/scripts/vitest-run-with-retry.ts --project browser --timeout-ms 2400000 <files…>
+```
+
+That includes the three browser `suiteCommands` stages, **every** group command
+that carries `--project browser`, and single-file runs. A bare
+`npx vitest run --project browser …` is **not** a gate command any more
+(`RISE-0MX60G67X003SDYN`): it bypasses the retry-once policy and the drop
+classification, which is the whole point of routing.
+
+Why it is routed:
+
+- **A dropped browser WebSocket is a transport artefact, not a code failure.**
+  Under host contention Chromium's WebSocket to Vitest closes mid-run and
+  Vitest 4 prints an aborted summary (`Test Files   (N)` with an empty passed
+  count, plus `Errors  1 error`) whose only "failure" evidence is `❯ <frame>`
+  stack lines. Unrouted, the suite parser invented frame-named failures and the
+  gate reported `test_failure` for a green tree.
+- **Retry once, then accept only a transient-shaped result.** The runner
+  re-runs the stage exactly once when the output carries the browser-drop
+  signature (`core@8b8261c9` and later, which recognises the aborted
+  `Test Files (N)` + `Errors` shape).
+- **The verdict line is machine-readable.** Every run logs
+  `[vitest-runner] attempts=… status=… outcome=… args="…"`, e.g.
+  `[vitest-runner] attempts=1 status=0 outcome=clean` for a first-try pass or
+  `attempts=2 status=0 outcome=accepted-transient` for a recovered drop. A
+  recovered drop also surfaces as the `retry_discarded_failures` notice with no
+  per-test failures — never as a code failure.
+- **The masking guard stays closed.** A genuine assertion failure that rides
+  along with the drop signature still fails: a new `AssertionError:` block with
+  no transient signature makes the runner refuse the retry (`attempts=1
+  status=1 outcome=failed`). Both directions are pinned by
+  `tests/infra/browser-suite-retry-routing.test.ts` and
+  `tests/infra/vitest-retry-runner-shape.test.ts`.
+
+### Sizing the inner `--timeout-ms` bound
+
+The routed stage carries its own wall-clock bound, `--timeout-ms 2400000`
+(2400 s, 40 min), because the browser project is serial: a single file is
+roughly 9–137 s depending on contention, and the largest group
+(`main-street-overlay-dialogs`) runs nine browser files.
+
+- **Measured, not guessed.** On this host on 2026-12-02 the whole
+  `main-street-overlay-dialogs` group — 16 unit files plus its nine browser
+  files through the runner — took **85.3 s** and reported `9 passed (9)` /
+  `64 passed (64)` with `[vitest-runner] attempts=1 status=0
+  outcome=clean`. The contended soak envelope recorded elsewhere in this file
+  is 129–137 s **per browser file**, i.e. ≈1170–1235 s for a nine-file group —
+  still inside 2400 s.
+- **Below the outer budget.** `timeoutPerCommand` is 3600 s
+  (`tests/tooling/test-config-timeout-guard.ts`), so the 2400 s inner bound
+  never fights the gate's own budget; `tests/infra/browser-suite-retry-routing.test.ts`
+  and the guard test both assert the inequality.
+
+### Low-level escape hatch
+
+When a browser stage hangs and you need per-file detail, the low-level form
+remains available **for diagnosis only** — it is never a gate command:
+
+```bash
+npx vitest run --project browser tests/e2e/<name>.browser.test.ts
+```
 
 The `browser` project runs serially (`fileParallelism: false`) because the
 headless Chromium/GPU context is shared; keep browser tests free of cross-file
@@ -119,9 +187,9 @@ npx vitest run --project unit tests/main-street/main-ts-scaffold-drift.test.ts  
 npm run engine:check                                 # composed ./core at the pin
 npm run build                                        # engine:sync + tsc + vite build
 npm test                                             # unit + unit-cli
-npx vitest run --project browser tests/main-street/MainStreetScene.browser.test.ts
-npx vitest run --project browser tests/e2e/main-street-no-console-errors.browser.test.ts
-npx vitest run --project browser tests/main-street/MainStreetContextMenu.browser.test.ts
+npx tsx core/scripts/vitest-run-with-retry.ts --project browser --timeout-ms 2400000 tests/main-street/MainStreetScene.browser.test.ts
+npx tsx core/scripts/vitest-run-with-retry.ts --project browser --timeout-ms 2400000 tests/e2e/main-street-no-console-errors.browser.test.ts
+npx tsx core/scripts/vitest-run-with-retry.ts --project browser --timeout-ms 2400000 tests/main-street/MainStreetContextMenu.browser.test.ts
 ```
 
 `/skill:test` runs the four commands declared in `.pi/test-config.json`
@@ -209,9 +277,10 @@ up empty, or a group dropped part-way — it prints and fails the run:
 ```
 
 A zero-file project can therefore never report green. Because the guard is
-spec-driven, filtered runs stay quiet: `npx vitest run --project browser
-<one file>`, `--changed` and `--shard` only "expect" the files their filters
-selected.
+spec-driven, filtered runs stay quiet: a single-file run (routed through the
+runner, e.g. `npx tsx core/scripts/vitest-run-with-retry.ts --project browser
+--timeout-ms 2400000 <one file>`), `--changed` and `--shard` only "expect" the
+files their filters selected.
 
 The guard is a config-level reporter, so an explicit `--reporter=` on the
 command line **replaces** the configured list (that is Vitest's behaviour, not
@@ -917,11 +986,11 @@ Verified against this tree on 2026-11-13 (the installed test skill's
 | Changed files | Selection | Reported reason |
 |---|---|---|
 | `tests/tooling/test-config-timeout-guard.test.ts` | `competitive-turn-summary`'s unit + browser commands (its unit command includes `test-config-timeout-guard.test.ts` itself) | matched group `competitive-turn-summary` |
-| `src/scenes/MainStreetScene.ts` | `npx vitest run --project browser tests/main-street/webgl-renderer-clipping.browser.test.ts` | matched group `webgl-clipping-browser` |
+| `src/scenes/MainStreetScene.ts` | `npx tsx core/scripts/vitest-run-with-retry.ts --project browser --timeout-ms 2400000 tests/main-street/webgl-renderer-clipping.browser.test.ts` | matched group `webgl-clipping-browser` |
 | `src/scenes/MainStreetRendererStaffPile.ts`, `src/scenes/MainStreetHudTooltips.ts`, `src/MainStreetFormatting.ts` or `src/MainStreetStaffBuffs.ts` (each alone) | `main-street-renderer-hud-layout`'s unit + browser commands (staff-pile, HUD-tooltip, formatting, staff-buff and layout suites) | matched group `main-street-renderer-hud-layout` |
 | `src/layouts/main-street.layout.json` + `src/scenes/MainStreetLayoutAdapter.ts` + `tests/main-street/MainStreetLayoutAnchors.browser.test.ts` + `tests/main-street/tutorial-layout-resolution.test.ts` | `main-street-renderer-hud-layout`'s commands, which include **both** changed test files | matched group `main-street-renderer-hud-layout` |
-| `src/scenes/MainStreetScene.ts` + `src/scenes/MainStreetRendererStaffPile.ts` + `tests/main-street/staff-pile-renderer.test.ts` | `npx vitest run --project browser tests/main-street/webgl-renderer-clipping.browser.test.ts` + `node_modules/.bin/vitest run tests/main-street/staff-pile-renderer.test.ts` | matched group `webgl-clipping-browser` + 1 changed test file(s) outside the group |
-| `src/scenes/MainStreetLayoutAdapter.ts` (alone) or a layout fixture alone | `npx vitest run --project browser tests/main-street/hand-bottom-anchor.browser.test.ts` (imports and asserts both layout fixtures) | matched group `hand-bottom-anchor-browser` (tie on one changed file, fewest-commands tie-break) |
+| `src/scenes/MainStreetScene.ts` + `src/scenes/MainStreetRendererStaffPile.ts` + `tests/main-street/staff-pile-renderer.test.ts` | `npx tsx core/scripts/vitest-run-with-retry.ts --project browser --timeout-ms 2400000 tests/main-street/webgl-renderer-clipping.browser.test.ts` + `node_modules/.bin/vitest run tests/main-street/staff-pile-renderer.test.ts` | matched group `webgl-clipping-browser` + 1 changed test file(s) outside the group |
+| `src/scenes/MainStreetLayoutAdapter.ts` (alone) or a layout fixture alone | `npx tsx core/scripts/vitest-run-with-retry.ts --project browser --timeout-ms 2400000 tests/main-street/hand-bottom-anchor.browser.test.ts` (imports and asserts both layout fixtures) | matched group `hand-bottom-anchor-browser` (tie on one changed file, fewest-commands tie-break) |
 | `docs/dev/testing.md` | full suite | no changed source or test files |
 
 **Group + file-level union (`SA-0MWA7OD8O001945I`, shipped).** A matched
