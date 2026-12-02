@@ -60,7 +60,7 @@ import { isDurationEventCard } from './MainStreetCards';
 import { eventSynergyTargets, matchesEventSynergyTargets } from './MainStreetEventSynergy';
 import { computeProportionalCoinLoss, computeTaxAuditRate } from './MainStreetStaffBuffs';
 import type { DifficultyName } from './MainStreetDifficulty';
-import { computeSynergyBonus, computeSynergyRepBonus, getSlotOwnerId } from './MainStreetAdjacency';
+import { computeSynergyBonus, computeSynergyRepBonus, getSlotOwnerId, neighbors } from './MainStreetAdjacency';
 import { computeScore, effectiveWinThreshold } from './MainStreetEngine';
 import { projectEventCoinDelta } from './MainStreetEngineScoring';
 
@@ -1323,6 +1323,141 @@ export const REACHABLE_BUSINESS_COST_MULTIPLE = 2;
  * is held, acquisition reverts to the plain lock-in value.
  */
 export const BUSINESS_IN_HAND_PREFERENCE_BONUS = 250;
+
+/**
+ * Coin reserve the AI must keep after a placement, by default
+ * (`MS-0MX6024YP001NC7A`, parent AC3, producer answer Q2 = B).
+ *
+ * A business whose net heuristic value is zero or negative may still be
+ * placed while the balance left behind stays at or above this floor — the
+ * "take a risk" bound. Debt is never taken on this path.
+ *
+ * Calibration evidence: the canonical greedy Monte Carlo set keeps the floor at
+ * 50 coins, roughly half a day's typical income, so a placement can spend down
+ * a thin wallet but always leaves enough for the next market row.
+ */
+export const PLACEMENT_LIQUIDITY_FLOOR = 50;
+
+/**
+ * Maximum debt (negative coin balance) a *strong hand* may take on
+ * (`MS-0MX6025ZO0051IKZ`, parent AC3 strong-hand exception).
+ *
+ * The resulting balance must stay at or above `-MAX_PLACEMENT_DEBT`; beyond it
+ * the placement is refused, so a single risky turn can never reach bankruptcy.
+ * The bailout loan path (`MS-0MVPWS9L9001PVXG`) covers the temporary negative
+ * balance in the meantime.
+ */
+export const MAX_PLACEMENT_DEBT = 200;
+
+/**
+ * Synergy matches a business placement must anchor to count as a *strong
+ * synergistic cluster* for the strong-hand exception (parent AC3, definition
+ * of **strong hand** in `MS-0MX5VC4C10071IW9`).
+ *
+ * Calibration evidence: two matching neighbours is the smallest cluster the
+ * community-space scoring treats as genuinely anchored
+ * (`MS-0MUX8J9KJ005ZKDW`), so the exception cannot fire on a lone card.
+ */
+export const STRONG_HAND_SYNERGY_MATCH_THRESHOLD = 2;
+
+/**
+ * Best number of synergy matches a card would anchor anywhere on the street.
+ *
+ * Counts, for every empty slot, the placed neighbours sharing at least one
+ * `synergyTypes` entry with *card*, and returns the best count.
+ *
+ * @param state Current game state (read-only).
+ * @param card  Card being considered for placement.
+ * @returns The largest neighbour match count across empty slots (0 when
+ *          nothing matches or no slot is free).
+ */
+function bestSynergyMatchCount(
+  state: MainStreetState,
+  card: BusinessCard,
+): number {
+  const cardTypes = new Set(card.synergyTypes ?? []);
+  if (cardTypes.size === 0) return 0;
+  let best = 0;
+  for (let slot = 0; slot < state.streetGrid.length; slot += 1) {
+    if (state.streetGrid[slot] !== null) continue;
+    let count = 0;
+    for (const neighbourIndex of neighbors(slot)) {
+      const neighbour = state.streetGrid[neighbourIndex];
+      if (!neighbour) continue;
+      if ((neighbour.synergyTypes ?? []).some(type => cardTypes.has(type))) {
+        count += 1;
+      }
+    }
+    if (count > best) best = count;
+  }
+  return best;
+}
+
+/**
+ * Whether placing a card costing *cost* coins stays inside the AI's risk
+ * bounds (`MS-0MX6024YP001NC7A`, parent AC3).
+ *
+ * The default path may spend a business's cost only while the balance left
+ * behind stays at or above {@link PLACEMENT_LIQUIDITY_FLOOR}; a
+ * {@link isStrongHand strong hand} relaxes the floor to the debt ceiling
+ * (`-MAX_PLACEMENT_DEBT`), which is the producer-agreed exception.
+ *
+ * Note that engine legality already requires affordability, so a purchase can
+ * never by itself push the balance negative — the ceiling is a defensive bound
+ * that keeps any future placement path (composite plays, discounts, deferred
+ * payment) inside the same contract.
+ *
+ * @param state Current game state (read-only).
+ * @param cost  Coins the placement would spend.
+ * @returns `true` when the resulting balance is acceptable for this hand.
+ */
+export function isPlacementRiskAffordable(
+  state: MainStreetState,
+  cost: number,
+): boolean {
+  const remaining = state.resourceBank.coins - cost;
+  const floor = isStrongHand(state) ? -MAX_PLACEMENT_DEBT : PLACEMENT_LIQUIDITY_FLOOR;
+  return remaining >= floor;
+}
+
+/**
+ * Whether the hand is *strong* for risk purposes (`MS-0MX6024YP001NC7A`,
+ * parent AC3).
+ *
+ * A strong hand is the producer-agreed exception to the no-debt rule: the AI
+ * may risk a negative coin balance (covered by the bailout loan) up to
+ * {@link MAX_PLACEMENT_DEBT} to finish a placement that materially improves its
+ * street. It is true when the hand holds either
+ *
+ *  - (a) a business **and an upgrade targeting it** (`targetBusiness` matches
+ *    the business's `name`), or
+ *  - (b) a business whose best placement anchors at least
+ *    {@link STRONG_HAND_SYNERGY_MATCH_THRESHOLD} synergy neighbours.
+ *
+ * Community spaces never make a hand strong: they are not businesses.
+ *
+ * @param state Current game state (read-only).
+ * @returns `true` when the hand qualifies for the debt-taking exception.
+ */
+export function isStrongHand(state: MainStreetState): boolean {
+  const hand = state.hand ?? [];
+  const businesses = hand.filter(
+    (card): card is BusinessCard => card.family === 'business',
+  );
+  if (businesses.length === 0) return false;
+  const upgrades = hand.filter(
+    (card): card is UpgradeCard => card.family === 'upgrade',
+  );
+  const hasMatchingUpgrade = businesses.some(business =>
+    upgrades.some(upgrade => upgrade.targetBusiness === business.name),
+  );
+  if (hasMatchingUpgrade) return true;
+  return businesses.some(
+    business =>
+      bestSynergyMatchCount(state, business) >=
+      STRONG_HAND_SYNERGY_MATCH_THRESHOLD,
+  );
+}
 
 /** Whether the seat currently holds at least one business card. */
 function holdsBusinessCard(state: MainStreetState): boolean {
