@@ -16,10 +16,12 @@
  * - **The menu model.** {@link ContextMenuTarget} is the event-time identity
  *   of the pressed card; {@link buildCardContextMenu} turns one target plus
  *   the live state into the engine's {@link ContextMenuViewContent} shape.
- *   Surfaced actions are appended by their own slices: this module currently
- *   grows the **market-row** actions ({@link marketActions}) — *Take to hand*
- *   and *Hire* — and {@link dispatchContextMenuAction} translates them back
- *   to the existing left-click turn-controller seams.
+ *   Surfaced actions are appended by their own slices: this module grows the
+ *   **market-row** actions ({@link marketActions} — *Take to hand* and
+ *   *Hire*) and the **hand** actions ({@link handActions} — *Place at Slot N*,
+ *   *Apply to <business>*, *Play* and *Discard*), and
+ *   {@link dispatchContextMenuAction} translates them back to the existing
+ *   left-click/drag turn-controller seams.
  *
  * The module is renderer-free: it imports no Phaser symbol and is
  * unit-testable headlessly. It imports `@ui/ContextMenu` types only
@@ -41,7 +43,13 @@ import type {
   UpgradeCard,
 } from './MainStreetCards';
 import { canAddToHand } from './MainStreetMarketHand';
-import { canPurchaseEvent, canPurchaseStaff } from './MainStreetMarketPurchase';
+import { canPlaceFromHand } from './MainStreetEngineCommands';
+import {
+  canPlayEvent,
+  canPlayUpgradeFromHand,
+  canPurchaseEvent,
+  canPurchaseStaff,
+} from './MainStreetMarketPurchase';
 import { buildCardTooltipInfo } from './MainStreetFormatting';
 import {
   buildStaffPileTooltip,
@@ -211,10 +219,10 @@ export interface MarketContextMenuAction extends ContextMenuAction {
 /**
  * The unified Main Street menu-action shape.
  *
- * Only market-row actions exist so far; later surface slices widen this union
- * without changing the renderer-free {@link CardContextMenu} contract.
+ * Market-row and hand actions exist so far; later surface slices widen this
+ * union without changing the renderer-free {@link CardContextMenu} contract.
  */
-export type MainStreetContextMenuAction = MarketContextMenuAction;
+export type MainStreetContextMenuAction = MarketContextMenuAction | HandContextMenuAction;
 
 /** True when the daily action budget still allows a card press. */
 function hasActionLeft(state: MainStreetState): boolean {
@@ -302,8 +310,8 @@ export function marketActions(
  * Build the renderer-free menu content for a pressed card.
  *
  * Detail lines reuse the surface's tooltip composition; the action list is
- * supplied by the surface's own slice (currently the market row). Every other
- * surface stays a details-only menu until its action slice lands.
+ * supplied by the surface's own slice (the market row or the hand). Every
+ * other surface stays a details-only menu until its action slice lands.
  */
 export function buildCardContextMenu(
   target: ContextMenuTarget,
@@ -311,8 +319,199 @@ export function buildCardContextMenu(
 ): CardContextMenu {
   return {
     detailLines: tooltipDetailLines(target, state),
-    actions: marketActions(target, state),
+    actions: target.surface === 'hand'
+      ? handActions(target, state)
+      : marketActions(target, state),
   };
+}
+
+// ── Hand actions (MS-0MX5AGIOF0060C0G) ──────────────────────
+
+/** Stable dispatch-id prefix of a hand placement action. */
+export const HAND_PLACE_ACTION_PREFIX = 'hand-place';
+/** Stable dispatch-id prefix of a hand upgrade-application action. */
+export const HAND_APPLY_ACTION_PREFIX = 'hand-apply';
+/** Stable dispatch-id prefix of a hand event-play action. */
+export const HAND_PLAY_ACTION_PREFIX = 'hand-play';
+/** Stable dispatch-id prefix of a hand discard action. */
+export const HAND_DISCARD_ACTION_PREFIX = 'hand-discard';
+
+/** The stable kind of a hand menu action. */
+export type HandActionKind = 'place' | 'apply' | 'play' | 'discard';
+
+/**
+ * A hand menu entry with its typed dispatch data.
+ *
+ * `id` is the stable handle the engine hands back; `surface`, `kind`,
+ * `handIndex`, `slotIndex` and `cardId` carry the same identity in typed form,
+ * so dispatch never parses a label or re-derives which card or slot was
+ * pressed. The **0-based** `handIndex`/`slotIndex` are the dispatch data; the
+ * player-facing label is rendered 1-based (see {@link handSlotDisplayNumber}).
+ */
+export interface HandContextMenuAction extends ContextMenuAction {
+  /** The surface this action belongs to. */
+  readonly surface: 'hand';
+  /** The action's typed kind, for dispatch without string parsing. */
+  readonly kind: HandActionKind;
+  /** The 0-based index of the hand card the action targets. */
+  readonly handIndex: number;
+  /** The 0-based target street slot (place/apply only). */
+  readonly slotIndex?: number;
+  /** The live card id the action targets (re-read when it is dispatched). */
+  readonly cardId: string;
+}
+
+/**
+ * The 1-based slot number a player sees for a 0-based slot index.
+ *
+ * The only place a slot index is turned into a visible number, so the label
+ * builder and the id builder can never disagree about which slot is meant
+ * (labels are 1-based, ids carry the 0-based index).
+ */
+function handSlotDisplayNumber(slotIndex: number): number {
+  return slotIndex + 1;
+}
+
+/** Stable id of the hand placement action for a 0-based slot. */
+export function handPlaceActionId(handIndex: number, slotIndex: number): string {
+  return `${HAND_PLACE_ACTION_PREFIX}-${handIndex}-${slotIndex}`;
+}
+
+/** Stable id of the hand upgrade-application action for a 0-based slot. */
+export function handApplyActionId(handIndex: number, slotIndex: number): string {
+  return `${HAND_APPLY_ACTION_PREFIX}-${handIndex}-${slotIndex}`;
+}
+
+/** Stable id of the hand event-play action. */
+export function handPlayActionId(handIndex: number): string {
+  return `${HAND_PLAY_ACTION_PREFIX}-${handIndex}`;
+}
+
+/** Stable id of the hand discard action. */
+export function handDiscardActionId(handIndex: number): string {
+  return `${HAND_DISCARD_ACTION_PREFIX}-${handIndex}`;
+}
+
+function handPlaceAction(
+  handIndex: number,
+  slotIndex: number,
+  cardId: string,
+): HandContextMenuAction {
+  return {
+    id: handPlaceActionId(handIndex, slotIndex),
+    // The label is 1-based while the id/index stay 0-based; both derive the
+    // player-facing number from the same slot index through one helper.
+    label: `Place at Slot ${handSlotDisplayNumber(slotIndex)}`,
+    surface: 'hand',
+    kind: 'place',
+    handIndex,
+    slotIndex,
+    cardId,
+  };
+}
+
+function handApplyAction(
+  handIndex: number,
+  slotIndex: number,
+  cardId: string,
+  businessName: string,
+): HandContextMenuAction {
+  return {
+    id: handApplyActionId(handIndex, slotIndex),
+    label: `Apply to ${businessName}`,
+    surface: 'hand',
+    kind: 'apply',
+    handIndex,
+    slotIndex,
+    cardId,
+  };
+}
+
+function handPlayAction(handIndex: number, cardId: string): HandContextMenuAction {
+  return {
+    id: handPlayActionId(handIndex),
+    label: 'Play',
+    surface: 'hand',
+    kind: 'play',
+    handIndex,
+    cardId,
+  };
+}
+
+function handDiscardAction(handIndex: number, cardId: string): HandContextMenuAction {
+  return {
+    id: handDiscardActionId(handIndex),
+    label: 'Discard',
+    surface: 'hand',
+    kind: 'discard',
+    handIndex,
+    cardId,
+  };
+}
+
+/**
+ * The ordered actions a hand card offers, derived from live state.
+ *
+ * Every entry is gated by the predicate the equivalent click/drag seam itself
+ * runs — no rule is re-implemented and no entry is offered disabled (illegal
+ * actions are omitted):
+ *
+ * - **business / community-space** — one `Place at Slot N` per empty slot
+ *   {@link canPlaceFromHand} accepts (occupied, out-of-grid and unaffordable
+ *   slots are omitted); labels are 1-based, ids carry the 0-based index.
+ * - **upgrade** — one `Apply to <business>` per street slot
+ *   {@link canPlayUpgradeFromHand} accepts.
+ * - **event (Investment)** — `Play` when {@link canPlayEvent} accepts it.
+ * - **event (Incident)** — no `Play` (Incident events cannot be played from hand).
+ * - **every hand card** — `Discard`, offered unconditionally because the
+ *   discard path is action-free and its own phase/tutorial guard supplies the
+ *   rejection feedback exactly as the gesture does. A card with no legal target
+ *   therefore still has at least one entry, so the menu is never actions-empty.
+ *
+ * An unresolvable target (empty or shifted index) yields no actions.
+ *
+ * @param target The event-time hand target.
+ * @param state  Live game state.
+ * @returns The ordered actions, or an empty list when the card is gone.
+ */
+export function handActions(
+  target: ContextMenuTarget,
+  state: MainStreetState,
+): readonly MainStreetContextMenuAction[] {
+  if (target.surface !== 'hand') return [];
+  const handIndex = target.index;
+  const card = state.hand?.[handIndex];
+  if (!card) return [];
+
+  const actions: HandContextMenuAction[] = [];
+
+  if (card.family === 'business' || card.family === 'community-space') {
+    for (let slotIndex = 0; slotIndex < state.streetGrid.length; slotIndex += 1) {
+      if (!canPlaceFromHand(state, handIndex, slotIndex).legal) continue;
+      actions.push(handPlaceAction(handIndex, slotIndex, card.id));
+    }
+  } else if (card.family === 'upgrade') {
+    for (let slotIndex = 0; slotIndex < state.streetGrid.length; slotIndex += 1) {
+      if (!canPlayUpgradeFromHand(state, handIndex, slotIndex).legal) continue;
+      const business = state.streetGrid[slotIndex];
+      if (!business) continue;
+      actions.push(
+        handApplyAction(handIndex, slotIndex, card.id, business.displayName ?? business.name),
+      );
+    }
+  } else if (card.family === 'event') {
+    if (card.trigger === 'Investment' && canPlayEvent(state, handIndex).legal) {
+      actions.push(handPlayAction(handIndex, card.id));
+    }
+  }
+
+  // Discard is the action-free escape hatch: offered for every hand card, and
+  // its own phase/tutorial guard supplies the same rejection feedback a
+  // gesture would. It is appended last so the target-specific actions read
+  // first (AC3/AC4).
+  actions.push(handDiscardAction(handIndex, card.id));
+
+  return actions;
 }
 
 // ── Action dispatch ──────────────────────────────────────────
@@ -324,9 +523,19 @@ export type MarketCardClickSeam =
   | 'onEventCardClick'
   | 'onStaffCardClick';
 
+/** The turn-controller seam a hand menu action dispatches through. */
+export type HandCardClickSeam =
+  | 'onSlotClick'
+  | 'applyHandUpgradeToSlot'
+  | 'onPlayHeldEvent'
+  | 'onDiscardHandCard';
+
+/** Every seam a card context-menu action can dispatch through. */
+export type CardContextMenuSeam = MarketCardClickSeam | HandCardClickSeam;
+
 /**
- * The scene surface dispatch needs: live state plus the four market click
- * seams the left-click path already uses.
+ * The scene surface dispatch needs: live state, the four market click seams
+ * the left-click path already uses, and the hand seams/placement state.
  */
 export interface CardContextMenuDispatchHost {
   /** Live game state (re-read at dispatch time). */
@@ -339,6 +548,29 @@ export interface CardContextMenuDispatchHost {
   onEventCardClick(card: EventCard): void;
   /** The market staff hire seam. */
   onStaffCardClick(card: StaffCard): void;
+
+  // ── Hand seams (MS-0MX5AGIOF0060C0G) ───────────────────────
+  /**
+   * The armed hand-placement selection.
+   *
+   * Written when a `Place at Slot` action dispatches: the placement reuses the
+   * click/drag source of truth, which reads this selection.
+   */
+  pendingHandIndex: number | null;
+  /** Whether the armed card was moved to hand this turn (premium path). */
+  pendingHandJustMoved: boolean;
+  /** The scene's UI phase; a placement arms `'placing-from-hand'`. */
+  uiPhase: string;
+  /** The live id of the card moved to hand this turn, or null. */
+  justMovedHandCardId?: string | null;
+  /** The street-slot click seam (shared hand-placement source of truth). */
+  onSlotClick(slotIndex: number): void;
+  /** Applies a held upgrade to a street business. */
+  applyHandUpgradeToSlot(handIndex: number, slotIndex: number): void;
+  /** Plays a held Investment event. */
+  onPlayHeldEvent(handIndex?: number): void;
+  /** Discards a held card. */
+  onDiscardHandCard(handIndex: number | null): void;
 }
 
 /** Whether `action` carries the typed market dispatch data this slice emits. */
@@ -350,6 +582,20 @@ export function isMarketContextMenuAction(
     && typeof candidate.cardId === 'string'
     && (candidate.kind === 'take-to-hand' || candidate.kind === 'hire')
     && (candidate.id === MARKET_TAKE_TO_HAND_ACTION_ID || candidate.id === MARKET_HIRE_ACTION_ID);
+}
+
+/** Whether `action` carries the typed hand dispatch data this slice emits. */
+export function isHandContextMenuAction(
+  action: ContextMenuAction,
+): action is HandContextMenuAction {
+  const candidate = action as Partial<HandContextMenuAction>;
+  return candidate.surface === 'hand'
+    && typeof candidate.handIndex === 'number'
+    && typeof candidate.cardId === 'string'
+    && (candidate.kind === 'place'
+      || candidate.kind === 'apply'
+      || candidate.kind === 'play'
+      || candidate.kind === 'discard');
 }
 
 /**
@@ -372,7 +618,10 @@ export function dispatchContextMenuAction(
   action: ContextMenuAction,
   target: ContextMenuTarget,
   host: CardContextMenuDispatchHost,
-): MarketCardClickSeam | null {
+): CardContextMenuSeam | null {
+  if (isHandContextMenuAction(action)) {
+    return dispatchHandContextMenuAction(action, target, host);
+  }
   if (!isMarketContextMenuAction(action)) return null;
   if (target.surface !== 'market') return null;
 
@@ -399,6 +648,75 @@ export function dispatchContextMenuAction(
       if ((card as EventCard).trigger !== 'Investment') return null;
       host.onEventCardClick(card as EventCard);
       return 'onEventCardClick';
+    default:
+      return null;
+  }
+}
+
+/**
+ * Translate a chosen hand action into the existing turn-controller seam.
+ *
+ * The card is re-read from live state by its typed `cardId` at the target
+ * hand index, so a shifted hand can never act on a different card than the
+ * player pressed. Dispatch reuses the post-drop / click sources of truth —
+ * no command and no legality rule is duplicated:
+ *
+ * - `place` — arm `pendingHandIndex` / `pendingHandJustMoved` /
+ *   `uiPhase = 'placing-from-hand'` then `onSlotClick(slotIndex)`, exactly as
+ *   `onDragDropHandBusiness` does;
+ * - `apply` — `applyHandUpgradeToSlot(handIndex, slotIndex)`;
+ * - `play` — `onPlayHeldEvent(handIndex)`;
+ * - `discard` — `onDiscardHandCard(handIndex)`.
+ *
+ * A foreign id, a non-hand target, an index mismatch, a card that has left the
+ * hand, or an id/family mismatch resolves to `null` — an explicit no-op.
+ *
+ * @param action The descriptor the engine handed back.
+ * @param target The event-time hand target retained on the menu request.
+ * @param host   The scene's live state and hand seams.
+ * @returns The seam invoked, or `null` when the action is not dispatchable.
+ */
+function dispatchHandContextMenuAction(
+  action: HandContextMenuAction,
+  target: ContextMenuTarget,
+  host: CardContextMenuDispatchHost,
+): HandCardClickSeam | null {
+  if (target.surface !== 'hand') return null;
+  if (target.index !== action.handIndex) return null;
+
+  const card = host.state.hand?.[action.handIndex];
+  if (!card || card.id !== action.cardId) return null;
+
+  switch (action.kind) {
+    case 'place': {
+      if (card.family !== 'business' && card.family !== 'community-space') return null;
+      if (action.slotIndex === undefined) return null;
+      // Mirror onDragDropHandBusiness: arm the pending hand-placement state
+      // exactly as a click on the card would, then delegate to the shared
+      // slot-click source of truth (pre-flight, premium dialog, transfer and
+      // undoable playBusinessFromHandCommand).
+      host.pendingHandIndex = action.handIndex;
+      host.pendingHandJustMoved = host.justMovedHandCardId != null
+        && host.justMovedHandCardId === card.id;
+      host.uiPhase = 'placing-from-hand';
+      host.onSlotClick(action.slotIndex);
+      return 'onSlotClick';
+    }
+    case 'apply': {
+      if (card.family !== 'upgrade') return null;
+      if (action.slotIndex === undefined) return null;
+      host.applyHandUpgradeToSlot(action.handIndex, action.slotIndex);
+      return 'applyHandUpgradeToSlot';
+    }
+    case 'play': {
+      if (card.family !== 'event') return null;
+      host.onPlayHeldEvent(action.handIndex);
+      return 'onPlayHeldEvent';
+    }
+    case 'discard': {
+      host.onDiscardHandCard(action.handIndex);
+      return 'onDiscardHandCard';
+    }
     default:
       return null;
   }

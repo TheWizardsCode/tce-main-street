@@ -1165,6 +1165,10 @@ export class MainStreetScene extends CardGameScene {
   public onHandUpgradeCardClick(...args: any[]): any {
     return (this.msTurnController as any).onHandUpgradeCardClick.apply(this.msTurnController, args);
   }
+  /** Applies a held upgrade to a street business (hand context-menu seam). */
+  public applyHandUpgradeToSlot(...args: any[]): any {
+    return (this.msTurnController as any).applyHandUpgradeToSlot.apply(this.msTurnController, args);
+  }
   public onBusinessCardClick(...args: any[]): any {
     return (this.msTurnController as any).onBusinessCardClick.apply(this.msTurnController, args);
   }

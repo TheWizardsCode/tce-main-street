@@ -23,7 +23,10 @@ detail lines are the same as that card's hover tooltip. Market-row cards offer
 their single-step action (*Take to hand* for business / community-space /
 upgrade / Investment event, *Hire* for staff) only when the equivalent left
 click would accept it; a non-purchasable Incident event shows details only.
-Other surfaces are details-only until their action slices land. Right-click
+Hand cards offer every legal per-target action — *Place at Slot N* for each
+legal empty slot, *Apply to <business>* for each legal upgrade target, *Play*
+for an Investment event, and *Discard* on every hand card. Other surfaces are
+details-only until their action slices land. Right-click
 never behaves like a left-click (it does not select, buy, sell, manage, place,
 hire, discard or drag a card) and the browser's native context menu is
 suppressed on the game canvas only. Escape, an outside click, a window blur or

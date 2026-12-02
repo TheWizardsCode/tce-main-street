@@ -82,7 +82,6 @@ predicate the equivalent left-click seam itself runs, and an illegal action is
 | Market row | event (Investment) | `Take to hand` | `canPurchaseEvent` (hand room, action left, Investment trigger) |
 | Market row | staff | `Hire` | an action remains and `canPurchaseStaff` |
 | Market row | event (Incident) | — details only | never purchasable |
-| Street / hand / Applicant / Staff Pile | any | — details only | their action slices are pending |
 
 - **Stable ids and typed data.** Each entry carries a stable id
   (`market-take-to-hand`, `market-hire`) plus `surface`, `cardId` and `kind`,
@@ -97,6 +96,52 @@ predicate the equivalent left-click seam itself runs, and an illegal action is
 - **Incident events.** A non-purchasable Incident event has no interactive
   left-click path but still gets a secondary-button hit area, so its
   right-click menu shows details and no action buttons.
+
+### Hand actions (MS-0MX5AGIOF0060C0G)
+
+Hand cards append their per-target actions to the menu model:
+`handActions(target, state)` returns the ordered entries and
+`buildCardContextMenu` supplies them as `actions`. Every entry is gated by the
+predicate the equivalent click/drag seam itself runs, and an illegal action is
+**omitted** — never offered disabled.
+
+| Surface | Card family / state | Menu action | Gate |
+|---|---|---|---|
+| Hand | business / community-space | `Place at Slot N` (one per legal empty slot) | `canPlaceFromHand(state, handIndex, slotIndex)`; occupied, out-of-grid and unaffordable slots are omitted |
+| Hand | upgrade | `Apply to <business name>` (one per legal target) | `canPlayUpgradeFromHand(state, handIndex, slotIndex)` |
+| Hand | event (Investment) | `Play` | `canPlayEvent` |
+| Hand | event (Incident) | — (no `Play`) | Incident events cannot be played from hand |
+| Hand | any card | `Discard` (always offered) | the discard path is action-free; its own phase/tutorial guard supplies the rejection feedback |
+| Street / Applicant / Staff Pile | any | — details only | their action slices are pending |
+
+- **Stable ids, typed data and 1-based labels.** Hand ids carry the **0-based**
+  indices (`hand-place-<handIndex>-<slotIndex>`,
+  `hand-apply-<handIndex>-<slotIndex>`, `hand-play-<handIndex>`,
+  `hand-discard-<handIndex>`). Player-facing placement labels are **1-based**
+  (`Place at Slot 1` for index 0) so they match the engine menu's convention,
+  while the id and typed dispatch data keep the 0-based index. Label and id
+  derive the slot number from the same helper, so they can never disagree.
+- **Dispatch is the click / post-drop seam.** `dispatchContextMenuAction`
+  re-reads the target from live state by hand index plus `cardId` and calls the
+  same seam the gesture uses:
+  - **placement** — arms `pendingHandIndex` / `pendingHandJustMoved` /
+    `uiPhase = 'placing-from-hand'` then calls `onSlotClick(slotIndex)`, exactly
+    as `onDragDropHandBusiness` does;
+  - **upgrade** — `applyHandUpgradeToSlot(handIndex, slotIndex)`;
+  - **event play** — `onPlayHeldEvent(handIndex)`;
+  - **discard** — `onDiscardHandCard(handIndex)`.
+
+  The state transition, undo step, transcript entry, animation and rejection
+  feedback are therefore identical to the equivalent click/drag/dialog path,
+  with no rule or command duplicated. A foreign id, a non-hand target, an index
+  mismatch or a card that has left the hand resolves to `null` — an explicit
+  no-op, never a fallback to a different seam.
+- **A right-click never disturbs the hand selection.** The menu opens without
+  arming `pendingHandIndex` or `uiPhase`; only choosing an entry performs the
+  transition, and Escape / dismissal leaves the selection and phase unchanged.
+- **Every hand card offers `Discard`.** Even a card with no legal target (an
+  upgrade with no matching business, an Incident event) still offers
+  `Discard`, so a hand menu is never actions-empty.
 
 ## ToneForge runtime audio (opt-in + fallback)
 

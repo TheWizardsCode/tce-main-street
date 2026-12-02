@@ -874,7 +874,7 @@ describe('secondary input is inert on every card surface', () => {
   });
 });
 
-describe('details-only context menu: open at cursor and dismissal (MS-0MX5AGHG7002E19K)', () => {
+describe('context menu: open at cursor and dismissal (MS-0MX5AGHG7002E19K)', () => {
   let game: Phaser.Game | null = null;
 
   afterEach(() => {
@@ -931,6 +931,8 @@ describe('details-only context menu: open at cursor and dismissal (MS-0MX5AGHG70
     }
 
     // ── Hand (business, upgrade and event) ───────────────────
+    // The hand action slice (MS-0MX5AGIOF0060C0G) makes these menus actionable:
+    // every hand card offers at least Discard, so this is no longer details-only.
     seedHand(scene, [
       makeBusiness('ctx-open-hand-biz'),
       makeUpgrade('ctx-open-hand-upgrade'),
@@ -945,7 +947,12 @@ describe('details-only context menu: open at cursor and dismissal (MS-0MX5AGHG70
       await waitForMenuOpen(scene);
       expect(menuDetailLines().length).toBeGreaterThan(0);
       expectMenuAtCursor(client);
-      expect(menuRoot()?.querySelectorAll('button').length ?? 0).toBe(0);
+      const buttons = menuRoot()?.querySelectorAll('button') ?? [];
+      expect(buttons.length, 'hand menu actions').toBeGreaterThan(0);
+      expect(
+        Array.from(buttons).some((b) => b.textContent === 'Discard'),
+        'every hand card offers Discard',
+      ).toBe(true);
       resetMenu(scene);
     }
 
@@ -1209,5 +1216,195 @@ describe('market-row context menu actions (MS-0MX5AGI2W004EJ4H)', () => {
     expect(menuDetailLines().join('\n')).toContain(biz.name);
     expect(invariants(scene)).toEqual(before);
     resetMenu(scene);
+  });
+});
+
+describe('hand card context menu actions (MS-0MX5AGIOF0060C0G)', () => {
+  let game: Phaser.Game | null = null;
+
+  afterEach(() => {
+    destroyGame(game);
+    game = null;
+    delete (globalThis as any).__CTX_GAME__;
+  });
+
+  /** Right-click a hand card and return its painted menu buttons. */
+  async function openHandMenu(scene: Scene, handIndex: number): Promise<HTMLButtonElement[]> {
+    const centres = scene.msRenderer.handView.getCardCenters() as Array<{ x: number; y: number }>;
+    const centre = centres[handIndex];
+    expect(centre, `hand centre ${handIndex}`).toBeTruthy();
+    await rightClickAt(scene.game as Phaser.Game, centre.x, centre.y);
+    await waitForMenuOpen(scene);
+    return Array.from(menuRoot()?.querySelectorAll('button') ?? []) as HTMLButtonElement[];
+  }
+
+  /** The painted menu entry whose visible label is `label`. */
+  function menuButtonByLabel(buttons: HTMLButtonElement[], label: string): HTMLButtonElement {
+    const button = buttons.find((b) => b.textContent === label);
+    if (!button) {
+      throw new Error(
+        `No menu entry "${label}" (painted: ${buttons.map((b) => b.textContent).join(', ')})`,
+      );
+    }
+    return button;
+  }
+
+  /** Choose a painted menu entry with a real DOM click. */
+  function clickMenuAction(button: HTMLButtonElement): void {
+    button.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+  }
+
+  /** Build an event card from a template id (deterministic flat effect). */
+  function makeEventById(id: string): any {
+    const tpl = getEventTemplates().find((e) => e.id === id);
+    if (!tpl) throw new Error(`No event template with id ${id}`);
+    return { ...tpl, id };
+  }
+
+  /** Seed a hand AND a street business (the upgrade flow needs both). */
+  function seedHandAndStreet(
+    scene: Scene,
+    hand: any[],
+    street: Array<{ slot: number; card: any }>,
+  ): void {
+    for (let i = 0; i < scene.state.streetGrid.length; i += 1) {
+      scene.state.streetGrid[i] = null;
+      scene.state.soldSlots[i] = false;
+    }
+    scene.state.market.cards = [];
+    scene.state.hand = hand;
+    for (const entry of street) scene.state.streetGrid[entry.slot] = entry.card;
+    scene.state.resourceBank.coins = 5000;
+    scene.state.actionsRemaining = 5;
+    scene.state.phase = 'MarketPhase';
+    scene.state.uiPhase = 'market';
+    scene.pendingHandIndex = null;
+    scene.pendingHandJustMoved = false;
+    scene.justMovedHandCardId = null;
+    scene.justMovedUpgradeCardId = null;
+    scene.refreshAll();
+  }
+
+  it('hand business: Place at Slot 2 places it at slot 1 with one undo step and the placement log entry', async () => {
+    game = await bootGame();
+    (globalThis as any).__CTX_GAME__ = game;
+    const scene = getScene(game);
+    const biz = makeBusiness('ctx-hand-ctx-place');
+    seedHand(scene, [biz]);
+    await pumpFrames(game, 6);
+
+    const undoBefore = scene.undoManager.undoSize;
+    const logBefore = (scene.state.activityLog ?? []).length;
+
+    const buttons = await openHandMenu(scene, 0);
+    // One Place at Slot per legal empty slot plus Discard; labels are 1-based.
+    expect(buttons.filter((b) => (b.textContent ?? '').startsWith('Place at Slot')).length)
+      .toBeGreaterThan(0);
+    clickMenuAction(menuButtonByLabel(buttons, 'Place at Slot 2'));
+
+    await waitForCondition(
+      () => (scene.state.streetGrid[1] as any)?.id === biz.id,
+      { label: 'hand business placed at slot 1' },
+    );
+    expect(scene.state.hand.some((c: any) => c.id === biz.id)).toBe(false);
+    expect(scene.contextMenuController.isOpen).toBe(false);
+    expect(scene.undoManager.undoSize).toBe(undoBefore + 1);
+    const log = scene.state.activityLog ?? [];
+    expect(log.length).toBe(logBefore + 1);
+    expect(log[log.length - 1].text).toContain(biz.name);
+    expect(log[log.length - 1].text).toContain('from hand');
+  });
+
+  it('hand business: Discard removes the card with the discard log entry', async () => {
+    game = await bootGame();
+    (globalThis as any).__CTX_GAME__ = game;
+    const scene = getScene(game);
+    const biz = makeBusiness('ctx-hand-ctx-discard');
+    seedHand(scene, [biz]);
+    await pumpFrames(game, 6);
+
+    const undoBefore = scene.undoManager.undoSize;
+    const logBefore = (scene.state.activityLog ?? []).length;
+
+    const buttons = await openHandMenu(scene, 0);
+    clickMenuAction(menuButtonByLabel(buttons, 'Discard'));
+
+    await waitForCondition(
+      () => !(scene.state.hand ?? []).some((c: any) => c.id === biz.id),
+      { label: 'hand business discarded' },
+    );
+    expect(scene.contextMenuController.isOpen).toBe(false);
+    expect(scene.undoManager.undoSize).toBe(undoBefore + 1);
+    const log = scene.state.activityLog ?? [];
+    expect(log.length).toBe(logBefore + 1);
+    expect(log[log.length - 1].text).toContain('Discarded');
+    expect(log[log.length - 1].text).toContain(biz.name);
+  });
+
+  it('hand upgrade: Apply to <business> levels the business up', async () => {
+    game = await bootGame();
+    (globalThis as any).__CTX_GAME__ = game;
+    const scene = getScene(game);
+    const upgrade = makeUpgrade('ctx-hand-ctx-upgrade');
+    const target = makeBusiness('ctx-hand-ctx-upgrade-target');
+    expect(upgrade.targetBusiness).toBe(target.name);
+    seedHandAndStreet(scene, [upgrade], [{ slot: 2, card: target }]);
+    await pumpFrames(game, 6);
+
+    const undoBefore = scene.undoManager.undoSize;
+    const buttons = await openHandMenu(scene, 0);
+    clickMenuAction(menuButtonByLabel(buttons, `Apply to ${target.name}`));
+
+    await waitForCondition(
+      () => ((scene.state.streetGrid[2] as any)?.level ?? 0) > 0
+        || scene.state.hand.every((c: any) => c.id !== upgrade.id),
+      { label: 'hand upgrade applied to business' },
+    );
+    expect(scene.state.hand.some((c: any) => c.id === upgrade.id)).toBe(false);
+    expect((scene.state.streetGrid[2] as any)?.level ?? 0).toBeGreaterThan(0);
+    expect(scene.contextMenuController.isOpen).toBe(false);
+    expect(scene.undoManager.undoSize).toBe(undoBefore + 1);
+  });
+
+  it('held Investment event: Play resolves the effect', async () => {
+    game = await bootGame();
+    (globalThis as any).__CTX_GAME__ = game;
+    const scene = getScene(game);
+    const event = makeEventById('evt-community-garden');
+    seedHand(scene, [event]);
+    await pumpFrames(game, 6);
+
+    const undoBefore = scene.undoManager.undoSize;
+    const buttons = await openHandMenu(scene, 0);
+    clickMenuAction(menuButtonByLabel(buttons, 'Play'));
+
+    await waitForCondition(
+      () => !(scene.state.hand ?? []).some((c: any) => c.id === event.id),
+      { label: 'held Investment event played' },
+    );
+    expect(scene.contextMenuController.isOpen).toBe(false);
+    expect(scene.undoManager.undoSize).toBe(undoBefore + 1);
+  });
+
+  it('right-click then Escape changes no selection, pending hand index or UI phase', async () => {
+    game = await bootGame();
+    (globalThis as any).__CTX_GAME__ = game;
+    const scene = getScene(game);
+    const biz = makeBusiness('ctx-hand-ctx-escape');
+    seedHand(scene, [biz]);
+    await pumpFrames(game, 6);
+
+    const before = invariants(scene);
+    await openHandMenu(scene, 0);
+    expect(scene.contextMenuController.isOpen).toBe(true);
+    // The right-click itself must not disturb the hand selection (AC6).
+    expect(scene.pendingHandIndex).toBeNull();
+    expect(scene.uiPhase).toBe('market');
+
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(scene.contextMenuController.isOpen).toBe(false);
+    expect(invariants(scene)).toEqual(before);
+    expect(scene.pendingHandIndex).toBeNull();
+    expect(scene.uiPhase).toBe('market');
   });
 });

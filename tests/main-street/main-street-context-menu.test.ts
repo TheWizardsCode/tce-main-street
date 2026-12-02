@@ -23,14 +23,22 @@ import {
   buildCardContextMenu,
   dispatchContextMenuAction,
   marketActions,
+  handActions,
   tooltipDetailLines,
   resolvePointerScreenPoint,
   isMarketContextMenuAction,
+  isHandContextMenuAction,
+  HAND_APPLY_ACTION_PREFIX,
+  HAND_DISCARD_ACTION_PREFIX,
+  HAND_PLACE_ACTION_PREFIX,
+  HAND_PLAY_ACTION_PREFIX,
   MARKET_HIRE_ACTION_ID,
   MARKET_TAKE_TO_HAND_ACTION_ID,
   type CardContextMenuDispatchHost,
   type ContextMenuTarget,
+  type HandContextMenuAction,
 } from '../../src/MainStreetContextMenu';
+import { canPlaceFromHand } from '../../src/MainStreetEngineCommands';
 import {
   buildCardTooltipInfo,
   formatSoldCardTooltip,
@@ -157,7 +165,11 @@ describe('detail reuse per surface (AC2)', () => {
     const target: ContextMenuTarget = { surface: 'hand', index: 0 };
     const expected = buildCardTooltipInfo(card, state.config, {}, { state });
     expect(tooltipDetailLines(target, state).join('\n')).toBe(expected);
-    expectDetailsOnly(target, state);
+    // The detail lines still match the tooltip; hand actions are appended by
+    // the hand-action slice (covered below).
+    const menu = buildCardContextMenu(target, state);
+    expect(menu.detailLines.join('\n')).toBe(expected);
+    expect(menu.actions.some(a => a.kind === 'discard')).toBe(true);
   });
 
   it('hand upgrade and event: equal their hover tooltips', () => {
@@ -176,8 +188,9 @@ describe('detail reuse per surface (AC2)', () => {
     // Hand-held events omit the coin/rep detail lines (event detail is a
     // market-row concern).
     expect(tooltipDetailLines({ surface: 'hand', index: 1 }, state).some(l => l.startsWith('Coins:'))).toBe(false);
-    expectDetailsOnly({ surface: 'hand', index: 0 }, state);
-    expectDetailsOnly({ surface: 'hand', index: 1 }, state);
+    // Hand actions now exist; the detail lines still equal the hover tooltip.
+    expect(buildCardContextMenu({ surface: 'hand', index: 0 }, state).actions.some(a => a.kind === 'discard')).toBe(true);
+    expect(buildCardContextMenu({ surface: 'hand', index: 1 }, state).actions.some(a => a.kind === 'discard')).toBe(true);
   });
 
   it('street business: equals the extracted street composer the hover uses', () => {
@@ -451,7 +464,7 @@ describe('market-row action model', () => {
     expect(marketActions({ surface: 'market', slotIndex: 1 }, state)).toEqual([]);
   });
 
-  it('only market targets expose actions (every other surface stays details-only)', () => {
+  it('only non-action surfaces stay details-only in this slice', () => {
     const state = baseState();
     const biz = makeBusiness('ctx-only-biz');
     const event = makeEvent('ctx-only-event');
@@ -459,7 +472,6 @@ describe('market-row action model', () => {
     const staff = makeStaff('ctx-only-staff');
     state.market.cards = [biz, event, upgrade, staff];
     state.actionsRemaining = 5;
-    state.hand = [biz, event, upgrade];
     state.streetGrid[0] = biz;
     const managing = { ...makeStaff('ctx-only-mgmt'), handSlotsAdded: 1 };
     state.staffCards = [managing];
@@ -467,9 +479,6 @@ describe('market-row action model', () => {
 
     const targets: ContextMenuTarget[] = [
       { surface: 'street', slotIndex: 0 },
-      { surface: 'hand', index: 0 },
-      { surface: 'hand', index: 1 },
-      { surface: 'hand', index: 2 },
       { surface: 'applicant' },
       { surface: 'staff-pile', memberIndex: 0 },
       { surface: 'incident-deck' },
@@ -483,13 +492,23 @@ describe('market-row action model', () => {
 // ── Market action dispatch translation (AC4) ────────────────
 
 function dispatchHost(state: ReturnType<typeof baseState>) {
-  const calls: Array<{ seam: string; card: unknown }> = [];
+  const calls: Array<Record<string, unknown>> = [];
   const host: CardContextMenuDispatchHost = {
     state,
     onBusinessCardClick: (card) => { calls.push({ seam: 'onBusinessCardClick', card }); },
     onUpgradeCardClick: (card) => { calls.push({ seam: 'onUpgradeCardClick', card }); },
     onEventCardClick: (card) => { calls.push({ seam: 'onEventCardClick', card }); },
     onStaffCardClick: (card) => { calls.push({ seam: 'onStaffCardClick', card }); },
+    pendingHandIndex: null,
+    pendingHandJustMoved: false,
+    uiPhase: 'market',
+    justMovedHandCardId: null,
+    onSlotClick: (slotIndex) => { calls.push({ seam: 'onSlotClick', slotIndex }); },
+    applyHandUpgradeToSlot: (handIndex, slotIndex) => {
+      calls.push({ seam: 'applyHandUpgradeToSlot', handIndex, slotIndex });
+    },
+    onPlayHeldEvent: (handIndex) => { calls.push({ seam: 'onPlayHeldEvent', handIndex }); },
+    onDiscardHandCard: (handIndex) => { calls.push({ seam: 'onDiscardHandCard', handIndex }); },
   };
   return { host, calls };
 }
@@ -654,5 +673,321 @@ describe('resolvePointerScreenPoint', () => {
   it('returns the pointer position when nothing is resolvable', () => {
     const state = baseState();
     expect(resolvePointerScreenPoint({ state }, { button: 2, x: 12, y: 34 })).toEqual({ x: 12, y: 34 });
+  });
+});
+
+// ── Hand action model (MS-0MX5AGIOF0060C0G, AC1–AC4, AC7) ────
+
+/** A state with the given hand, a live action budget and a full purse. */
+function handState(cards: any[]): ReturnType<typeof baseState> {
+  const state = baseState();
+  state.hand = cards;
+  state.resourceBank.coins = 9999;
+  state.actionsRemaining = 5;
+  return state;
+}
+
+/** Build the business a given upgrade targets, at the required level. */
+function makeBusinessForUpgrade(id: string, upgrade: UpgradeCard): BusinessCard {
+  const tpl = getBusinessTemplates().find((t) => t.name === upgrade.targetBusiness);
+  if (!tpl) throw new Error(`No business template named ${upgrade.targetBusiness}`);
+  return {
+    ...tpl,
+    id,
+    family: 'business',
+    level: upgrade.requiredLevel ?? 0,
+    incomeBonus: 0,
+    synergyRangeBonus: 0,
+    reputationBonus: 0,
+    appliedUpgrades: [],
+  } as BusinessCard;
+}
+
+/** The action kinds, in model order. */
+function kinds(actions: readonly { kind?: string }[]): string[] {
+  return actions.map((a) => a.kind as string);
+}
+
+describe('hand action model (AC1–AC4, AC7)', () => {
+  it('business: one Place at Slot per legal empty slot, 1-based label / 0-based id, plus Discard', () => {
+    const biz = makeBusiness('ctx-hand-place');
+    const state = handState([biz]);
+    // Occupy one slot so it must be omitted from the enumerated placements.
+    state.streetGrid[0] = makeBusiness('ctx-hand-place-occupied');
+
+    const actions = handActions({ surface: 'hand', index: 0 }, state);
+    const places = actions.filter(
+      (a): a is HandContextMenuAction => a.kind === 'place',
+    );
+    const expectedSlots: number[] = [];
+    for (let slotIndex = 0; slotIndex < state.streetGrid.length; slotIndex += 1) {
+      if (canPlaceFromHand(state, 0, slotIndex).legal) expectedSlots.push(slotIndex);
+    }
+    expect(expectedSlots.length).toBeGreaterThan(0);
+    expect(places.map((a) => a.slotIndex)).toEqual(expectedSlots);
+    // The occupied slot is omitted, never offered disabled.
+    expect(places.some((a) => a.slotIndex === 0)).toBe(false);
+    for (const place of places) {
+      expect(place.id).toBe(`${HAND_PLACE_ACTION_PREFIX}-0-${place.slotIndex}`);
+      expect(place.label).toBe(`Place at Slot ${(place.slotIndex as number) + 1}`);
+      expect(place.handIndex).toBe(0);
+      expect(place.cardId).toBe(biz.id);
+      expect(place.surface).toBe('hand');
+      expect(place.enabled).not.toBe(false);
+      expect(isHandContextMenuAction(place)).toBe(true);
+    }
+    // Discard is always offered, and appends last.
+    const last = actions[actions.length - 1];
+    expect(last.id).toBe(`${HAND_DISCARD_ACTION_PREFIX}-0`);
+    expect(kinds(actions).filter((k) => k === 'discard')).toEqual(['discard']);
+  });
+
+  it('omits unaffordable placements (never disabled) but keeps Discard', () => {
+    const biz = makeBusiness('ctx-hand-place-poor'); // template cost is 300
+    const state = handState([biz]);
+    state.resourceBank.coins = 0;
+    const actions = handActions({ surface: 'hand', index: 0 }, state);
+    expect(actions.filter((a) => a.kind === 'place')).toEqual([]);
+    expect(kinds(actions)).toEqual(['discard']);
+  });
+
+  it('community-space cards also offer Place at Slot', () => {
+    const cs = makeCommunitySpace('ctx-hand-community');
+    const state = handState([cs]);
+    const places = handActions({ surface: 'hand', index: 0 }, state)
+      .filter((a) => a.kind === 'place');
+    expect(places.length).toBeGreaterThan(0);
+    expect(places.every((a) => a.id.startsWith(`${HAND_PLACE_ACTION_PREFIX}-0-`))).toBe(true);
+  });
+
+  it('upgrade: one Apply to <business> per legal target, ineligible targets omitted, plus Discard', () => {
+    const upgrade = makeUpgrade('ctx-hand-upgrade');
+    const target = makeBusinessForUpgrade('ctx-hand-upgrade-target', upgrade);
+    const different = makeBusiness('ctx-hand-upgrade-wrong', 1);
+    const state = handState([upgrade]);
+    state.streetGrid[2] = target;
+    state.streetGrid[4] = different;
+
+    const actions = handActions({ surface: 'hand', index: 0 }, state);
+    const applies = actions.filter(
+      (a): a is HandContextMenuAction => a.kind === 'apply',
+    );
+    expect(applies.map((a) => a.slotIndex)).toEqual([2]);
+    const [apply] = applies;
+    expect(apply.id).toBe(`${HAND_APPLY_ACTION_PREFIX}-0-2`);
+    expect(apply.label).toBe(`Apply to ${target.name}`);
+    expect(apply.handIndex).toBe(0);
+    expect(apply.cardId).toBe(upgrade.id);
+    expect(apply.surface).toBe('hand');
+    expect(applies.some((a) => a.slotIndex === 4)).toBe(false);
+    expect(actions[actions.length - 1].id).toBe(`${HAND_DISCARD_ACTION_PREFIX}-0`);
+  });
+
+  it('upgrade with no legal target still offers Discard (menu never actions-empty)', () => {
+    const state = handState([makeUpgrade('ctx-hand-upgrade-alone')]);
+    const actions = handActions({ surface: 'hand', index: 0 }, state);
+    expect(kinds(actions)).toEqual(['discard']);
+  });
+
+  it('Investment event offers Play (gated) and Discard', () => {
+    const event = makeEvent('ctx-hand-investment');
+    expect(event.trigger).toBe('Investment');
+    const state = handState([event]);
+    const actions = handActions({ surface: 'hand', index: 0 }, state);
+    expect(kinds(actions)).toEqual(['play', 'discard']);
+    const play = actions[0] as HandContextMenuAction;
+    expect(play.id).toBe(`${HAND_PLAY_ACTION_PREFIX}-0`);
+    expect(play.label).toBe('Play');
+    expect(play.handIndex).toBe(0);
+    expect(play.cardId).toBe(event.id);
+    expect(play.surface).toBe('hand');
+  });
+
+  it('omits Play when the event play is illegal but keeps Discard', () => {
+    const event = makeEvent('ctx-hand-investment-blocked');
+    const state = handState([event]);
+    state.actionsRemaining = 0; // held from a prior week: play costs one action
+    expect(handActions({ surface: 'hand', index: 0 }, state).map((a) => a.kind))
+      .toEqual(['discard']);
+  });
+
+  it('Incident event offers Discard only', () => {
+    const incident = makeIncidentEvent('ctx-hand-incident');
+    expect(incident.trigger).toBe('Incident');
+    const state = handState([incident]);
+    const actions = handActions({ surface: 'hand', index: 0 }, state);
+    expect(kinds(actions)).toEqual(['discard']);
+    expect(actions[0].id).toBe(`${HAND_DISCARD_ACTION_PREFIX}-0`);
+  });
+
+  it('every hand card offers Discard, even with no legal target', () => {
+    const state = handState([
+      makeBusiness('ctx-hand-discard-biz'),
+      makeUpgrade('ctx-hand-discard-up'),
+      makeIncidentEvent('ctx-hand-discard-inc'),
+    ]);
+    for (let index = 0; index < state.hand.length; index += 1) {
+      expect(
+        handActions({ surface: 'hand', index }, state).some((a) => a.kind === 'discard'),
+        `hand index ${index}`,
+      ).toBe(true);
+    }
+  });
+
+  it('an empty or shifted hand index yields no actions', () => {
+    const state = handState([]);
+    expect(handActions({ surface: 'hand', index: 0 }, state)).toEqual([]);
+    state.hand = [makeBusiness('ctx-hand-shifted')];
+    expect(handActions({ surface: 'hand', index: 3 }, state)).toEqual([]);
+  });
+
+  it('non-hand targets expose no hand actions', () => {
+    const state = handState([makeBusiness('ctx-hand-surface')]);
+    state.market.cards = [makeBusiness('ctx-hand-surface-market')];
+    state.streetGrid[0] = makeBusiness('ctx-hand-surface-street');
+    expect(handActions({ surface: 'market', slotIndex: 0 }, state)).toEqual([]);
+    expect(handActions({ surface: 'street', slotIndex: 0 }, state)).toEqual([]);
+  });
+
+  it('buildCardContextMenu appends hand actions after the detail lines', () => {
+    const biz = makeBusiness('ctx-hand-menu');
+    const state = handState([biz]);
+    const menu = buildCardContextMenu({ surface: 'hand', index: 0 }, state);
+    expect(menu.detailLines.length).toBeGreaterThan(0);
+    expect(menu.actions.some((a) => a.kind === 'place')).toBe(true);
+    expect(menu.actions[menu.actions.length - 1].id).toBe(`${HAND_DISCARD_ACTION_PREFIX}-0`);
+  });
+});
+
+// ── Hand action dispatch translation (AC5) ──────────────────
+
+describe('hand action dispatch translation (AC5)', () => {
+  it('Place at Slot arms the pending placement then calls onSlotClick', () => {
+    const biz = makeBusiness('ctx-hand-dispatch-place');
+    const state = handState([biz]);
+    const target: ContextMenuTarget = { surface: 'hand', index: 0 };
+    const action = handActions(target, state).find(
+      (a): a is HandContextMenuAction => a.kind === 'place' && a.slotIndex === 1,
+    );
+    expect(action).toBeTruthy();
+    const { host, calls } = dispatchHost(state);
+
+    expect(dispatchContextMenuAction(action as HandContextMenuAction, target, host))
+      .toBe('onSlotClick');
+    expect(host.pendingHandIndex).toBe(0);
+    expect(host.pendingHandJustMoved).toBe(false);
+    expect(host.uiPhase).toBe('placing-from-hand');
+    expect(calls).toEqual([{ seam: 'onSlotClick', slotIndex: 1 }]);
+  });
+
+  it('Place at Slot flags a same-week composite as pendingHandJustMoved', () => {
+    const biz = makeBusiness('ctx-hand-dispatch-same-week');
+    const state = handState([biz]);
+    const target: ContextMenuTarget = { surface: 'hand', index: 0 };
+    const action = handActions(target, state).find(
+      (a): a is HandContextMenuAction => a.kind === 'place' && a.slotIndex === 0,
+    );
+    expect(action).toBeTruthy();
+    const { host } = dispatchHost(state);
+    host.justMovedHandCardId = biz.id;
+    dispatchContextMenuAction(action as HandContextMenuAction, target, host);
+    expect(host.pendingHandIndex).toBe(0);
+    expect(host.pendingHandJustMoved).toBe(true);
+  });
+
+  it('Apply to <business> calls applyHandUpgradeToSlot', () => {
+    const upgrade = makeUpgrade('ctx-hand-dispatch-upgrade');
+    const state = handState([upgrade]);
+    state.streetGrid[2] = makeBusinessForUpgrade('ctx-hand-dispatch-upgrade-target', upgrade);
+    const target: ContextMenuTarget = { surface: 'hand', index: 0 };
+    const action = handActions(target, state).find(
+      (a): a is HandContextMenuAction => a.kind === 'apply',
+    );
+    expect(action).toBeTruthy();
+    const { host, calls } = dispatchHost(state);
+    expect(dispatchContextMenuAction(action as HandContextMenuAction, target, host))
+      .toBe('applyHandUpgradeToSlot');
+    expect(calls).toEqual([{ seam: 'applyHandUpgradeToSlot', handIndex: 0, slotIndex: 2 }]);
+  });
+
+  it('Play calls onPlayHeldEvent', () => {
+    const event = makeEvent('ctx-hand-dispatch-event');
+    const state = handState([event]);
+    const target: ContextMenuTarget = { surface: 'hand', index: 0 };
+    const action = handActions(target, state).find(
+      (a): a is HandContextMenuAction => a.kind === 'play',
+    );
+    expect(action).toBeTruthy();
+    const { host, calls } = dispatchHost(state);
+    expect(dispatchContextMenuAction(action as HandContextMenuAction, target, host))
+      .toBe('onPlayHeldEvent');
+    expect(calls).toEqual([{ seam: 'onPlayHeldEvent', handIndex: 0 }]);
+  });
+
+  it('Discard calls onDiscardHandCard', () => {
+    const biz = makeBusiness('ctx-hand-dispatch-discard');
+    const state = handState([biz]);
+    const target: ContextMenuTarget = { surface: 'hand', index: 0 };
+    const action = handActions(target, state).find(
+      (a): a is HandContextMenuAction => a.kind === 'discard',
+    );
+    expect(action).toBeTruthy();
+    const { host, calls } = dispatchHost(state);
+    expect(dispatchContextMenuAction(action as HandContextMenuAction, target, host))
+      .toBe('onDiscardHandCard');
+    expect(calls).toEqual([{ seam: 'onDiscardHandCard', handIndex: 0 }]);
+  });
+
+  it('returns null for a foreign id and calls no seam', () => {
+    const state = handState([makeBusiness('ctx-hand-dispatch-foreign')]);
+    const { host, calls } = dispatchHost(state);
+    expect(dispatchContextMenuAction(
+      { id: 'some-other-action', label: 'Nope' },
+      { surface: 'hand', index: 0 },
+      host,
+    )).toBeNull();
+    expect(calls).toEqual([]);
+  });
+
+  it('returns null when the target surface, index or card disagrees', () => {
+    const biz = makeBusiness('ctx-hand-dispatch-mismatch');
+    const other = makeBusiness('ctx-hand-dispatch-mismatch-2', 1);
+    const state = handState([biz, other]);
+    const target: ContextMenuTarget = { surface: 'hand', index: 0 };
+    const action = handActions(target, state).find(
+      (a): a is HandContextMenuAction => a.kind === 'discard',
+    ) as HandContextMenuAction;
+    const { host, calls } = dispatchHost(state);
+
+    // Surface mismatch.
+    expect(dispatchContextMenuAction(action, { surface: 'market', slotIndex: 0 }, host)).toBeNull();
+    // Target index mismatch.
+    expect(dispatchContextMenuAction(action, { surface: 'hand', index: 1 }, host)).toBeNull();
+    // The card left the hand and a different card occupies the index.
+    state.hand = [other];
+    expect(dispatchContextMenuAction(action, target, host)).toBeNull();
+    expect(calls).toEqual([]);
+  });
+
+  it('returns null when the hand shifted so the target index holds a different card', () => {
+    const first = makeBusiness('ctx-hand-dispatch-first');
+    const second = makeBusiness('ctx-hand-dispatch-second', 1);
+    const state = handState([first, second]);
+    const target: ContextMenuTarget = { surface: 'hand', index: 0 };
+    const action = handActions(target, state).find(
+      (a): a is HandContextMenuAction => a.kind === 'discard',
+    ) as HandContextMenuAction;
+    const { host, calls } = dispatchHost(state);
+
+    state.hand = [second, first];
+    expect(dispatchContextMenuAction(action, target, host)).toBeNull();
+    expect(calls).toEqual([]);
+  });
+
+  it('classifies hand descriptors through the shared predicate', () => {
+    const state = handState([makeBusiness('ctx-hand-dispatch-predicate')]);
+    const action = handActions({ surface: 'hand', index: 0 }, state)[0];
+    expect(isHandContextMenuAction(action)).toBe(true);
+    expect(isMarketContextMenuAction(action)).toBe(false);
   });
 });
