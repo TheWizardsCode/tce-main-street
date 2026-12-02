@@ -68,7 +68,7 @@ describe('the repository config', () => {
     );
   });
 
-  it('keeps the three-command full suite and all fifteen named groups', () => {
+  it('keeps the four-command full suite and all fifteen named groups', () => {
     const config = readConfig();
 
     expect(structuralProblems(config)).toEqual([]);
@@ -180,7 +180,7 @@ describe('structuralProblems', () => {
     });
 
     expect(problems).toHaveLength(1);
-    expect(problems[0]).toContain('three-command full suite');
+    expect(problems[0]).toContain('four-command full suite');
   });
 
   it('reports a partial suite even when the command count is unchanged', () => {
@@ -189,7 +189,7 @@ describe('structuralProblems', () => {
       suiteCommands: ['npm --silent test', 'npx vitest run --project unit', 'true'],
     });
 
-    expect(problems[0]).toContain('three-command full suite');
+    expect(problems[0]).toContain('four-command full suite');
     expect(problems[0]).toContain('MainStreetScene.browser.test.ts');
   });
 
@@ -227,5 +227,17 @@ describe('structuralProblems', () => {
 
     expect(problems).toHaveLength(1);
     expect(problems[0]).toContain('groups must stay an object');
+  });
+
+  it('reports a dropped fourth command', () => {
+    const config = baseConfig();
+    const problems = structuralProblems({
+      ...config,
+      suiteCommands: (config.suiteCommands as string[]).slice(0, 3),
+    });
+
+    expect(problems).toHaveLength(1);
+    expect(problems[0]).toContain('four-command full suite');
+    expect(problems[0]).toContain('MainStreetContextMenu.browser.test.ts');
   });
 });

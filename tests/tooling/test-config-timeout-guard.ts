@@ -41,13 +41,14 @@ export const MINIMUM_TIMEOUT_PER_COMMAND_SECONDS = 3600;
 
 /**
  * The full suite this repo declares, pinned so a config edit cannot quietly
- * shrink it: three commands covering the Node unit/unit-cli suites plus the
- * two browser entry points.
+ * shrink it: four commands covering the Node unit/unit-cli suites plus the
+ * three browser entry points.
  */
 export const EXPECTED_SUITE_COMMANDS = [
   'npm --silent test',
   'npx vitest run --project browser tests/main-street/MainStreetScene.browser.test.ts',
   'npx vitest run --project browser tests/e2e/main-street-no-console-errors.browser.test.ts',
+  'npx vitest run --project browser tests/main-street/MainStreetContextMenu.browser.test.ts',
 ] as const;
 
 /**
@@ -155,7 +156,7 @@ export function evaluateTimeoutPerCommand(config: TestConfigLike): Verdict {
 
 /**
  * Assert the config's structural invariants survive an edit to
- * `timeoutPerCommand`: the three-command full suite and all fifteen named groups.
+ * `timeoutPerCommand`: the four-command full suite and all fifteen named groups.
  *
  * Returns an empty list when everything is present, otherwise one message per
  * problem found.
@@ -168,7 +169,7 @@ export function structuralProblems(config: TestConfigLike): string[] {
     : null;
   if (suiteCommands === null) {
     problems.push(
-      `suiteCommands must stay a list of the three full-suite commands ` +
+      `suiteCommands must stay a list of the four full-suite commands ` +
         `(${EXPECTED_SUITE_COMMANDS.join(' | ')}).`,
     );
   } else if (
@@ -176,7 +177,7 @@ export function structuralProblems(config: TestConfigLike): string[] {
     EXPECTED_SUITE_COMMANDS.some((expected, index) => suiteCommands[index] !== expected)
   ) {
     problems.push(
-      `suiteCommands must stay the three-command full suite ` +
+      `suiteCommands must stay the four-command full suite ` +
         `(${EXPECTED_SUITE_COMMANDS.join(' | ')}), got ` +
         `${JSON.stringify(suiteCommands)}.`,
     );
