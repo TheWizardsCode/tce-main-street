@@ -4,16 +4,16 @@
 
 This document captures the current implementation-level guidance for Main Street UI feedback polish in Milestone 4.
 
-## Right-click / context menu (MS-0MX5AGGUI0080HVB)
+## Right-click / context menu (MS-0MX5AGGUI0080HVB, MS-0MX5AGHG7002E19K)
 
 Right-click is a **secondary** input and never behaves like a left-click. Every
 card gesture is gated through the shared `isPrimaryButton()` predicate in
 `src/MainStreetContextMenu.ts`, so a right press/release never takes a market
 card to hand, hires staff, opens the street **Manage Card** dialog,
 places/applies a hand card, discards, starts a drag (no pickup veto, ghost or
-drop) or opens the Company Roster, and never changes a selection. This slice is
-the isolation foundation; the menu content itself arrives in the following
-slices.
+drop) or opens the Company Roster, and never changes a selection. The
+`MS-0MX5AGGUI0080HVB` slice is the isolation foundation; the menu content is
+built by the slices below it.
 
 - **Primary-only handlers.** Market row cards (draggable and click-only), hand
   business/upgrade/event cards and their drag-threshold `pointerup` clicks,
@@ -30,6 +30,42 @@ slices.
   create/resume cannot stack listeners), `dismiss()`ed from `refreshAll()` and
   destroyed on scene `SHUTDOWN`. A scene restart therefore leaves no leaked DOM
   listener and no leaked suppression.
+
+### Details-only card menu (MS-0MX5AGHG7002E19K)
+
+A right-click anywhere on a visible card face opens the shared engine menu at
+the cursor. This slice paints **details only** — the tooltip lines and no
+action buttons; the action slices append entries to the same model.
+
+- **One detail source per surface.**
+  `buildCardContextMenu(target, state)` in `src/MainStreetContextMenu.ts` is
+  renderer-free (no Phaser import) and returns
+  `{ detailLines, actions }`. `detailLines` come from the *same* composition
+  source the hover tooltip uses, so the menu can never disagree with the hover:
+  market row → `buildCardTooltipInfo(..., { includeEventDetail: true })`; hand
+  and Staff Applicant → `buildCardTooltipInfo(...)`; street →
+  `buildStreetBusinessTooltipInfo(state, slotIndex)` (extracted from
+  `drawBusinessSlot()`, which now calls it for its hover too); Staff Pile →
+  `buildStaffPileTooltip(state)` (the pile still has one aggregate hit area, so
+  its menu describes the pile until the per-member slice lands). The face-down
+  Incident deck has no hit area or tooltip yet and is wired by its own slice.
+- **Event-time targeting.** The target is a `ContextMenuTarget` union of live
+  indices (`market` slot, `street` slot, `hand` index, `applicant`,
+  `staff-pile` member, `incident-deck`), resolved from state at press time and
+  carried on the request — never captured at paint time, so a repaint or a
+  market/hand shift cannot make the menu act on the wrong card.
+- **Dismissal contract.** The menu closes without changing state on **Escape**,
+  an outside left **or** right click, `window` blur / document
+  `visibilitychange`, a board repaint (`refreshAll()` calls `dismiss()`) and the
+  target card leaving play. A dismissal is presentation-only: no undo step and
+  no transcript entry.
+- **Viewport clamping.** The engine's `computeContextMenuPosition` flips and
+  clamps the menu so it always stays fully inside the viewport.
+- **Where the wiring lives.** One secondary-button handler per card hit area
+  (`MainStreetRendererMarket`, `MainStreetRendererStreet`,
+  `MainStreetRendererHud`, `MainStreetRendererStaffPile`) calls
+  `showCardContextMenuAt(scene, pointer, target)`, which forwards
+  `{ content, screenX, screenY, target }` to the scene's controller.
 
 ## ToneForge runtime audio (opt-in + fallback)
 

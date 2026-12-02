@@ -15,9 +15,10 @@ import { computeSynergyPairs } from '../MainStreetAdjacency';
 import { getSlotOwnerId, resolveSeatColour } from '../MainStreetAdjacencyOwner';
 import type { BusinessCard, CommunitySpaceCard, StaffCard } from '../MainStreetCards';
 import { synergyColor } from '../MainStreetCards';
-import { buildCardTooltipInfo, buildSynergyLinkTooltipInfo, formatDuplicatePenaltyLine, formatEffectiveIncomeLine, formatEffectiveReputationLine, formatEmployedStaffSummary, formatSoldCardTooltip, formatSynergyRate } from '../MainStreetFormatting';
-import { duplicateIncomeFactor, computeEffectiveCardValues } from '../MainStreetAdjacencyScoring';
-import { isPrimaryButton } from '../MainStreetContextMenu';
+import { buildCardTooltipInfo, buildSynergyLinkTooltipInfo } from '../MainStreetFormatting';
+import { computeEffectiveCardValues } from '../MainStreetAdjacencyScoring';
+import { isPrimaryButton, isSecondaryButton, showCardContextMenuAt } from '../MainStreetContextMenu';
+import { buildStreetBusinessTooltipInfo } from './MainStreetHudTooltips';
 import type { MapSlotNode, RoadBand } from '../MainStreetMapView';
 import { MAX_ZOOM_LEVEL, MIN_ZOOM_LEVEL, containerTransform, mapRoadBands, streetViewportRect, visibleMapSlots, zoomScale } from '../MainStreetMapView';
 import { BOX_RADIUS, BOX_STROKE, HAND_PANEL_DEPTH, HAND_PANEL_NAME, HAND_PANEL_PAD, HAND_SLOT_PITCH_PAD, LOG_FILTER_BTN_GAP, LOG_FILTER_BTN_H, LOG_FILTER_ROW_H, LOG_FILTER_ROW_PAD_X, LOG_TITLE_H, PANEL_FILL, PANEL_FILL_ALPHA, PANEL_STROKE_ALPHA, ROAD_COLOUR, ROAD_DASH_LENGTH, ROAD_DASH_PERIOD, ROAD_MARKING_COLOUR, ROAD_MARKING_WIDTH, ZOOM_ANIMATION_MS } from './MainStreetConstants';
@@ -131,6 +132,13 @@ export function createContainers(renderer: MainStreetRendererContext): void {
               s.tooltipManager?.show(info, container.x, container.y);
             });
             hover.on('pointerout', () => s.tooltipManager?.hide());
+            // Right-click opens the details-only context menu for this hand
+            // card (MS-0MX5AGHG7002E19K). Kept outside the phase gate so the
+            // menu is available whenever the card face is interactive.
+            hover.on('pointerdown', (pointer: Phaser.Input.Pointer) => {
+              if (!isSecondaryButton(pointer)) return;
+              showCardContextMenuAt(s, pointer, { surface: 'hand', index: cardIndex });
+            });
             if (s.uiPhase === 'market' || s.uiPhase === 'event-selected') {
               // Select-then-act (CG-0MUEQ1BF000770B3): clicking a held event
               // selects it and offers [Play] / [Discard] in the action bar,
@@ -181,6 +189,10 @@ export function createContainers(renderer: MainStreetRendererContext): void {
                 s.tooltipManager?.show(info, container.x, container.y);
               });
               container.on('pointerout', () => s.tooltipManager?.hide());
+              container.on('pointerdown', (pointer: Phaser.Input.Pointer) => {
+                if (!isSecondaryButton(pointer)) return;
+                showCardContextMenuAt(s, pointer, { surface: 'hand', index: cardIndex });
+              });
             } else {
               const hover = s.add.rectangle(0, 0, handCardW, handCardH, 0x000000, 0.001);
               hover.setInteractive({ useHandCursor: true });
@@ -190,6 +202,10 @@ export function createContainers(renderer: MainStreetRendererContext): void {
               });
               hover.on('pointerout', () => s.tooltipManager?.hide());
               hover.on('pointerdown', (pointer: Phaser.Input.Pointer) => {
+                if (isSecondaryButton(pointer)) {
+                  showCardContextMenuAt(s, pointer, { surface: 'hand', index: cardIndex });
+                  return;
+                }
                 if (!isPrimaryButton(pointer)) return;
                 s.onHandUpgradeCardClick(cardIndex);
               });
@@ -241,6 +257,10 @@ export function createContainers(renderer: MainStreetRendererContext): void {
                 s.tooltipManager?.show(info, container.x, container.y);
               });
               container.on('pointerout', () => s.tooltipManager?.hide());
+              container.on('pointerdown', (pointer: Phaser.Input.Pointer) => {
+                if (!isSecondaryButton(pointer)) return;
+                showCardContextMenuAt(s, pointer, { surface: 'hand', index: cardIndex });
+              });
             } else {
               // Single interactive rectangle (mirrors the event card path):
               // hover shows the full card tooltip, click-to-place starts the
@@ -254,6 +274,10 @@ export function createContainers(renderer: MainStreetRendererContext): void {
               });
               hover.on('pointerout', () => s.tooltipManager?.hide());
               hover.on('pointerdown', (pointer: Phaser.Input.Pointer) => {
+                if (isSecondaryButton(pointer)) {
+                  showCardContextMenuAt(s, pointer, { surface: 'hand', index: cardIndex });
+                  return;
+                }
                 if (!isPrimaryButton(pointer)) return;
                 s.onHandBusinessCardClick(cardIndex);
               });
@@ -1138,45 +1162,23 @@ export function drawBusinessSlot(renderer: MainStreetRendererContext, x: number,
       // Named so tests (and QA) can address the slot's interactive zone.
       tooltipZone.setName(`ms-business-slot-zone-${_index}`);
       tooltipZone.on('pointerover', () => {
-        if (isSold) {
-          const info = formatSoldCardTooltip(biz);
-          s.tooltipManager?.show(info, tooltipZone.x, tooltipZone.y);
-          return;
-        }
-        const isCommunitySpace = (biz as any).family === 'community-space';
-        const label = isCommunitySpace ? 'Community Space' : 'Business';
-        // Effective (engine-credited) income/reputation for THIS slot, with the
-        // base + modifier breakdown, so the hover can never contradict the
-        // card face or the credited amount (MS-0MW6H9A47001B1QT).
-        const effectiveValues = computeEffectiveCardValues(s.state, biz, _index);
-        const incomeLine = formatEffectiveIncomeLine(effectiveValues.income);
-        const repInfo = effectiveValues.reputation.total !== 0
-          ? `\n${formatEffectiveReputationLine(effectiveValues.reputation)}`
-          : '';
-        const synergyRate = formatSynergyRate(biz, s.state.config);
-        const synergyInfo = synergyRate !== null ? `\nSynergy bonus: ${synergyRate} of base income per adjacent matching business` : '';
-        // Duplicate-business (market-saturation) penalty (MS-0MW0UH143003PQAG):
-        // when the same base type stands more than once on this street, the
-        // card earns a reduced share — show the share and the counting rule so
-        // the reduced income never reads as a bug. Null (no line) on a lone card.
-        const gridDims = s.state.streetGridCols && s.state.streetGridRows
-          ? { cols: s.state.streetGridCols, rows: s.state.streetGridRows }
-          : undefined;
-        const duplicateLine = formatDuplicatePenaltyLine(
-          duplicateIncomeFactor(s.state.streetGrid, _index, s.state.soldSlots ?? [], gridDims),
-        );
-        const duplicateInfo = duplicateLine !== null ? `\n${duplicateLine}` : '';
-        // Employed-staff enumeration appended to the business's own info
-        // (CG-0MU3BTTCH001E7ZD AC2/AC3); null when none employed (AC5).
-        const staffSummary = formatEmployedStaffSummary(
-          (biz as { employedStaff?: StaffCard[] }).employedStaff ?? [],
-          { freeRerollUsedThisTurn: s.state.investorFreeRerollUsedThisTurn },
-        ) ?? '';
-        const info = `${label}: ${biz.name}\n${incomeLine}${duplicateInfo}${repInfo}\nSynergy: ${biz.synergyTypes.join('/')}${synergyInfo}\nLevel: ${biz.level}\nClick to manage: sell (free) or close (1 action)${staffSummary}`;
+        // One composition source for the hover and the context menu
+        // (MS-0MX5AGHG7002E19K): the menu's detail lines can never drift from
+        // what the hover shows for this exact slot.
+        const info = buildStreetBusinessTooltipInfo(s.state, _index);
+        if (info === null) return;
         s.tooltipManager?.show(info, tooltipZone.x, tooltipZone.y);
       });
       tooltipZone.on('pointerout', () => {
         s.tooltipManager?.hide();
+      });
+
+      // Right-click context menu (MS-0MX5AGHG7002E19K): details-only on every
+      // street card face (owned, opponent-owned and sold). The target is the
+      // slot index, resolved from live state when the menu is built.
+      tooltipZone.on('pointerdown', (pointer: Phaser.Input.Pointer) => {
+        if (!isSecondaryButton(pointer)) return;
+        showCardContextMenuAt(s, pointer, { surface: 'street', slotIndex: _index });
       });
 
       // Click handler for selling (only in MarketPhase, for non-sold cards)

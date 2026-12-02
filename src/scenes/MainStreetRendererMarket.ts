@@ -23,7 +23,7 @@ import type { MainStreetRendererContext } from './MainStreetRendererContext';
 import { buildUpgradeOverlaySpec } from './UpgradeOverlaySpec';
 import type { UpgradeOverlaySpec } from './UpgradeOverlaySpec';
 import { computeEffectiveCardValues } from '../MainStreetAdjacencyScoring';
-import { isPrimaryButton } from '../MainStreetContextMenu';
+import { isPrimaryButton, isSecondaryButton, showCardContextMenuAt } from '../MainStreetContextMenu';
 import { createActionButton } from '@ui/Renderer';
 import Phaser from 'phaser';
 
@@ -264,7 +264,7 @@ export function drawMarketCard(renderer: MainStreetRendererContext,
     card: BusinessCard | CommunitySpaceCard | EventCard | UpgradeCard | StaffCard,
     onClick: (card: BusinessCard | CommunitySpaceCard | EventCard | UpgradeCard | StaffCard) => void,
     _rowKey: string,
-    _slotIndex: number,
+    slotIndex: number,
   ): Phaser.GameObjects.Container {
 
     const s = renderer.scene;
@@ -478,6 +478,12 @@ export function drawMarketCard(renderer: MainStreetRendererContext,
           selection.setHovered(false);
           s.tooltipManager?.hide();
         });
+        // Right-click opens the details-only context menu for this market card
+        // (MS-0MX5AGHG7002E19K); the target is the live market slot index.
+        container.on('pointerdown', (pointer: Phaser.Input.Pointer) => {
+          if (!isSecondaryButton(pointer)) return;
+          showCardContextMenuAt(s, pointer, { surface: 'market', slotIndex });
+        });
         s.marketSelectionManager.registerTarget(container);
       } else {
         // ── Click-only card (event) ────────────────
@@ -486,7 +492,12 @@ export function drawMarketCard(renderer: MainStreetRendererContext,
         const hitArea = s.add.rectangle(0, 0, marketCardW, marketCardH, 0x000000, 0.001);
         hitArea.setInteractive({ useHandCursor: true });
         hitArea.on('pointerdown', (pointer: Phaser.Input.Pointer) => {
-          // Secondary input is inert: a right press never selects or buys.
+          // A right press opens the details-only context menu instead
+          // (MS-0MX5AGHG7002E19K); it never selects or buys.
+          if (isSecondaryButton(pointer)) {
+            showCardContextMenuAt(s, pointer, { surface: 'market', slotIndex });
+            return;
+          }
           if (!isPrimaryButton(pointer)) return;
           // Re-clicking the already-selected card deselects it and suppresses
           // the action (toggle-off, MS-0MV767QTO008JUDJ).
@@ -543,6 +554,10 @@ export function drawMarketCard(renderer: MainStreetRendererContext,
           s.tooltipManager?.show(info, container.x, container.y);
         });
         hover.on('pointerout', () => s.tooltipManager?.hide());
+        hover.on('pointerdown', (pointer: Phaser.Input.Pointer) => {
+          if (!isSecondaryButton(pointer)) return;
+          showCardContextMenuAt(s, pointer, { surface: 'market', slotIndex });
+        });
         container.add(hover);
       }
     }

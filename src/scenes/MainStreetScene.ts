@@ -26,7 +26,8 @@ import { MainStreetPedestrians } from './MainStreetPedestrians';
 import { MainStreetLifecycleManager } from './MainStreetLifecycleManager';
 import { MainStreetTutorialHints } from './MainStreetTutorialHints';
 import type { ContainerClip } from '@ui/ContainerClip';
-import { ContextMenuSceneController } from '../MainStreetContextMenu';
+import { ContextMenuSceneController } from '@ui';
+import type { ContextMenuTarget } from '../MainStreetContextMenu';
 import {
   type SceneLayout,
   STREET_ROWS,
@@ -109,11 +110,13 @@ export class MainStreetScene extends CardGameScene {
   }
   public tooltipManager?: TooltipManager;
   /**
-   * Right-click isolation owner (MS-0MX5AGGUI0080HVB): canvas-scoped native
-   * context-menu suppression, released on scene shutdown. The menu model
-   * lands in the following slice.
+   * Right-click context menu owner (MS-0MX5AGGUI0080HVB + MS-0MX5AGHG7002E19K):
+   * canvas-scoped native-menu suppression, the DOM overlay view, dismissal
+   * bookkeeping and the event-time request retention. Created next to the
+   * tooltip manager, `dismiss()`ed from every `refreshAll` and destroyed on
+   * scene shutdown.
    */
-  public contextMenuController?: ContextMenuSceneController;
+  public contextMenuController?: ContextMenuSceneController<ContextMenuTarget>;
   public msRenderer!: MainStreetRenderer;
   public msAnimator!: MainStreetAnimator;
   public msTurnController!: MainStreetTurnController;

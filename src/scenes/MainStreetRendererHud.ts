@@ -33,7 +33,7 @@ import Phaser from 'phaser';
 import { mainStreetAnchorPoint } from './MainStreetLayoutAdapter';
 import { canHumanSeatAct } from './MainStreetTurnControllerCompetitive';
 import { renderCompetitiveScoreboard } from './MainStreetRendererCompetitiveHud';
-import { isPrimaryButton } from '../MainStreetContextMenu';
+import { isPrimaryButton, isSecondaryButton, showCardContextMenuAt } from '../MainStreetContextMenu';
 
 // Re-export for test imports
 export { buildUpgradeOverlaySpec, type UpgradeOverlaySpec };
@@ -1041,6 +1041,12 @@ export function refreshApplicant(renderer: MainStreetRendererContext): boolean {
         s.tooltipManager?.show(info, container.x, container.y);
       });
       hover.on('pointerout', () => s.tooltipManager?.hide());
+      // Right-click opens the details-only context menu for the applicant
+      // card (MS-0MX5AGHG7002E19K).
+      hover.on('pointerdown', (pointer: Phaser.Input.Pointer) => {
+        if (!isSecondaryButton(pointer)) return;
+        showCardContextMenuAt(s, pointer, { surface: 'applicant' });
+      });
       hover.setDepth(12);
       container.add(hover);
     }

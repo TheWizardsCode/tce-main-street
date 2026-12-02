@@ -1,28 +1,42 @@
 /**
- * Main Street: right-button isolation and canvas-scoped native-menu
- * suppression (MS-0MX5AGGUI0080HVB).
+ * Main Street: card context-menu model and shared input predicates
+ * (MS-0MX5GGUI0080HVB foundation + MS-0MX5AGHG7002E19K details-only slice).
  *
- * ## Contract
+ * ## Two halves
  *
- * - **Primary button only.** Every card gesture is gated by
- *   {@link isPrimaryButton}: a secondary (right) press must never take a
- *   market card to hand, hire staff, open the street Manage Card dialog,
- *   place/apply a hand card, discard, drag, or open the Company Roster. The
- *   predicate is shared so "primary" can never drift between surfaces.
- * - **Canvas-scoped suppression.** {@link suppressCanvasContextMenu} adds a
- *   `contextmenu` listener to the game canvas only. A `contextmenu` event
- *   raised on `window`/`document` outside the canvas is left untouched, so
- *   the rest of the page keeps its normal browser menu.
- * - **Lifecycle.** {@link ContextMenuSceneController} owns the suppression for
- *   a scene: `attach()` is idempotent, `destroy()` releases it, and
- *   `dismiss()` closes any presented menu (the menu model lands in the
- *   following slice). The scene creates the controller next to its
- *   `tooltipManager`, attaches it to `game.canvas`, calls `dismiss()` from
- *   `refreshAll()`, and destroys it on scene shutdown — so a scene restart
- *   leaves neither a leaked DOM listener nor a leaked suppression.
+ * - **Right-button isolation (foundation slice).** {@link isPrimaryButton} /
+ *   {@link isSecondaryButton} gate every card gesture so a secondary (right)
+ *   press can never take a market card to hand, hire staff, open the street
+ *   Manage Card dialog, place/apply a hand card, discard, drag, or open the
+ *   Company Roster. The predicate is shared so "primary" can never drift
+ *   between surfaces. The native-menu suppression for the canvas and the
+ *   scene-lifecycle controller live in the shared engine
+ *   (`@ui/ContextMenu` → `ContextMenuSceneController`), installed next to the
+ *   scene's `tooltipManager` — see `MainStreetLifecycleManagerLifecycle`.
+ * - **The menu model (this slice).** {@link ContextMenuTarget} is the
+ *   event-time identity of the pressed card; {@link buildCardContextMenu}
+ *   turns one target plus the live state into the engine's
+ *   {@link ContextMenuViewContent} shape. This slice returns a **details-only**
+ *   menu (`actions: []`) — the action slices append entries to the same shape.
+ *
+ * The module is renderer-free: it imports no Phaser symbol and is
+ * unit-testable headlessly. It imports `@ui/ContextMenu` types only
+ * (`import type`), which are erased at compile time.
  *
  * @module MainStreetContextMenu
  */
+
+import type {
+  ContextMenuAction,
+  ContextMenuRequest,
+  ContextMenuViewContent,
+} from '@ui/ContextMenu';
+import type { MainStreetState } from './MainStreetState';
+import { buildCardTooltipInfo } from './MainStreetFormatting';
+import {
+  buildStaffPileTooltip,
+  buildStreetBusinessTooltipInfo,
+} from './scenes/MainStreetHudTooltips';
 
 /** Minimal pointer shape needed to classify a mouse/touch button. */
 export interface ButtonAwarePointer {
@@ -63,153 +77,190 @@ export function isSecondaryButton(pointer?: ButtonAwarePointer | null): boolean 
   return pointer.primaryDown === false;
 }
 
-/** Handle returned by {@link suppressCanvasContextMenu}. */
-export interface ContextMenuSuppressionHandle {
-  /** Remove this reference; the DOM listener is removed with the last one. */
-  release(): void;
-  /** True while the canvas still carries the native-menu suppression. */
-  readonly attached: boolean;
-}
+// ── Context menu model ───────────────────────────────────────
 
-/** Per-canvas suppression state, keyed by the live canvas element. */
-interface SuppressionEntry {
-  readonly handler: (event: Event) => void;
-  refs: number;
+/**
+ * The event-time identity of the card the player pressed.
+ *
+ * A target carries **indices, never card references**: it is resolved from
+ * live state at press time and re-read when the menu is built, so a repaint
+ * or a market/hand shift can never make the menu act on the wrong card
+ * (MS-0MX5AGHG7002E19K AC3).
+ */
+export type ContextMenuTarget =
+  /** A market-row slot (`state.market.cards[slotIndex]`). */
+  | { readonly surface: 'market'; readonly slotIndex: number }
+  /** A placed street slot (`state.streetGrid[slotIndex]`); own/sold/opponent. */
+  | { readonly surface: 'street'; readonly slotIndex: number }
+  /** A hand card (`state.hand[index]`). */
+  | { readonly surface: 'hand'; readonly index: number }
+  /** The Staff Applicant overlay card (`state.pendingApplicant.card`). */
+  | { readonly surface: 'applicant' }
+  /** The Staff Pile (one aggregate hit area today; per-member slices own the member model). */
+  | { readonly surface: 'staff-pile'; readonly memberIndex: number }
+  /** The face-down Incident deck — declared here, wired by the deck's own slice. */
+  | { readonly surface: 'incident-deck' };
+
+/**
+ * The renderer-free menu model: the detail lines paint what the hover tooltip
+ * shows, and the (ordered) actions the host offers. This slice always returns
+ * an empty action list — the action slices append entries to this exact shape.
+ */
+export interface CardContextMenu {
+  /** The logical detail lines, in reading order. */
+  readonly detailLines: readonly string[];
+  /** The offered actions, in reading order (empty = details-only menu). */
+  readonly actions: readonly ContextMenuAction[];
 }
 
 /**
- * Canvas-level suppression registry.
+ * Resolve the hover-tooltip text for the pressed card, from live state.
  *
- * Keyed by the element (not the scene) so a scene restart that reuses the
- * Phaser canvas re-attaches cleanly. Reference-counted so overlapping
- * attach() calls add exactly one DOM listener and the last release removes
- * it.
+ * Each surface routes to the **same composition source the hover uses**:
+ * market/hand/applicant through `buildCardTooltipInfo`, the street through
+ * `buildStreetBusinessTooltipInfo` and the pile through `buildStaffPileTooltip`
+ * — so the menu can never disagree with the tooltip (MS-0MX5AGHG7002E19K AC2).
+ * An unresolvable target (shifted index, removed card) yields an empty string
+ * — the menu simply shows nothing rather than stale content, and the board
+ * repaint that removed the target dismisses the menu anyway (AC5).
  */
-const canvasSuppressions = new WeakMap<HTMLCanvasElement, SuppressionEntry>();
+export function tooltipDetailLines(
+  target: ContextMenuTarget,
+  state: MainStreetState,
+): readonly string[] {
+  const text = tooltipTextForTarget(target, state);
+  return text ? text.split('\n') : [];
+}
 
-/**
- * Suppress the browser's native context menu on the game canvas only.
- *
- * A `contextmenu` event raised on the canvas is default-prevented; one raised
- * on `window`/`document` outside the canvas is untouched. Calling this twice
- * for the same canvas attaches the listener once (reference-counted); release
- * every handle to remove it.
- *
- * @param canvas - The Phaser game canvas (`game.canvas`). A null canvas is a
- *   safe no-op for headless/constrained environments.
- * @returns A handle that releases this reference.
- */
-export function suppressCanvasContextMenu(
-  canvas: HTMLCanvasElement | null | undefined,
-): ContextMenuSuppressionHandle {
-  if (!canvas) {
-    return {
-      release(): void { /* nothing attached */ },
-      get attached(): boolean { return false; },
-    };
-  }
-
-  let entry = canvasSuppressions.get(canvas);
-  if (!entry) {
-    const candidate: SuppressionEntry = {
-      handler: (event: Event): void => {
-        event.preventDefault();
-      },
-      refs: 0,
-    };
-    try {
-      canvas.addEventListener('contextmenu', candidate.handler);
-      canvasSuppressions.set(canvas, candidate);
-      entry = candidate;
-    } catch {
-      // Constrained environment without a working DOM listener: fail open.
-      return {
-        release(): void { /* nothing attached */ },
-        get attached(): boolean { return false; },
-      };
+function tooltipTextForTarget(target: ContextMenuTarget, state: MainStreetState): string {
+  switch (target.surface) {
+    case 'market': {
+      const card = state.market?.cards?.[target.slotIndex];
+      return card
+        ? buildCardTooltipInfo(card, state.config, { includeEventDetail: true }, { state })
+        : '';
     }
+    case 'hand': {
+      const card = state.hand?.[target.index];
+      return card
+        ? buildCardTooltipInfo(card, state.config, {}, { state })
+        : '';
+    }
+    case 'street':
+      return buildStreetBusinessTooltipInfo(state, target.slotIndex) ?? '';
+    case 'applicant': {
+      const card = state.pendingApplicant?.card;
+      return card
+        ? buildCardTooltipInfo(card, state.config, {}, { state })
+        : '';
+    }
+    case 'staff-pile':
+      return buildStaffPileTooltip(state) ?? '';
+    case 'incident-deck':
+      // The deck has no interactive hit area and no tooltip today; its own
+      // slice adds a neutral face-down summary (parent AC 12).
+      return '';
   }
+}
 
-  entry.refs += 1;
-  let released = false;
+/**
+ * Build the renderer-free menu content for a pressed card.
+ *
+ * This slice returns a **details-only** menu — the tooltip lines and no
+ * actions — on every surface. Action slices append entries to the returned
+ * `actions` list (stable ids per surface/family), so later reviewers consume
+ * one proven shape.
+ */
+export function buildCardContextMenu(
+  target: ContextMenuTarget,
+  state: MainStreetState,
+): CardContextMenu {
   return {
-    release(): void {
-      if (released) return;
-      released = true;
-      const current = canvasSuppressions.get(canvas);
-      if (!current) return;
-      current.refs -= 1;
-      if (current.refs > 0) return;
-      try {
-        canvas.removeEventListener('contextmenu', current.handler);
-      } catch {
-        // Already detached by the host environment.
-      }
-      canvasSuppressions.delete(canvas);
-    },
-    get attached(): boolean {
-      return canvasSuppressions.has(canvas);
-    },
+    detailLines: tooltipDetailLines(target, state),
+    actions: [],
   };
 }
 
-/** True while the given canvas carries the native-menu suppression. */
-export function isCanvasContextMenuSuppressed(
-  canvas: HTMLCanvasElement | null | undefined,
-): boolean {
-  return !!canvas && canvasSuppressions.has(canvas);
+// ── Scene wiring helpers ─────────────────────────────────────
+
+/** Structural pointer shape accepted by the screen-point resolver. */
+export interface CardMenuPointer extends ButtonAwarePointer {
+  /** Phaser canvas X in game-resolution pixels. */
+  readonly x?: number;
+  /** Phaser canvas Y in game-resolution pixels. */
+  readonly y?: number;
+  /** The native DOM event (carries clientX/clientY for a real pointer). */
+  readonly event?: unknown;
+}
+
+/** A canvas element (or a minimal stand-in) used to map canvas → client coords. */
+export interface CardMenuCanvas {
+  getBoundingClientRect?(): { readonly left: number; readonly top: number; readonly width: number; readonly height: number };
 }
 
 /**
- * Per-scene owner of the canvas menu suppression (and, in the following
- * slice, the presented context menu).
- *
- * Created alongside `tooltipManager` in the scene lifecycle and destroyed on
- * scene shutdown. `attach()` is idempotent for the same canvas, so a repeated
- * create/resume path never stacks listeners.
+ * Minimal scene surface `showCardContextMenuAt` needs: the live state, the
+ * shared controller and the canvas/scale used to map a pointer to client
+ * coordinates when the pointer carries no DOM event.
  */
-export class ContextMenuSceneController {
-  private suppression: ContextMenuSuppressionHandle | null = null;
-  private attachedCanvas: HTMLCanvasElement | null = null;
+export interface ContextMenuHostScene {
+  readonly state: MainStreetState;
+  readonly contextMenuController?: {
+    show(request: ContextMenuRequest<ContextMenuTarget>): void;
+  } | null;
+  readonly game?: { readonly canvas?: CardMenuCanvas | null } | null;
+  readonly scale?: { readonly width: number; readonly height: number } | null;
+}
 
-  /**
-   * Attach (or re-attach) canvas-scoped native-menu suppression.
-   *
-   * @param canvas - The scene's `game.canvas`.
-   */
-  attach(canvas?: HTMLCanvasElement | null): void {
-    const next = canvas ?? null;
-    if (this.suppression && this.attachedCanvas === next) return;
-    this.detachSuppression();
-    this.attachedCanvas = next;
-    this.suppression = suppressCanvasContextMenu(next);
+/**
+ * Resolve the pointer's viewport (client) coordinates for the DOM overlay.
+ *
+ * Prefers the pointer's native DOM event (`clientX`/`clientY` — exactly the
+ * cursor position, invariant under canvas scaling and scrolling); falls back
+ * to mapping the Phaser canvas coordinates through the canvas bounding rect
+ * so synthetic pointer objects (tests, constrained environments) still land
+ * in the right place.
+ */
+export function resolvePointerScreenPoint(
+  host: ContextMenuHostScene,
+  pointer?: CardMenuPointer | null,
+): { readonly x: number; readonly y: number } {
+  const native = pointer?.event as { readonly clientX?: number; readonly clientY?: number } | null | undefined;
+  if (native && typeof native.clientX === 'number' && typeof native.clientY === 'number') {
+    return { x: native.clientX, y: native.clientY };
   }
 
-  /** True while the controller owns an attached suppression listener. */
-  get isAttached(): boolean {
-    return this.suppression?.attached ?? false;
+  const canvas = host.game?.canvas;
+  const getRect = canvas?.getBoundingClientRect;
+  if (canvas && getRect) {
+    const rect = getRect.call(canvas);
+    const scaleX = rect.width > 0 && host.scale?.width ? rect.width / host.scale.width : 1;
+    const scaleY = rect.height > 0 && host.scale?.height ? rect.height / host.scale.height : 1;
+    const x = (pointer?.x ?? 0) * scaleX + rect.left;
+    const y = (pointer?.y ?? 0) * scaleY + rect.top;
+    return { x, y };
   }
+  return { x: pointer?.x ?? 0, y: pointer?.y ?? 0 };
+}
 
-  /**
-   * Close any presented menu.
-   *
-   * The menu model lands in the following slice; for this isolation slice the
-   * hook exists so `refreshAll()` already owns dismissal and cannot later
-   * regress into a stale menu across a board change.
-   */
-  dismiss(): void {
-    /* No menu content yet — the following slice paints and clears it here. */
-  }
-
-  /** Release suppression and any presented menu (scene shutdown/restart). */
-  destroy(): void {
-    this.dismiss();
-    this.detachSuppression();
-  }
-
-  private detachSuppression(): void {
-    this.suppression?.release();
-    this.suppression = null;
-    this.attachedCanvas = null;
-  }
+/**
+ * Open the details-only context menu for a pressed card at the cursor.
+ *
+ * One call per surface hit area: resolves the live target, builds the content
+ * from `buildCardContextMenu` and forwards `{ content, screenX, screenY,
+ * target }` to the shared `ContextMenuSceneController.show` — which dismisses
+ * the hover tooltip, paints the view at the cursor and keeps the target for
+ * later dispatch. The controller's view clamps the menu into the viewport and
+ * owns every dismissal path (Escape, outside click, blur, hidden, repaint).
+ */
+export function showCardContextMenuAt(
+  host: ContextMenuHostScene,
+  pointer?: CardMenuPointer | null,
+  target?: ContextMenuTarget,
+): void {
+  const controller = host.contextMenuController;
+  if (!controller || !target) return;
+  const { x, y } = resolvePointerScreenPoint(host, pointer);
+  const content: ContextMenuViewContent = buildCardContextMenu(target, host.state);
+  controller.show({ content, screenX: x, screenY: y, target });
 }

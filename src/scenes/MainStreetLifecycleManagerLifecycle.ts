@@ -10,7 +10,7 @@
 
 import { SaveLoadStore, UndoRedoManager, markSceneInvalid, markSceneValid } from '@core-engine';
 import type { Command } from '@core-engine';
-import { TooltipManager, createSingleSelectionManager } from '@ui';
+import { ContextMenuSceneController, TooltipManager, createSingleSelectionManager } from '@ui';
 import type { HelpSection } from '@ui';
 import { getEndTurnKeybind } from '@ui/SettingsStore';
 import { DIFFICULTY_NAMES } from '../MainStreetDifficulty';
@@ -23,7 +23,6 @@ import type { TutorialControllerState } from '../TutorialFlow';
 import { createTutorialScenario } from '../TutorialScenario';
 import { BrowserLocalStorageAdapter, loadTutorialState, rearmBankingHintForNewGame, saveTutorialState, updateTutorialStatus } from '../TutorialState';
 import { MainStreetAnimator } from './MainStreetAnimator';
-import { ContextMenuSceneController } from '../MainStreetContextMenu';
 import { BG_COLOR, SFX_KEYS } from './MainStreetConstants';
 import { MainStreetInputManager } from './MainStreetInputManager';
 import type { MainStreetLifecycleManagerContext } from './MainStreetLifecycleManagerContext';
@@ -543,11 +542,19 @@ function createScene(lmCtx: MainStreetLifecycleManagerContext): void {
     if (!s.replayMode) {
       s.tooltipManager = new TooltipManager(s, s.settingsPanel);
     }
-    // Right-click isolation (MS-0MX5AGGUI0080HVB): own the canvas-scoped
-    // native-menu suppression next to the tooltip manager. Created in every
-    // mode so playback never shows the browser menu over the game canvas.
+    // Right-click context menu (MS-0MX5AGGUI0080HVB + MS-0MX5AGHG7002E19K):
+    // the shared engine controller owns the canvas-scoped native-menu
+    // suppression, the DOM overlay and the event-time request. Created in
+    // every mode so playback never shows the browser menu over the canvas.
+    // The action handler is a no-op in this details-only slice; later slices
+    // dispatch a chosen action through the existing turn-controller seams.
     try {
-      s.contextMenuController = new ContextMenuSceneController();
+      s.contextMenuController = new ContextMenuSceneController({
+        dismissTooltip: () => {
+          try { s.tooltipManager?.hide(); } catch { /* presentation-only */ }
+        },
+        onAction: () => { /* actions arrive in later slices */ },
+      });
       s.contextMenuController.attach(s.game?.canvas ?? null);
     } catch (_) {
       // Presentation-only: a missing canvas must never block scene creation.

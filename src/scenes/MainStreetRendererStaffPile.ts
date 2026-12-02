@@ -45,7 +45,7 @@ import { mainStreetRenderCardSvg } from '@ui/Renderer/adapters/MainStreetAdapter
 import type Phaser from 'phaser';
 
 import type { StaffCard } from '../MainStreetCards';
-import { isPrimaryButton } from '../MainStreetContextMenu';
+import { isPrimaryButton, isSecondaryButton, showCardContextMenuAt } from '../MainStreetContextMenu';
 import { selectManagementCompanyStaff } from '../MainStreetStaffBuffs';
 import {
   BOX_RADIUS,
@@ -221,6 +221,12 @@ export function drawStaffPile(renderer: MainStreetRendererContext): void {
       s.tooltipManager?.hide();
     });
     hit.on('pointerdown', (pointer: Phaser.Input.Pointer) => {
+      // A right press opens the pile's aggregate details-only context menu
+      // (MS-0MX5AGHG7002E19K); it never opens the roster.
+      if (isSecondaryButton(pointer)) {
+        showCardContextMenuAt(s, pointer, { surface: 'staff-pile', memberIndex: 0 });
+        return;
+      }
       // Secondary input is inert: a right press never opens the roster.
       if (!isPrimaryButton(pointer)) return;
       s.tooltipManager?.hide();

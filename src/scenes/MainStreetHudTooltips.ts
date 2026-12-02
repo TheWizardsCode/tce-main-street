@@ -32,7 +32,17 @@ import {
 import type { MainStreetState, MainStreetCampaignProgress } from '../MainStreetState';
 import { selectManagementCompanyStaff } from '../MainStreetStaffBuffs';
 import { staffCardScope } from '../MainStreetStaffSkills';
-import { formatStaffMemberLine } from '../MainStreetFormatting';
+import {
+  formatDuplicatePenaltyLine,
+  formatEffectiveIncomeLine,
+  formatEffectiveReputationLine,
+  formatEmployedStaffSummary,
+  formatSoldCardTooltip,
+  formatStaffMemberLine,
+  formatSynergyRate,
+} from '../MainStreetFormatting';
+import { computeEffectiveCardValues, duplicateIncomeFactor } from '../MainStreetAdjacencyScoring';
+import type { StaffCard } from '../MainStreetCards';
 import { t, registerLocale } from '@core-engine/I18n';
 
 // ── i18n Keys ───────────────────────────────────────────────
@@ -748,6 +758,72 @@ export function buildMoveStaffAffordance(
     staffId: target?.id ?? null,
     destinationSlots,
   };
+}
+
+/**
+ * Builds the hover tooltip for one placed street slot.
+ *
+ * This is the single composition source shared by the street hover and the
+ * right-click context menu (MS-0MX5AGHG7002E19K), so the menu's detail lines
+ * can never drift from the tooltip. It is the former inline composition in
+ * `MainStreetRendererStreet.drawBusinessSlot()`, moved here byte-for-byte:
+ *
+ * - a sold card keeps the sold-card tooltip (synergy still flows);
+ * - otherwise the label, effective income, duplicate-saturation penalty,
+ *   effective reputation, synergy rate, level, manage line and employed-staff
+ *   summary are composed exactly as before.
+ *
+ * Returns null for an empty slot (nothing to describe).
+ *
+ * @param state     Current game state (read-only).
+ * @param slotIndex Street-grid slot to describe.
+ */
+export function buildStreetBusinessTooltipInfo(
+  state: MainStreetState,
+  slotIndex: number,
+): string | null {
+  const biz = state.streetGrid[slotIndex];
+  if (!biz) return null;
+
+  // A sold card keeps its own tooltip: it produces no income itself but is
+  // still a synergy anchor for adjacent businesses.
+  if ((state.soldSlots ?? [])[slotIndex] === true) {
+    return formatSoldCardTooltip(biz);
+  }
+
+  const isCommunitySpace = (biz as { family?: string }).family === 'community-space';
+  const label = isCommunitySpace ? 'Community Space' : 'Business';
+  // Effective (engine-credited) income/reputation for THIS slot, with the
+  // base + modifier breakdown, so the hover can never contradict the card
+  // face or the credited amount (MS-0MW6H9A47001B1QT).
+  const effectiveValues = computeEffectiveCardValues(state, biz, slotIndex);
+  const incomeLine = formatEffectiveIncomeLine(effectiveValues.income);
+  const repInfo = effectiveValues.reputation.total !== 0
+    ? `\n${formatEffectiveReputationLine(effectiveValues.reputation)}`
+    : '';
+  const synergyRate = formatSynergyRate(biz, state.config);
+  const synergyInfo = synergyRate !== null
+    ? `\nSynergy bonus: ${synergyRate} of base income per adjacent matching business`
+    : '';
+  // Duplicate-business (market-saturation) penalty (MS-0MW0UH143003PQAG):
+  // when the same base type stands more than once on this street, the card
+  // earns a reduced share — show the share and the counting rule so the
+  // reduced income never reads as a bug. Null (no line) on a lone card.
+  const gridDims = state.streetGridCols && state.streetGridRows
+    ? { cols: state.streetGridCols, rows: state.streetGridRows }
+    : undefined;
+  const duplicateLine = formatDuplicatePenaltyLine(
+    duplicateIncomeFactor(state.streetGrid, slotIndex, state.soldSlots ?? [], gridDims),
+  );
+  const duplicateInfo = duplicateLine !== null ? `\n${duplicateLine}` : '';
+  // Employed-staff enumeration appended to the business's own info
+  // (CG-0MU3BTTCH001E7ZD AC2/AC3); null when none employed (AC5).
+  const staffSummary = formatEmployedStaffSummary(
+    (biz as { employedStaff?: StaffCard[] }).employedStaff ?? [],
+    { freeRerollUsedThisTurn: state.investorFreeRerollUsedThisTurn },
+  ) ?? '';
+
+  return `${label}: ${biz.name}\n${incomeLine}${duplicateInfo}${repInfo}\nSynergy: ${biz.synergyTypes.join('/')}${synergyInfo}\nLevel: ${biz.level}\nClick to manage: sell (free) or close (1 action)${staffSummary}`;
 }
 
 /**

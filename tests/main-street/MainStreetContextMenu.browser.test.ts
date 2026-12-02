@@ -24,13 +24,8 @@ import { waitForScene } from '@core-tests/helpers/waitForScene';
 import { dismissBootModals } from './helpers/bootModals';
 import { pumpFrames, waitForCondition } from './helpers/browserWait';
 import { TUTORIAL_STATE_STORAGE_KEY } from '../../src/TutorialState';
-import {
-  ContextMenuSceneController,
-  isCanvasContextMenuSuppressed,
-  isPrimaryButton,
-  isSecondaryButton,
-  suppressCanvasContextMenu,
-} from '../../src/MainStreetContextMenu';
+import { isPrimaryButton, isSecondaryButton } from '../../src/MainStreetContextMenu';
+import { ContextMenuSceneController, computeContextMenuPosition, suppressCanvasContextMenu } from '@ui';
 import {
   createEventDeck,
   createStaffDeck,
@@ -170,6 +165,99 @@ function dispatchMouse(
 /** True when a `contextmenu` on the game canvas was default-prevented. */
 function canvasContextMenuPrevented(worldX = 10, worldY = 10): boolean {
   return dispatchMouse('contextmenu', worldX, worldY, 2, 2) === false;
+}
+
+/**
+ * The shared engine's DOM overlay root for the most recently created scene.
+ *
+ * Every `ContextMenuSceneController` appends exactly one `[role="menu"]` root
+ * to `document.body`, in creation order, and removes it on `destroy()`. Several
+ * tests share one page, so an earlier test's (or an earlier scene instance's)
+ * root can still be present; the current scene's controller is the one created
+ * last, so its root is the **last** node — never the first painted one, which
+ * would read a stale menu's position and content.
+ */
+function menuRoot(): HTMLElement | null {
+  const nodes = Array.from(document.querySelectorAll('[role="menu"]')) as HTMLElement[];
+  return nodes[nodes.length - 1] ?? null;
+}
+
+/** Whether the overlay is currently painted. */
+function menuIsVisible(): boolean {
+  const root = menuRoot();
+  return !!root && root.style.display !== 'none';
+}
+
+/** The painted detail lines, split back into their reading order. */
+function menuDetailLines(): string[] {
+  const detail = menuRoot()?.firstElementChild as HTMLElement | null;
+  const text = detail?.textContent ?? '';
+  return text ? text.split('\n') : [];
+}
+
+/** The clamped viewport position the overlay wrote. */
+function menuPosition(): { left: number; top: number } {
+  const root = menuRoot();
+  return {
+    left: Number.parseFloat(root?.style.left ?? 'NaN'),
+    top: Number.parseFloat(root?.style.top ?? 'NaN'),
+  };
+}
+
+/** Map game-resolution coordinates to viewport (client) coordinates. */
+function worldToClient(worldX: number, worldY: number): { x: number; y: number } {
+  const canvas = document.querySelector('#game-container canvas') as HTMLCanvasElement;
+  const rect = canvas.getBoundingClientRect();
+  return {
+    x: rect.x + (worldX / GAME_W) * rect.width,
+    y: rect.y + (worldY / GAME_H) * rect.height,
+  };
+}
+
+/**
+ * Assert the menu opened at the cursor, subject to the engine's viewport clamp.
+ *
+ * The expected top-left is computed with the shared placement helper from the
+ * pointer's client coordinates and the menu's measured size — exactly what the
+ * overlay does — so an off-by-coordinate wiring bug (wrong pointer, wrong
+ * canvas mapping) fails here even when the menu would be clamped.
+ */
+function expectMenuAtCursor(client: { x: number; y: number }): void {
+  const root = menuRoot();
+  expect(root).toBeTruthy();
+  const expected = computeContextMenuPosition({
+    screenX: client.x,
+    screenY: client.y,
+    menuWidth: (root as HTMLElement).offsetWidth,
+    menuHeight: (root as HTMLElement).offsetHeight,
+    viewportWidth: window.innerWidth,
+    viewportHeight: window.innerHeight,
+  });
+  const position = menuPosition();
+  // Sub-2px tolerance absorbs the overlay's integer rounding and the
+  // fractional canvas rect used to derive the world→client pointer position.
+  expect(Math.abs(position.left - expected.x), 'menu left at cursor').toBeLessThanOrEqual(2);
+  expect(Math.abs(position.top - expected.y), 'menu top at cursor').toBeLessThanOrEqual(2);
+}
+
+/** A real secondary press/release over a card face, then the menu settles. */
+async function rightClickAt(game: Phaser.Game, worldX: number, worldY: number): Promise<void> {
+  dispatchMouse('mousedown', worldX, worldY, 2, 2);
+  await pumpFrames(game, 4);
+  dispatchMouse('mouseup', worldX, worldY, 2, 0);
+  await pumpFrames(game, 2);
+}
+
+/** Wait for the shared controller to report an open menu. */
+async function waitForMenuOpen(scene: Scene): Promise<void> {
+  await waitForCondition(() => scene.contextMenuController?.isOpen === true, {
+    label: 'context menu open',
+  });
+}
+
+/** Dismiss any open menu so the next surface starts from a clean overlay. */
+function resetMenu(scene: Scene): void {
+  scene.contextMenuController?.dismiss?.();
 }
 
 /** A real secondary press/release at one point (no movement, so a click). */
@@ -347,7 +435,13 @@ function seedApplicant(scene: Scene): StaffCard {
   scene.state.actionsRemaining = 5;
   scene.state.phase = 'MarketPhase';
   scene.uiPhase = 'applicant';
-  scene.pendingApplicant = { card, targetSlotIndex: 0 };
+  // `state.pendingApplicant` is the authoritative live state (the engine's
+  // offer/accept/decline commands write it) and the scene's renderer mirrors
+  // it; set both so the menu model, which re-reads live state at build time,
+  // resolves the same card the overlay paints.
+  const pending = { card, targetSlotIndex: 0 };
+  (scene.state as { pendingApplicant?: typeof pending | null }).pendingApplicant = pending;
+  scene.pendingApplicant = pending;
   scene.refreshAll();
   return card;
 }
@@ -389,31 +483,21 @@ describe('right-button predicate and canvas suppression', () => {
     expect(isSecondaryButton({ primaryDown: false })).toBe(true);
   });
 
-  it('suppresses contextmenu on the canvas only, once, and releases it', () => {
+  it('suppresses contextmenu on the canvas only and releases it', () => {
     const canvas = document.createElement('canvas');
     document.body.appendChild(canvas);
     try {
-      const first = suppressCanvasContextMenu(canvas);
-      const second = suppressCanvasContextMenu(canvas);
-      expect(isCanvasContextMenuSuppressed(canvas)).toBe(true);
+      const release = suppressCanvasContextMenu(canvas);
 
       let onCanvas = new MouseEvent('contextmenu', { bubbles: true, cancelable: true });
       canvas.dispatchEvent(onCanvas);
       expect(onCanvas.defaultPrevented).toBe(true);
 
-      let onWindow = new MouseEvent('contextmenu', { bubbles: true, cancelable: true });
+      const onWindow = new MouseEvent('contextmenu', { bubbles: true, cancelable: true });
       window.dispatchEvent(onWindow);
       expect(onWindow.defaultPrevented).toBe(false);
 
-      // Releasing one of two references keeps suppression attached.
-      first.release();
-      onCanvas = new MouseEvent('contextmenu', { bubbles: true, cancelable: true });
-      canvas.dispatchEvent(onCanvas);
-      expect(onCanvas.defaultPrevented).toBe(true);
-
-      // Releasing the last reference removes the DOM listener.
-      second.release();
-      expect(isCanvasContextMenuSuppressed(canvas)).toBe(false);
+      release();
       onCanvas = new MouseEvent('contextmenu', { bubbles: true, cancelable: true });
       canvas.dispatchEvent(onCanvas);
       expect(onCanvas.defaultPrevented).toBe(false);
@@ -422,23 +506,24 @@ describe('right-button predicate and canvas suppression', () => {
     }
   });
 
-  it('attach() is idempotent and destroy() releases every supplied listener', () => {
+  it('attach() re-attaches cleanly and destroy() releases the supplied listener', () => {
     const canvas = document.createElement('canvas');
     document.body.appendChild(canvas);
     try {
-      const controller = new ContextMenuSceneController();
+      const controller = new ContextMenuSceneController({
+        dismissTooltip: () => { /* no tooltip in the unit context */ },
+        onAction: () => { /* no actions */ },
+      });
       controller.attach(canvas);
       controller.attach(canvas);
-      expect(controller.isAttached).toBe(true);
-      expect(isCanvasContextMenuSuppressed(canvas)).toBe(true);
+      let onCanvas = new MouseEvent('contextmenu', { bubbles: true, cancelable: true });
+      canvas.dispatchEvent(onCanvas);
+      expect(onCanvas.defaultPrevented).toBe(true);
 
       controller.destroy();
-      expect(controller.isAttached).toBe(false);
-      expect(isCanvasContextMenuSuppressed(canvas)).toBe(false);
-
-      const event = new MouseEvent('contextmenu', { bubbles: true, cancelable: true });
-      canvas.dispatchEvent(event);
-      expect(event.defaultPrevented).toBe(false);
+      onCanvas = new MouseEvent('contextmenu', { bubbles: true, cancelable: true });
+      canvas.dispatchEvent(onCanvas);
+      expect(onCanvas.defaultPrevented).toBe(false);
     } finally {
       canvas.remove();
     }
@@ -460,7 +545,6 @@ describe('scene lifecycle: controller, suppression and restart', () => {
     const scene = getScene(game);
 
     expect(scene.contextMenuController).toBeTruthy();
-    expect(scene.contextMenuController.isAttached).toBe(true);
     expect(canvasContextMenuPrevented()).toBe(true);
 
     const onWindow = new MouseEvent('contextmenu', { bubbles: true, cancelable: true });
@@ -477,17 +561,18 @@ describe('scene lifecycle: controller, suppression and restart', () => {
     (globalThis as any).__CTX_GAME__ = game;
     const scene = getScene(game);
     const firstController = scene.contextMenuController;
-    expect(firstController.isAttached).toBe(true);
+    const destroySpy = vi.spyOn(firstController, 'destroy');
 
     scene.scene.restart();
     await waitForScene(game, 'MainStreetScene');
     const restarted = getScene(game);
     await dismissBootModals(restarted);
 
-    expect(firstController.isAttached).toBe(false);
+    // The old scene's SHUTDOWN released its controller (and its canvas
+    // listener) while the restarted scene attached a fresh one.
+    expect(destroySpy).toHaveBeenCalled();
     expect(restarted.contextMenuController).toBeTruthy();
     expect(restarted.contextMenuController).not.toBe(firstController);
-    expect(restarted.contextMenuController.isAttached).toBe(true);
     expect(canvasContextMenuPrevented()).toBe(true);
   });
 });
@@ -778,5 +863,210 @@ describe('secondary input is inert on every card surface', () => {
 
     expect(invariants(scene)).toEqual(before);
     expect(canvasContextMenuPrevented(deck.x, deck.y)).toBe(true);
+  });
+});
+
+describe('details-only context menu: open at cursor and dismissal (MS-0MX5AGHG7002E19K)', () => {
+  let game: Phaser.Game | null = null;
+
+  afterEach(() => {
+    destroyGame(game);
+    game = null;
+    delete (globalThis as any).__CTX_GAME__;
+  });
+
+  it('opens at the cursor over market, street, hand, applicant and staff-pile surfaces', async () => {
+    game = await bootGame();
+    (globalThis as any).__CTX_GAME__ = game;
+    const scene = getScene(game);
+
+    // ── Market row ───────────────────────────────────────────
+    const biz = makeBusiness('ctx-open-market');
+    seedMarket(scene, [biz, makeEvent('ctx-open-event'), makeUpgrade('ctx-open-upgrade')]);
+    await waitForMarketSettled(scene);
+    const marketContainer = scene.marketContainer.getByName(
+      `ms-market-card-${biz.id}`,
+    ) as Phaser.GameObjects.Container;
+    expect(marketContainer).toBeTruthy();
+    const marketClient = worldToClient(marketContainer.x, marketContainer.y);
+    await rightClickAt(game, marketContainer.x, marketContainer.y);
+    await waitForMenuOpen(scene);
+    expect(menuIsVisible()).toBe(true);
+    expect(menuDetailLines().join('\n')).toContain(biz.name);
+    expectMenuAtCursor(marketClient);
+    resetMenu(scene);
+
+    // ── Street (owned, opponent-owned and sold all share one target shape) ──
+    seedStreet(scene, [
+      { slot: 0, id: 'ctx-open-owned', ownerId: 0 },
+      { slot: 1, id: 'ctx-open-opponent', ownerId: 1 },
+      { slot: 2, id: 'ctx-open-sold', ownerId: 0, sold: true },
+    ]);
+    await pumpFrames(game, 6);
+    for (const slot of [0, 1, 2]) {
+      const centre = scene.getStreetSlotCenter(slot) as { x: number; y: number };
+      const client = worldToClient(centre.x, centre.y);
+      resetMenu(scene);
+      await pumpFrames(game, 1);
+      expect(scene.contextMenuController.isOpen, `closed before street slot ${slot}`).toBe(false);
+      await rightClickAt(game, centre.x, centre.y);
+      await waitForMenuOpen(scene);
+      expect(menuDetailLines().length, `street slot ${slot}`).toBeGreaterThan(0);
+      expect(
+        menuDetailLines().join('\n'),
+        `street slot ${slot} detail (expected ${(scene.state.streetGrid[slot] as any)?.name})`,
+      ).toContain((scene.state.streetGrid[slot] as any)?.name);
+      expectMenuAtCursor(client);
+      // Details-only: no action buttons are painted.
+      expect(menuRoot()?.querySelectorAll('button').length ?? 0).toBe(0);
+      resetMenu(scene);
+    }
+
+    // ── Hand (business, upgrade and event) ───────────────────
+    seedHand(scene, [
+      makeBusiness('ctx-open-hand-biz'),
+      makeUpgrade('ctx-open-hand-upgrade'),
+      makeEvent('ctx-open-hand-event'),
+    ]);
+    await pumpFrames(game, 6);
+    const handCentres = scene.msRenderer.handView.getCardCenters() as Array<{ x: number; y: number }>;
+    expect(handCentres.length).toBe(3);
+    for (const centre of handCentres) {
+      const client = worldToClient(centre.x, centre.y);
+      await rightClickAt(game, centre.x, centre.y);
+      await waitForMenuOpen(scene);
+      expect(menuDetailLines().length).toBeGreaterThan(0);
+      expectMenuAtCursor(client);
+      expect(menuRoot()?.querySelectorAll('button').length ?? 0).toBe(0);
+      resetMenu(scene);
+    }
+
+    // ── Staff Applicant overlay card ─────────────────────────
+    const applicant = seedApplicant(scene);
+    await pumpFrames(game, 6);
+    const overlay = scene.applicantOverlayContainer as Phaser.GameObjects.Container;
+    expect(overlay).toBeTruthy();
+    const applicantClient = worldToClient(overlay.x, overlay.y);
+    await rightClickAt(game, overlay.x, overlay.y);
+    await waitForMenuOpen(scene);
+    expect(menuDetailLines().join('\n')).toContain(applicant.name);
+    expectMenuAtCursor(applicantClient);
+    resetMenu(scene);
+
+    // ── Staff Pile (aggregate summary today) ─────────────────
+    scene.state.staffCards = [
+      { ...makeStaff('ctx-open-mgmt-a'), handSlotsAdded: 1, employedAtSlot: undefined },
+      { ...makeStaff('ctx-open-mgmt-b'), actionsPerTurn: 1, employedAtSlot: undefined },
+    ];
+    scene.state.actionsRemaining = 5;
+    scene.refreshAll();
+    await pumpFrames(game, 6);
+    const pileHit = scene.staffPileHitArea as Phaser.GameObjects.Rectangle;
+    expect(pileHit).toBeTruthy();
+    const pileClient = worldToClient(pileHit.x, pileHit.y);
+    await rightClickAt(game, pileHit.x, pileHit.y);
+    await waitForMenuOpen(scene);
+    expect(menuDetailLines().join('\n')).toContain('Management Company Staff');
+    expectMenuAtCursor(pileClient);
+    resetMenu(scene);
+  });
+
+  it('clamps fully inside the viewport at all four screen edges', async () => {
+    game = await bootGame();
+    (globalThis as any).__CTX_GAME__ = game;
+    const scene = getScene(game);
+    const controller = scene.contextMenuController;
+    const content = {
+      detailLines: ['Card details line one', 'Card details line two', 'Card details line three'],
+      actions: [],
+    };
+    const viewport = { width: window.innerWidth, height: window.innerHeight };
+    const points = [
+      { x: 0, y: 0 },
+      { x: viewport.width, y: 0 },
+      { x: 0, y: viewport.height },
+      { x: viewport.width, y: viewport.height },
+    ];
+    for (const point of points) {
+      controller.show({
+        content,
+        screenX: point.x,
+        screenY: point.y,
+        target: { surface: 'incident-deck' },
+      });
+      expect(controller.isOpen).toBe(true);
+      const root = menuRoot();
+      expect(root).toBeTruthy();
+      const rect = (root as HTMLElement).getBoundingClientRect();
+      expect(rect.left, `left @ ${point.x},${point.y}`).toBeGreaterThanOrEqual(0);
+      expect(rect.top, `top @ ${point.x},${point.y}`).toBeGreaterThanOrEqual(0);
+      expect(rect.right, `right @ ${point.x},${point.y}`).toBeLessThanOrEqual(viewport.width + 0.5);
+      expect(rect.bottom, `bottom @ ${point.x},${point.y}`).toBeLessThanOrEqual(viewport.height + 0.5);
+      controller.dismiss();
+    }
+  });
+
+  it('dismisses without changing state on Escape, outside clicks, blur, hidden, repaint and target leaving play', async () => {
+    game = await bootGame();
+    (globalThis as any).__CTX_GAME__ = game;
+    const scene = getScene(game);
+    const biz = makeBusiness('ctx-dismiss');
+    seedMarket(scene, [biz, makeEvent('ctx-dismiss-event'), makeUpgrade('ctx-dismiss-upgrade')]);
+    await waitForMarketSettled(scene);
+    const container = scene.marketContainer.getByName(
+      `ms-market-card-${biz.id}`,
+    ) as Phaser.GameObjects.Container;
+    expect(container).toBeTruthy();
+
+    const canUndoBefore = scene.undoManager?.canUndo?.() ?? false;
+    const logCountBefore = (scene.state.activityLog ?? []).length;
+    const reopen = async (): Promise<void> => {
+      await rightClickAt(game, container.x, container.y);
+      await waitForMenuOpen(scene);
+      expect(scene.contextMenuController.isOpen).toBe(true);
+    };
+
+    // Escape.
+    await reopen();
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(scene.contextMenuController.isOpen).toBe(false);
+
+    // Outside left click.
+    await reopen();
+    document.body.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 0, clientX: 2, clientY: 2 }));
+    expect(scene.contextMenuController.isOpen).toBe(false);
+
+    // Outside right click.
+    await reopen();
+    document.body.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 2, clientX: 2, clientY: 2 }));
+    expect(scene.contextMenuController.isOpen).toBe(false);
+
+    // Window blur.
+    await reopen();
+    window.dispatchEvent(new Event('blur'));
+    expect(scene.contextMenuController.isOpen).toBe(false);
+
+    // Document hidden.
+    await reopen();
+    const hiddenDescriptor = Object.getOwnPropertyDescriptor(document, 'hidden');
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => true });
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(scene.contextMenuController.isOpen).toBe(false);
+    if (hiddenDescriptor) Object.defineProperty(document, 'hidden', hiddenDescriptor);
+
+    // Board repaint.
+    await reopen();
+    scene.refreshAll();
+    expect(scene.contextMenuController.isOpen).toBe(false);
+
+    // The target card leaving play (removed from state, then repainted).
+    await reopen();
+    scene.state.market.cards = scene.state.market.cards.filter(c => c.id !== biz.id);
+    scene.refreshAll();
+    expect(scene.contextMenuController.isOpen).toBe(false);
+
+    // A dismissal is presentation-only: no undo step and no transcript entry.
+    expect(scene.undoManager?.canUndo?.() ?? false).toBe(canUndoBefore);
+    expect((scene.state.activityLog ?? []).length).toBe(logCountBefore);
   });
 });
