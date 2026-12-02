@@ -225,6 +225,36 @@ describe('bounded risk: strong-hand path may take bounded debt', () => {
     expect(action.type).toBe('play-business-from-hand');
   });
 
+  it('is load-bearing: the same placement is refused for a weak hand', () => {
+    const business = makeBusinessCard({
+      id: 'biz-bakery-weak',
+      name: 'Bakery',
+      cost: 100,
+      baseIncome: 0,
+    });
+    // Same card, same coins — but the hand holds the business alone, so it is
+    // not strong and the floor applies.
+    const weak = createPlacementScenario({ coins: 100, hand: [business], market: [] });
+
+    expect(isStrongHand(weak)).toBe(false);
+    expect(isPlacementRiskAffordable(weak, 100)).toBe(false);
+    const action = choose(weak);
+    expect(action.type).not.toBe('play-business-from-hand');
+  });
+
+  it('takes no proactive loan on the strong-hand path', () => {
+    const state = createPlacementScenario({
+      coins: 100,
+      hand: strongHandCards(),
+      market: [],
+    });
+
+    playScenarioTurn(state, GreedyStrategy, RNG_SEED);
+
+    expect(state.pendingLoanOffer ?? null).toBeNull();
+    expect(state.gameResult).not.toBe('loss');
+  });
+
   it('bounds the strong-hand exception at the debt ceiling', () => {
     const state = createPlacementScenario({ coins: 100, hand: strongHandCards(), market: [] });
 

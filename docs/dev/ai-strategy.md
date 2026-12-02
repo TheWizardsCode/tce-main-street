@@ -97,12 +97,20 @@ acceptance is now split:
 | Community spaces | unchanged: still requires `score > 0` (`COMMUNITY_SPACE_SCORE_PENALTY`) |
 
 `isPlacementRiskAffordable(state, cost)` is the single bound: the resulting
-balance must clear the floor (or the debt ceiling for a strong hand). Engine
-legality already requires affordability, so a purchase cannot by itself push the
-balance negative — the ceiling is the defensive bound any future placement path
-must respect. `isStrongHand(state)` is true for a business plus an upgrade
-targeting it, or a business whose best placement anchors at least
+balance must clear the floor (or the debt ceiling for a strong hand).
+`isStrongHand(state)` is true for a business plus an upgrade targeting it, or a
+business whose best placement anchors at least
 `STRONG_HAND_SYNERGY_MATCH_THRESHOLD` (2) synergy neighbours.
+
+**Reachability of the debt ceiling (`MS-0MX6025ZO0051IKZ`).** Engine legality
+(`canPurchaseBusiness`, the `play-business-from-hand` enumeration) already
+requires affordability, so no *legal* placement can by itself leave a negative
+balance: the reachable strong-hand effect is spending through the floor down to
+zero. The ceiling exists so the contract is closed for any future placement path
+(composite plays, deferred payment, discounts) and so that the bailout-loan path
+(`MS-0MVPWS9L9001PVXG`) can never be reached through placement aggression. AI
+seats still take **no proactive loans**; a loan only ever appears from a closing
+balance made negative by end-of-turn costs, and is capped by the ceiling.
 
 ### Business-in-hand maintenance (AC2, MS-0MX6024GT006M5N4)
 
