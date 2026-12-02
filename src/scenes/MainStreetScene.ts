@@ -308,6 +308,13 @@ export class MainStreetScene extends CardGameScene {
   /** The pile's hover hit area (clamped to the free band right of the hand). */
   public staffPileHitArea?: Phaser.GameObjects.Rectangle;
 
+  /**
+   * Per-member face hit areas on the Staff Pile fan (MS-0MX5AGKLE0087H5E), in
+   * draw order (newest hire last/top). Rebuilt with the pile; undefined when
+   * the pile is absent, in replay mode or when the band was clamped away.
+   */
+  public staffPileMemberHitAreas?: Phaser.GameObjects.Rectangle[];
+
   public actionContainer!: Phaser.GameObjects.Container;
 
   // Activity Log panel
@@ -1124,6 +1131,49 @@ export class MainStreetScene extends CardGameScene {
   /** Completes a pending staff relocation at the clicked business slot. */
   public onMoveStaffDestination(slotIndex: number): void {
     (this.msTurnController as any).onMoveStaffDestinationClick(slotIndex);
+  }
+
+  // ── Staff Pile context-menu seams (MS-0MX5AGKLE0087H5E) ──────
+  /**
+   * Arms a staff relocation through the same turn-controller seam the roster's
+   * **Move** button uses (`onMoveStaffClick`).
+   */
+  public onMoveStaffClick(staffId: string): void {
+    (this.msTurnController as any).onMoveStaffClick(staffId);
+  }
+
+  /** Commits the armed relocation to `slotIndex` (same seam as the click). */
+  public onMoveStaffDestinationClick(slotIndex: number): void {
+    (this.msTurnController as any).onMoveStaffDestinationClick(slotIndex);
+  }
+
+  /**
+   * Opens the shared quoted lay-off confirm step for one staff member (the
+   * Staff Pile context menu's `Lay off`). Delegates to the overlay manager's
+   * `showStaffLayOffConfirm`, so the confirm and command match the roster.
+   */
+  public showStaffLayOffConfirm(staffId: string): void {
+    if (
+      this.msOverlayManager
+      && typeof (this.msOverlayManager as any).showStaffLayOffConfirm === 'function'
+    ) {
+      (this.msOverlayManager as any).showStaffLayOffConfirm(staffId);
+    }
+  }
+
+  /**
+   * Opens the Company Roster through the **same** `renderer.onOpenCompanyRoster`
+   * hand-off the pile's primary click uses, so the menu entry and a left click
+   * take the identical path.
+   */
+  public openCompanyRoster(): void {
+    const handoff = (this.msRenderer as { onOpenCompanyRoster?: () => void } | undefined)
+      ?.onOpenCompanyRoster;
+    if (handoff) {
+      handoff();
+      return;
+    }
+    this.showCompanyRoster();
   }
 
   /** Cancels a pending staff relocation, returning to the market phase. */

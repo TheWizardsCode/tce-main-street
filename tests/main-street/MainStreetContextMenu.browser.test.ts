@@ -26,6 +26,7 @@ import { pumpFrames, waitForCondition } from './helpers/browserWait';
 import { TUTORIAL_STATE_STORAGE_KEY } from '../../src/TutorialState';
 import { isPrimaryButton, isSecondaryButton } from '../../src/MainStreetContextMenu';
 import { canPlaceFromHand } from '../../src/MainStreetEngineCommands';
+import { layOffReputationCost } from '../../src/MainStreetRoster';
 import { ContextMenuSceneController, computeContextMenuPosition, suppressCanvasContextMenu } from '@ui';
 import {
   createEventDeck,
@@ -1745,5 +1746,266 @@ describe('applicant card context menu actions (MS-0MX5AGJYC008UZ3B)', () => {
     buttonSeam.mockRestore();
 
     expect(menuOutcome).toEqual(buttonOutcome);
+  }, 30_000);
+});
+
+// ── Staff Pile member actions (MS-0MX5AGKLE0087H5E) ─────────
+
+describe('Staff Pile member context menu (MS-0MX5AGKLE0087H5E)', () => {
+  let game: Phaser.Game | null = null;
+
+  afterEach(() => {
+    destroyGame(game);
+    game = null;
+    delete (globalThis as any).__CTX_GAME__;
+  });
+
+  /** A management-company member (no employment) with the card-type marker. */
+  function managementMember(id: string, name: string, ongoingCost: number): StaffCard {
+    return {
+      ...makeStaff(id),
+      name,
+      handSlotsAdded: 1,
+      allowedBusinessTypes: [],
+      specializationSkillIds: [],
+      ongoingCost,
+      employedAtSlot: undefined,
+    };
+  }
+
+  /** The pile's per-member hit area for one live staff id. */
+  function memberHit(scene: Scene, staffId: string): Phaser.GameObjects.Rectangle {
+    const hit = (scene.staffPileMemberHitAreas ?? []).find(
+      (candidate: Phaser.GameObjects.Rectangle) =>
+        candidate.name === `ms-staff-pile-member-${staffId}`,
+    );
+    if (!hit) {
+      const present = (scene.staffPileMemberHitAreas ?? []).map(
+        (candidate: Phaser.GameObjects.Rectangle) => candidate.name,
+      );
+      throw new Error(`No pile hit area for ${staffId} (present: ${present.join(', ')})`);
+    }
+    return hit;
+  }
+
+  /**
+   * Right-click one member face on its exposed left half.
+   *
+   * The fan overlaps by half a card, so the left half is the part of each face
+   * not covered by the next (higher) face; the top-most face is uncovered as
+   * well, so `x - 6` targets every member deterministically.
+   */
+  async function rightClickMember(scene: Scene, staffId: string): Promise<HTMLButtonElement[]> {
+    const hit = memberHit(scene, staffId);
+    await rightClickAt(scene.game as Phaser.Game, hit.x - 6, hit.y);
+    await waitForMenuOpen(scene);
+    return Array.from(menuRoot()?.querySelectorAll('button') ?? []) as HTMLButtonElement[];
+  }
+
+  function menuButtonByLabel(buttons: HTMLButtonElement[], label: string): HTMLButtonElement {
+    const button = buttons.find((b) => b.textContent === label);
+    if (!button) {
+      throw new Error(
+        `No menu entry "${label}" (painted: ${buttons.map((b) => b.textContent).join(', ')})`,
+      );
+    }
+    return button;
+  }
+
+  function clickMenuAction(button: HTMLButtonElement): void {
+    button.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+  }
+
+  /** All overlay text objects (buttons and labels) currently painted. */
+  function overlayTexts(scene: Scene): Phaser.GameObjects.Text[] {
+    return (scene.overlayObjects ?? []).filter(
+      (o: any) => typeof o?.text === 'string',
+    ) as Phaser.GameObjects.Text[];
+  }
+
+  function overlayButton(scene: Scene, label: string): Phaser.GameObjects.Text {
+    const button = overlayTexts(scene).find((o) => o.text === label);
+    if (!button) {
+      throw new Error(
+        `Overlay button ${label} not found. Present: ${overlayTexts(scene).map((o) => o.text).join(', ')}`,
+      );
+    }
+    return button;
+  }
+
+  it('right-click a member face opens that member\'s details and actions', async () => {
+    game = await bootGame();
+    (globalThis as any).__CTX_GAME__ = game;
+    const scene = getScene(game);
+    const alpha = managementMember('ctx-pile-a', 'Pile Alpha', 100);
+    const beta = managementMember('ctx-pile-b', 'Pile Beta', 200);
+    seedStreet(scene, [
+      { slot: 0, id: 'ctx-pile-src' },
+      { slot: 1, id: 'ctx-pile-dst' },
+    ]);
+    scene.state.staffCards = [alpha, beta];
+    scene.state.actionsRemaining = 5;
+    scene.state.uiPhase = 'market';
+    scene.state.phase = 'MarketPhase';
+    scene.refreshAll();
+    await pumpFrames(game, 6);
+
+    // ── Beta (the top-most, newest face) ─────────────────────
+    const betaButtons = await rightClickMember(scene, beta.id);
+    expect(menuIsVisible()).toBe(true);
+    expect(menuDetailLines().join('\n')).toContain('Pile Beta');
+    expect(menuDetailLines().join('\n')).not.toContain('Pile Alpha');
+    // Management-company staff have no legal relocation destination, so the
+    // member menu is Lay off + Open roster (never action-less, never disabled).
+    expect(betaButtons.map((b) => b.textContent)).toEqual(['Lay off', 'Open roster']);
+    resetMenu(scene);
+
+    // ── Alpha (an earlier face) ──────────────────────────────
+    const alphaButtons = await rightClickMember(scene, alpha.id);
+    expect(menuDetailLines().join('\n')).toContain('Pile Alpha');
+    expect(menuDetailLines().join('\n')).not.toContain('Pile Beta');
+    expect(alphaButtons.map((b) => b.textContent)).toEqual(['Lay off', 'Open roster']);
+    resetMenu(scene);
+
+    // ── The band/badge keeps the aggregate summary (AC5) ─────
+    const band = scene.staffPileHitArea as Phaser.GameObjects.Rectangle;
+    await rightClickAt(game, band.x, band.y);
+    await waitForMenuOpen(scene);
+    expect(menuDetailLines().join('\n')).toContain('Management Company Staff');
+    expect(menuDetailLines().join('\n')).toContain('Pile Alpha');
+    expect(menuDetailLines().join('\n')).toContain('Pile Beta');
+    expect(menuRoot()?.querySelectorAll('button').length ?? 0).toBe(0);
+    resetMenu(scene);
+  }, 30_000);
+
+  it('Move to <business> relocates the member and charges exactly one action', async () => {
+    game = await bootGame();
+    (globalThis as any).__CTX_GAME__ = game;
+    const scene = getScene(game);
+    const member = managementMember('ctx-pile-move', 'Pile Mover', 0);
+    seedStreet(scene, [
+      { slot: 0, id: 'ctx-pile-move-src' },
+      { slot: 1, id: 'ctx-pile-move-dst' },
+    ]);
+    scene.state.staffCards = [member];
+    scene.state.actionsRemaining = 5;
+    scene.state.uiPhase = 'market';
+    scene.state.phase = 'MarketPhase';
+    scene.uiPhase = 'market';
+    scene.refreshAll();
+    await pumpFrames(game, 6);
+
+    // Paint the face while the member is still management-company, then make
+    // it an employed relocation target from LIVE state without a repaint.
+    // Management-company staff are never employed at a business (engine rule
+    // MS-0MW3JXF6U00753LB), so this is the only way to drive the shared
+    // relocation predicate through a real face press; the menu resolves the
+    // member by live id at press time, exactly as it does in play.
+    const hit = memberHit(scene, member.id);
+    const live = scene.state.staffCards[0] as StaffCard;
+    live.employedAtSlot = 0;
+    (scene.state.streetGrid[0] as BusinessCard).employedStaff = [live];
+    const actionsBefore = scene.state.actionsRemaining;
+    const undoBefore = scene.undoManager.undoSize;
+    const destination = scene.state.streetGrid[1] as BusinessCard;
+
+    const buttons = await rightClickMember(scene, member.id);
+    expect(buttons.map((b) => b.textContent)).toEqual([
+      `Move to ${destination.name}`,
+      'Lay off',
+      'Open roster',
+    ]);
+    clickMenuAction(menuButtonByLabel(buttons, `Move to ${destination.name}`));
+
+    await waitForCondition(() => (scene.state.staffCards[0] as StaffCard)?.employedAtSlot === 1, {
+      label: 'pile member relocated',
+    });
+    expect(scene.state.actionsRemaining).toBe(actionsBefore - 1);
+    expect(scene.undoManager.undoSize).toBe(undoBefore + 1);
+    expect(scene.contextMenuController.isOpen).toBe(false);
+  }, 30_000);
+
+  it('Lay off shows the quoted confirm; Cancel changes nothing and Confirm executes', async () => {
+    game = await bootGame();
+    (globalThis as any).__CTX_GAME__ = game;
+    const scene = getScene(game);
+    const member = managementMember('ctx-pile-layoff', 'Pile Layoff', 150);
+    seedStreet(scene, [{ slot: 0, id: 'ctx-pile-layoff-src' }]);
+    scene.state.staffCards = [member];
+    scene.state.resourceBank.coins = 1000;
+    scene.state.resourceBank.reputation = 1000;
+    scene.state.actionsRemaining = 5;
+    scene.state.uiPhase = 'market';
+    scene.state.phase = 'MarketPhase';
+    scene.refreshAll();
+    await pumpFrames(game, 6);
+
+    // ── Cancel: quoted confirm, no state change ──────────────
+    const undoBefore = scene.undoManager.undoSize;
+    let buttons = await rightClickMember(scene, member.id);
+    clickMenuAction(menuButtonByLabel(buttons, 'Lay off'));
+    await pumpFrames(game, 2);
+    const confirmText = overlayTexts(scene).map((o) => o.text).join('\n');
+    expect(confirmText).toContain('Lay off Pile Layoff?');
+    expect(confirmText).toContain("One turn's salary:");
+    expect(confirmText).toContain('Reputation:');
+    expect(overlayTexts(scene).map((o) => o.text)).toContain('[ Confirm ]');
+    expect(overlayTexts(scene).map((o) => o.text)).toContain('[ Cancel ]');
+    overlayButton(scene, '[ Cancel ]').emit('pointerdown');
+    await pumpFrames(game, 2);
+    expect(scene.state.staffCards.some((m: StaffCard) => m.id === member.id)).toBe(true);
+    expect(scene.state.resourceBank.coins).toBe(1000);
+    expect(scene.state.resourceBank.reputation).toBe(1000);
+    expect(scene.undoManager.undoSize).toBe(undoBefore);
+
+    // ── Confirm: the quoted transition runs, through the undo manager ──
+    buttons = await rightClickMember(scene, member.id);
+    clickMenuAction(menuButtonByLabel(buttons, 'Lay off'));
+    await pumpFrames(game, 2);
+    overlayButton(scene, '[ Confirm ]').emit('pointerdown');
+    await waitForCondition(
+      () => !scene.state.staffCards.some((m: StaffCard) => m.id === member.id),
+      { label: 'pile member laid off' },
+    );
+    expect(scene.state.resourceBank.coins).toBe(1000 - 150);
+    expect(scene.state.resourceBank.reputation).toBe(1000 - layOffReputationCost(150));
+    expect(scene.undoManager.undoSize).toBe(undoBefore + 1);
+    expect(
+      (scene.state.activityLog ?? []).some((line: { text?: string }) =>
+        (line.text ?? '').includes('Laid off Pile Layoff'),
+      ),
+    ).toBe(true);
+    // The pile is rebuilt without the member and the context menu is closed.
+    expect((scene.staffPileMemberHitAreas ?? []).length).toBe(0);
+    expect(scene.contextMenuController.isOpen).toBe(false);
+  }, 30_000);
+
+  it('Open roster and a left-click on a member face share the roster hand-off', async () => {
+    game = await bootGame();
+    (globalThis as any).__CTX_GAME__ = game;
+    const scene = getScene(game);
+    const member = managementMember('ctx-pile-roster', 'Pile Roster', 100);
+    seedStreet(scene, [{ slot: 0, id: 'ctx-pile-roster-src' }]);
+    scene.state.staffCards = [member];
+    scene.state.actionsRemaining = 5;
+    scene.state.uiPhase = 'market';
+    scene.state.phase = 'MarketPhase';
+    scene.refreshAll();
+    await pumpFrames(game, 6);
+
+    const openRoster = spyNoop(scene, 'showCompanyRoster');
+
+    // Right-click the member face: the menu never opens the roster.
+    const buttons = await rightClickMember(scene, member.id);
+    expect(openRoster).not.toHaveBeenCalled();
+    clickMenuAction(menuButtonByLabel(buttons, 'Open roster'));
+    await pumpFrames(game, 2);
+    expect(openRoster).toHaveBeenCalledTimes(1);
+    expect(scene.contextMenuController.isOpen).toBe(false);
+
+    // A left-click on the same face still opens the roster (AC5).
+    const hit = memberHit(scene, member.id);
+    hit.emit('pointerdown', primaryPointer(hit.x, hit.y));
+    expect(openRoster).toHaveBeenCalledTimes(2);
   }, 30_000);
 });

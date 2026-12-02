@@ -32,6 +32,12 @@ import {
   isHandContextMenuAction,
   isStreetContextMenuAction,
   isApplicantContextMenuAction,
+  isStaffPileContextMenuAction,
+  staffPileActions,
+  staffPileMoveActionId,
+  STAFF_PILE_LAY_OFF_ACTION_ID,
+  STAFF_PILE_OPEN_ROSTER_ACTION_ID,
+  STAFF_PILE_MOVE_ACTION_PREFIX,
   APPLICANT_DECLINE_ACTION_ID,
   APPLICANT_HIRE_ACTION_ID,
   HAND_APPLY_ACTION_PREFIX,
@@ -47,6 +53,7 @@ import {
   type ContextMenuTarget,
   type HandContextMenuAction,
   type StreetContextMenuAction,
+  type StaffPileContextMenuAction,
 } from '../../src/MainStreetContextMenu';
 import { canHireStaffApplicant, canPlaceFromHand } from '../../src/MainStreetEngineCommands';
 import { canSellBusiness, canCloseBusiness } from '../../src/MainStreetMarket';
@@ -56,6 +63,7 @@ import {
   formatSoldCardTooltip,
 } from '../../src/MainStreetFormatting';
 import {
+  buildStaffPileMemberTooltipInfo,
   buildStaffPileTooltip,
   buildStreetBusinessTooltipInfo,
 } from '../../src/scenes/MainStreetHudTooltips';
@@ -270,7 +278,7 @@ describe('detail reuse per surface (AC2)', () => {
     const mgmtStaff = { ...makeStaff('ctx-mgmt-a'), handSlotsAdded: 1, actionsPerTurn: 1 };
     state.staffCards = [mgmtStaff];
 
-    const target: ContextMenuTarget = { surface: 'staff-pile', memberIndex: 0 };
+    const target: ContextMenuTarget = { surface: 'staff-pile' };
     const expected = buildStaffPileTooltip(state);
     expect(expected).not.toBeNull();
     expect(tooltipDetailLines(target, state).join('\n')).toBe(expected as string);
@@ -294,7 +302,7 @@ describe('event-time target resolution (AC3)', () => {
     expect(tooltipDetailLines({ surface: 'street', slotIndex: 3 }, state)).toEqual([]);
     expect(tooltipDetailLines({ surface: 'hand', index: 5 }, state)).toEqual([]);
     expect(tooltipDetailLines({ surface: 'applicant' }, state)).toEqual([]);
-    expect(tooltipDetailLines({ surface: 'staff-pile', memberIndex: 0 }, state)).toEqual([]);
+    expect(tooltipDetailLines({ surface: 'staff-pile' }, state)).toEqual([]);
   });
 
   it('re-reads live state: a market shift after a paint resolves to the new card', () => {
@@ -356,6 +364,10 @@ function expectSingleAction(
   const actions = buildCardContextMenu(target, state).actions;
   expect(actions).toHaveLength(1);
   const [action] = actions;
+  // The helper is only used for market descriptors; narrow first so the
+  // union member's typed data is readable.
+  expect(isMarketContextMenuAction(action)).toBe(true);
+  if (!isMarketContextMenuAction(action)) return;
   expect(action.id).toBe(expected.id);
   expect(action.label).toBe(expected.label);
   expect(action.surface).toBe('market');
@@ -363,7 +375,6 @@ function expectSingleAction(
   expect(action.kind).toBe(expected.kind);
   // Offered actions are always live: illegal ones are omitted, never disabled.
   expect(action.enabled).not.toBe(false);
-  expect(isMarketContextMenuAction(action)).toBe(true);
 }
 
 describe('market-row action model', () => {
@@ -497,7 +508,7 @@ describe('market-row action model', () => {
     // (MS-0MX5AGJ9L000K3TO, MS-0MX5AGJYC008UZ3B); these remain details-only
     // until their slices land.
     const targets: ContextMenuTarget[] = [
-      { surface: 'staff-pile', memberIndex: 0 },
+      { surface: 'staff-pile' },
       { surface: 'incident-deck' },
     ];
     for (const target of targets) {
@@ -530,6 +541,14 @@ function dispatchHost(state: ReturnType<typeof baseState>) {
     closeStreetSlot: (slotIndex) => { calls.push({ seam: 'closeStreetSlot', slotIndex }); },
     onHireApplicant: () => { calls.push({ seam: 'onHireApplicant' }); },
     onDeclineApplicant: () => { calls.push({ seam: 'onDeclineApplicant' }); },
+    onMoveStaffClick: (staffId) => { calls.push({ seam: 'onMoveStaffClick', staffId }); },
+    onMoveStaffDestinationClick: (slotIndex) => {
+      calls.push({ seam: 'onMoveStaffDestinationClick', slotIndex });
+    },
+    showStaffLayOffConfirm: (staffId) => {
+      calls.push({ seam: 'showStaffLayOffConfirm', staffId });
+    },
+    openCompanyRoster: () => { calls.push({ seam: 'openCompanyRoster' }); },
   };
   return { host, calls };
 }
@@ -1302,7 +1321,7 @@ describe('applicant action model (AC1–AC2, AC5–AC6)', () => {
       { surface: 'market', slotIndex: 0 },
       { surface: 'hand', index: 0 },
       { surface: 'street', slotIndex: 0 },
-      { surface: 'staff-pile', memberIndex: 0 },
+      { surface: 'staff-pile' },
       { surface: 'incident-deck' },
     ];
     for (const target of otherTargets) {
@@ -1385,6 +1404,226 @@ describe('applicant action dispatch translation (AC3–AC4)', () => {
     // The applicant is no longer pending.
     state.pendingApplicant = null;
     expect(dispatchContextMenuAction(action, target, host)).toBeNull();
+    expect(calls).toEqual([]);
+  });
+});
+
+// ── Staff Pile member actions (MS-0MX5AGKLE0087H5E) ─────────
+
+/**
+ * A management-company member: the card-type marker (`handSlotsAdded`) with no
+ * assignment. Pile membership is derived from that marker, never from a save
+ * field.
+ */
+function managementMember(id: string, overrides: Partial<StaffCard> = {}): StaffCard {
+  return {
+    ...makeStaff(id),
+    handSlotsAdded: 1,
+    allowedBusinessTypes: [],
+    ongoingCost: 100,
+    ...overrides,
+  };
+}
+
+/**
+ * A member the shared relocation predicate accepts: employed at slot 0 and a
+ * generalist (empty `allowedBusinessTypes`), with a second business on the
+ * street so slot 1 is a legal destination.
+ *
+ * The engine never actually employs a management-company member (MS-0MW3JXF6U00753LB),
+ * so this fixture exists to exercise the model's derivation/dispatch branch
+ * that the ACs require; the pile's normal-play members have no legal
+ * destination and therefore no move entry.
+ */
+function movableMemberState(id = 'ctx-pile-movable') {
+  const state = baseState();
+  state.actionsRemaining = 5;
+  state.streetGrid[0] = makeBusiness('ctx-pile-src');
+  state.streetGrid[1] = makeBusiness('ctx-pile-dst');
+  const member: StaffCard = {
+    ...managementMember(id),
+    employedAtSlot: 0,
+  };
+  state.staffCards = [member];
+  ((state.streetGrid[0] as BusinessCard).employedStaff as StaffCard[]) = [member];
+  return { state, member };
+}
+
+describe('Staff Pile member actions (MS-0MX5AGKLE0087H5E)', () => {
+  it('describes the pressed member, not the whole payroll', () => {
+    const state = baseState();
+    const a = managementMember('ctx-pile-a', { name: 'Pile Alpha' });
+    const b = managementMember('ctx-pile-b', { name: 'Pile Beta' });
+    state.staffCards = [a, b];
+
+    const memberLines = tooltipDetailLines(
+      { surface: 'staff-pile', staffId: b.id },
+      state,
+    );
+    expect(memberLines.join('\n')).toContain('Pile Beta');
+    expect(memberLines.join('\n')).not.toContain('Pile Alpha');
+    expect(memberLines).toEqual(
+      (buildStaffPileMemberTooltipInfo(state, b.id) as string).split('\n'),
+    );
+
+    // The aggregate summary stays reachable on the badge/band target.
+    const aggregate = tooltipDetailLines({ surface: 'staff-pile' }, state);
+    expect(aggregate.join('\n')).toBe(buildStaffPileTooltip(state) as string);
+    expect(aggregate.join('\n')).toContain('Pile Alpha');
+    expect(aggregate.join('\n')).toContain('Pile Beta');
+  });
+
+  it('resolves a missing member id to no detail lines and no actions', () => {
+    const state = baseState();
+    state.staffCards = [managementMember('ctx-pile-only')];
+    const target: ContextMenuTarget = { surface: 'staff-pile', staffId: 'ctx-pile-gone' };
+    expect(tooltipDetailLines(target, state)).toEqual([]);
+    expect(staffPileActions(target, state)).toEqual([]);
+    expect(buildCardContextMenu(target, state).actions).toEqual([]);
+  });
+
+  it('offers Lay off then Open roster when no destination is legal', () => {
+    const state = baseState();
+    const member = managementMember('ctx-pile-no-dest');
+    state.staffCards = [member];
+    state.actionsRemaining = 5;
+    state.streetGrid[0] = makeBusiness('ctx-pile-biz');
+
+    const target: ContextMenuTarget = { surface: 'staff-pile', staffId: member.id };
+    const actions = staffPileActions(target, state);
+    // Management-company staff are never employed at a business, so the shared
+    // predicate yields no destination and no Move entry is painted.
+    expect(actions.map(a => a.id)).toEqual([
+      STAFF_PILE_LAY_OFF_ACTION_ID,
+      STAFF_PILE_OPEN_ROSTER_ACTION_ID,
+    ]);
+    expect(actions.map(a => a.label)).toEqual(['Lay off', 'Open roster']);
+    // Never action-less where an action exists.
+    expect(buildCardContextMenu(target, state).actions).toHaveLength(2);
+  });
+
+  it('offers one Move per legal destination, then Lay off and Open roster', () => {
+    const { state, member } = movableMemberState();
+    const target: ContextMenuTarget = { surface: 'staff-pile', staffId: member.id };
+
+    const actions = staffPileActions(target, state);
+    expect(actions.map(a => a.id)).toEqual([
+      staffPileMoveActionId(1),
+      STAFF_PILE_LAY_OFF_ACTION_ID,
+      STAFF_PILE_OPEN_ROSTER_ACTION_ID,
+    ]);
+    const move = actions[0];
+    expect(move.label).toBe(`Move to ${(state.streetGrid[1] as BusinessCard).name}`);
+    expect(move.kind).toBe('move');
+    expect(move.surface).toBe('staff-pile');
+    expect(move.staffId).toBe(member.id);
+    expect(move.slotIndex).toBe(1);
+    // The source slot is not offered as a destination.
+    expect(actions.some(a => a.slotIndex === 0)).toBe(false);
+    // The model's entries satisfy the shared descriptor guard.
+    for (const action of actions) expect(isStaffPileContextMenuAction(action)).toBe(true);
+  });
+
+  it('omits Move when the daily action budget is spent', () => {
+    const { state, member } = movableMemberState();
+    state.actionsRemaining = 0;
+    const target: ContextMenuTarget = { surface: 'staff-pile', staffId: member.id };
+    expect(staffPileActions(target, state).map(a => a.id)).toEqual([
+      STAFF_PILE_LAY_OFF_ACTION_ID,
+      STAFF_PILE_OPEN_ROSTER_ACTION_ID,
+    ]);
+  });
+
+  it('keeps stable ids and rejects a forged id/kind pair', () => {
+    const { state, member } = movableMemberState();
+    const target: ContextMenuTarget = { surface: 'staff-pile', staffId: member.id };
+    const [move, layOff, openRoster] = staffPileActions(target, state);
+
+    expect(move.id).toBe(`${STAFF_PILE_MOVE_ACTION_PREFIX}-1`);
+    expect(layOff.id).toBe('pile-lay-off');
+    expect(openRoster.id).toBe('pile-open-roster');
+
+    const forgedMove = { ...move, id: 'pile-move-2' };
+    expect(isStaffPileContextMenuAction(forgedMove)).toBe(false);
+    const forgedLayOff = { ...layOff, id: STAFF_PILE_OPEN_ROSTER_ACTION_ID };
+    expect(isStaffPileContextMenuAction(forgedLayOff)).toBe(false);
+    const forgedKind = { ...openRoster, kind: 'lay-off' as const };
+    expect(isStaffPileContextMenuAction(forgedKind)).toBe(false);
+    // Disjoint from every other slice's guard.
+    expect(isMarketContextMenuAction(openRoster)).toBe(false);
+    expect(isHandContextMenuAction(openRoster)).toBe(false);
+    expect(isStreetContextMenuAction(openRoster)).toBe(false);
+    expect(isApplicantContextMenuAction(openRoster)).toBe(false);
+  });
+});
+
+describe('Staff Pile action dispatch translation (MS-0MX5AGKLE0087H5E AC4)', () => {
+  it('maps Move to the relocation seams, charging the destination once', () => {
+    const { state, member } = movableMemberState();
+    const target: ContextMenuTarget = { surface: 'staff-pile', staffId: member.id };
+    const { host, calls } = dispatchHost(state);
+    const [move] = staffPileActions(target, state);
+
+    expect(dispatchContextMenuAction(move, target, host)).toBe('onMoveStaffDestinationClick');
+    expect(calls).toEqual([
+      { seam: 'onMoveStaffClick', staffId: member.id },
+      { seam: 'onMoveStaffDestinationClick', slotIndex: 1 },
+    ]);
+  });
+
+  it('maps Lay off and Open roster to their shared seams', () => {
+    const state = baseState();
+    const member = managementMember('ctx-pile-seams');
+    state.staffCards = [member];
+    const target: ContextMenuTarget = { surface: 'staff-pile', staffId: member.id };
+    const { host, calls } = dispatchHost(state);
+    const [layOff, openRoster] = staffPileActions(target, state);
+
+    expect(dispatchContextMenuAction(layOff, target, host)).toBe('showStaffLayOffConfirm');
+    expect(dispatchContextMenuAction(openRoster, target, host)).toBe('openCompanyRoster');
+    expect(calls).toEqual([
+      { seam: 'showStaffLayOffConfirm', staffId: member.id },
+      { seam: 'openCompanyRoster' },
+    ]);
+  });
+
+  it('returns null for a foreign id, a member mismatch, a stale member or a stale destination', () => {
+    const { state, member } = movableMemberState();
+    const target: ContextMenuTarget = { surface: 'staff-pile', staffId: member.id };
+    const { host, calls } = dispatchHost(state);
+    const [move] = staffPileActions(target, state);
+
+    // Foreign id.
+    expect(dispatchContextMenuAction(
+      { id: 'pile-promote', label: 'Promote' },
+      target,
+      host,
+    )).toBeNull();
+    // Non-Staff-Pile target.
+    expect(dispatchContextMenuAction(move, { surface: 'market', slotIndex: 0 }, host)).toBeNull();
+    // Aggregate badge/band target carries no member.
+    expect(dispatchContextMenuAction(move, { surface: 'staff-pile' }, host)).toBeNull();
+    // A repaint rebuilt the fan for a different member.
+    const otherMemberAction: StaffPileContextMenuAction = {
+      ...move,
+      staffId: 'ctx-pile-other',
+    };
+    expect(dispatchContextMenuAction(otherMemberAction, target, host)).toBeNull();
+    // The member left the company after the menu was painted.
+    state.staffCards = [];
+    expect(dispatchContextMenuAction(move, target, host)).toBeNull();
+    expect(calls).toEqual([]);
+  });
+
+  it('returns null when the destination is no longer legal at dispatch time', () => {
+    const { state, member } = movableMemberState();
+    const target: ContextMenuTarget = { surface: 'staff-pile', staffId: member.id };
+    const { host, calls } = dispatchHost(state);
+    const [move] = staffPileActions(target, state);
+
+    // The destination business was removed between paint and choose.
+    state.streetGrid[1] = null;
+    expect(dispatchContextMenuAction(move, target, host)).toBeNull();
     expect(calls).toEqual([]);
   });
 });

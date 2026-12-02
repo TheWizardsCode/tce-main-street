@@ -46,14 +46,16 @@ action buttons; the action slices append entries to the same model.
   and Staff Applicant → `buildCardTooltipInfo(...)`; street →
   `buildStreetBusinessTooltipInfo(state, slotIndex)` (extracted from
   `drawBusinessSlot()`, which now calls it for its hover too); Staff Pile →
-  `buildStaffPileTooltip(state)` (the pile still has one aggregate hit area, so
-  its menu describes the pile until the per-member slice lands). The face-down
-  Incident deck has no hit area or tooltip yet and is wired by its own slice.
+  `buildStaffPileMemberTooltipInfo(state, staffId)` for a pressed member face and
+  `buildStaffPileTooltip(state)` for the aggregate badge/band target. The
+  face-down Incident deck has no hit area or tooltip yet and is wired by its own
+  slice.
 - **Event-time targeting.** The target is a `ContextMenuTarget` union of live
   indices (`market` slot, `street` slot, `hand` index, `applicant`,
-  `staff-pile` member, `incident-deck`), resolved from state at press time and
-  carried on the request — never captured at paint time, so a repaint or a
-  market/hand shift cannot make the menu act on the wrong card.
+  `staff-pile` member id or aggregate `staff-pile`, `incident-deck`), resolved
+  from state at press time and carried on the request — never captured at paint
+  time, so a repaint or a market/hand shift cannot make the menu act on the
+  wrong card.
 - **Dismissal contract.** The menu closes without changing state on **Escape**,
   an outside left **or** right click, `window` blur / document
   `visibilitychange`, a board repaint (`refreshAll()` calls `dismiss()`) and the
@@ -112,7 +114,8 @@ predicate the equivalent click/drag seam itself runs, and an illegal action is
 | Hand | event (Investment) | `Play` | `canPlayEvent` |
 | Hand | event (Incident) | — (no `Play`) | Incident events cannot be played from hand |
 | Hand | any card | `Discard` (always offered) | the discard path is action-free; its own phase/tutorial guard supplies the rejection feedback |
-| Staff Pile | any | — details only | its action slice is pending |
+| Staff Pile | member face | `Move to <business name>` (one per legal destination), `Lay off`, `Open roster` | member resolved live by `staffId`; moves via `canMoveStaffOnBusiness` + a live action budget; lay-off/roster always offered |
+| Staff Pile | badge/band (no member) | — details only | aggregate payroll summary |
 
 - **Stable ids, typed data and 1-based labels.** Hand ids carry the **0-based**
   indices (`hand-place-<handIndex>-<slotIndex>`,
@@ -179,6 +182,46 @@ action is **omitted** — never offered disabled.
 - **Refund is not a gate.** A sale is free, so an empty purse (or a zero
   refund) never hides `Sell`; the dialog still shows the sale value and the
   menu offers the same transition.
+
+### Staff Pile member actions (MS-0MX5AGKLE0087H5E)
+
+Each drawn face on the Staff Pile fan is its own interactive object, so a
+right-click resolves **that** member from live state (by stable `staffId`) and
+opens their actions. `staffPileActions(target, state)` returns the ordered
+entries and `buildCardContextMenu` supplies them as `actions`.
+
+| Surface | Member state | Menu action | Gate |
+|---|---|---|---|
+| Staff Pile member face | any live member | `Move to <business name>` (one per legal destination) | `canMoveStaffOnBusiness(state, staffId, slotIndex)` and an action left (relocation costs 1) |
+| Staff Pile member face | any live member | `Lay off` | always offered; opens the shared quoted confirm that runs `letGoStaffCommand` |
+| Staff Pile member face | any live member | `Open roster` | always offered; the same `renderer.onOpenCompanyRoster` hand-off a left click uses |
+| Staff Pile member face | no legal destination (every management-company member in play) | `Lay off`, `Open roster` | `Move` omitted, never disabled — the menu is never action-less |
+| Staff Pile badge/band | no member | — details only | aggregate `buildStaffPileTooltip` summary |
+
+- **Per-member hit model.** Each face carries a transparent hit area named
+  `ms-staff-pile-member-<staffId>`; the clamped band hit area sits beneath them
+  for the aggregate summary and the roster left-click. A left-click on a member
+  face still opens the Company Roster; hovering a face shows that member's card
+  details (the same lines the menu paints), while the aggregate summary stays on
+  the badge/band. The pile is still torn down and rebuilt per refresh, so no
+  game objects leak.
+- **Stable ids and typed data.** Move entries use `pile-move-<slotIndex>`, the
+  lay-off entry `pile-lay-off` and the roster entry `pile-open-roster`, each
+  carrying `surface`, `kind`, `staffId` and (for a move) `slotIndex`. Dispatch
+  never parses a label and re-reads the member by id.
+- **Dispatch reuses the shared paths.** `Move` arms the pending relocation via
+  `onMoveStaffClick(staffId)` and commits the chosen slot via
+  `onMoveStaffDestinationClick(slotIndex)` (the roster's own flow, so exactly
+  one action is charged); `Lay off` opens the same quoted confirm the roster row
+  shows, whose `[ Confirm ]` runs `letGoStaffCommand`; `Open roster` calls the
+  same `renderer.onOpenCompanyRoster` hand-off as the pile's primary click. A
+  foreign id, a member that left play, a non-Staff-Pile target or a destination
+  that is no longer legal resolves to `null` — an explicit no-op.
+- **Management-company staff are never employed at a business** (GDD D.4.2,
+  MS-0MW3JXF6U00753LB), so in normal play a pile member has no legal `Move`
+  destination and only `Lay off` + `Open roster` are painted. The `Move` branch
+  is implemented and unit-tested against the shared relocation predicate so the
+  model stays correct if that rule ever changes.
 
 ### Applicant actions (MS-0MX5AGJYC008UZ3B)
 

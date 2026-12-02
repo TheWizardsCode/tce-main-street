@@ -52,7 +52,7 @@ import type { LoanPayoff } from '../MainStreetLoans';
 import { formatCompetitiveScoreboardBadge } from './MainStreetCompetitiveScoreboard';
 import { buildMoveStaffAffordance, HUD_TOOLTIP_I18N_KEYS } from './MainStreetHudTooltips';
 import { buildBusinessStaffRows, type BusinessStaffRow } from '../MainStreetBusinessStaff';
-import { buildCompanyRoster, buildLayOffConfirmContent, type CompanyRosterRow, type UnassignedBusinessStaffRow } from '../MainStreetRoster';
+import { buildCompanyRoster, buildLayOffConfirmContent, type CompanyRosterRow, type LayOffConfirmContent, type UnassignedBusinessStaffRow } from '../MainStreetRoster';
 import { formatCoins } from './MainStreetLoanRowModel';
 import { TIER_DEFINITIONS, ORDERED_TIER_DEFINITIONS, highestUnlockedTier } from '../MainStreetTiers';
 import {
@@ -870,90 +870,65 @@ export class MainStreetOverlayContent {
     /** Opens the quoted confirm step for exactly this member's row. */
     const showLayOffConfirm = (row: BusinessStaffRow) => {
       clearConfirm();
-      const copy = buildLayOffConfirmContent(row);
-      const cW = 440;
-      const cH = 210;
-      const cX = centerX;
-      const cY = s.layout.gameH / 2 - cH / 2;
-      const cOverlay = createOverlayBackground(
-        s, { depth: 202, alpha: 0.5 }, { width: cW, height: cH, color: 0x000000, alpha: 1.0, depth: 203 },
-      );
-      for (const obj of cOverlay.objects) addConfirmObject(obj);
+      // Layout and copy come from the shared helper/builder, so every lay-off
+      // door (this dialog, the Company Roster and the Staff Pile context menu)
+      // paints and charges the same thing (MS-0MX5AGKLE0087H5E).
+      const objects = this.createLayOffConfirmObjects(
+        buildLayOffConfirmContent(row),
+        () => {
+          // Re-resolve the row's member id against the CURRENT staffCards, so a
+          // stale row (member already gone, e.g. after an undo) flashes feedback
+          // and re-renders instead of acting on a shifted index (AC4).
+          const index = ((s.state.staffCards ?? []) as StaffCard[]).findIndex((m) => m.id === row.memberId);
+          if (index === -1) {
+            flashError(s, `Cannot lay off ${row.name}: no longer employed here.`);
+            safePlaySound(s, COMMON_SFX_KEYS.ILLEGAL_MOVE);
+            clearConfirm();
+            renderStaffSection();
+            s.refreshAll();
+            return;
+          }
+          let laidOff = false;
+          try {
+            const cmd = letGoStaffCommand(s.state, index);
+            if (s.undoManager) {
+              s.undoManager.execute(cmd);
+            } else {
+              cmd.execute();
+            }
+            // Quote the charges actually applied — not hard-coded −1/−1
+            // (MS-0MWCB36A8002NKBX AC5).
+            addLog(
+              s.state,
+              `Laid off ${row.name} (−${formatCoins(row.layOffCoins)} coins, −${row.layOffReputation} reputation)`,
+              'loss',
+            );
+            flashConfirmation(
+              s,
+              `Laid off ${row.name} (−${formatCoins(row.layOffCoins)} coins, −${row.layOffReputation} reputation)`,
+            );
+            laidOff = true;
+          } catch (e) {
+            console.error('[LayOff] Failed:', e);
+            flashError(s, `Error laying off: ${(e as Error).message}`);
+          }
 
-      const confirmTitle = s.add.text(cX, cY + 26, copy.title, {
-        fontSize: '18px', fontStyle: 'bold', color: '#ffcc44', fontFamily: FONT_FAMILY,
-        align: 'center', wordWrap: { width: cW - 60 },
-      }).setOrigin(0.5).setDepth(204);
-      if (s.hudContainer) s.hudContainer.add(confirmTitle);
-      addConfirmObject(confirmTitle);
-
-      const costLine = s.add.text(
-        cX, cY + 78,
-        copy.body,
-        { fontSize: '14px', color: '#ddccbb', fontFamily: FONT_FAMILY, align: 'center', lineSpacing: 6 },
-      ).setOrigin(0.5, 0).setDepth(204);
-      if (s.hudContainer) s.hudContainer.add(costLine);
-      addConfirmObject(costLine);
-
-      const confirmBtn = createOverlayButton(s, cX - 90, cY + cH - 44, '[ Confirm ]', 204);
-      if (s.hudContainer) s.hudContainer.add(confirmBtn);
-      addConfirmObject(confirmBtn);
-      confirmBtn.on('pointerdown', () => {
-        // Re-resolve the row's member id against the CURRENT staffCards, so a
-        // stale row (member already gone, e.g. after an undo) flashes feedback
-        // and re-renders instead of acting on a shifted index (AC4).
-        const index = ((s.state.staffCards ?? []) as StaffCard[]).findIndex((m) => m.id === row.memberId);
-        if (index === -1) {
-          flashError(s, `Cannot lay off ${row.name}: no longer employed here.`);
-          safePlaySound(s, COMMON_SFX_KEYS.ILLEGAL_MOVE);
           clearConfirm();
+          // The dialog stays open: rebuild the rows in place (the laid-off
+          // member's row disappears and the panel shrinks to fit) and refresh
+          // the world + undo buttons (AC3).
           renderStaffSection();
           s.refreshAll();
-          return;
-        }
-        let laidOff = false;
-        try {
-          const cmd = letGoStaffCommand(s.state, index);
-          if (s.undoManager) {
-            s.undoManager.execute(cmd);
-          } else {
-            cmd.execute();
-          }
-          // Quote the charges actually applied — not hard-coded −1/−1
-          // (MS-0MWCB36A8002NKBX AC5).
-          addLog(
-            s.state,
-            `Laid off ${row.name} (−${formatCoins(row.layOffCoins)} coins, −${row.layOffReputation} reputation)`,
-            'loss',
-          );
-          flashConfirmation(
-            s,
-            `Laid off ${row.name} (−${formatCoins(row.layOffCoins)} coins, −${row.layOffReputation} reputation)`,
-          );
-          laidOff = true;
-        } catch (e) {
-          console.error('[LayOff] Failed:', e);
-          flashError(s, `Error laying off: ${(e as Error).message}`);
-        }
-
-        clearConfirm();
-        // The dialog stays open: rebuild the rows in place (the laid-off
-        // member's row disappears and the panel shrinks to fit) and refresh
-        // the world + undo buttons (AC3).
-        renderStaffSection();
-        s.refreshAll();
-        s.refreshUndoRedoButtons(s.undoManager.canUndo(), s.undoManager.canRedo());
-        // Discard SFX on success, illegal-move on failure.
-        safePlaySound(s, laidOff ? SFX_KEYS.DISCARD : COMMON_SFX_KEYS.ILLEGAL_MOVE);
-      });
-
-      const cancelBtn = createOverlayButton(s, cX + 90, cY + cH - 44, '[ Cancel ]', 204);
-      if (s.hudContainer) s.hudContainer.add(cancelBtn);
-      addConfirmObject(cancelBtn);
-      cancelBtn.on('pointerdown', () => {
-        safePlaySound(s, COMMON_SFX_KEYS.UI_CLICK);
-        clearConfirm(); // no state change — rows reappear untouched
-      });
+          s.refreshUndoRedoButtons(s.undoManager.canUndo(), s.undoManager.canRedo());
+          // Discard SFX on success, illegal-move on failure.
+          safePlaySound(s, laidOff ? SFX_KEYS.DISCARD : COMMON_SFX_KEYS.ILLEGAL_MOVE);
+        },
+        () => {
+          safePlaySound(s, COMMON_SFX_KEYS.UI_CLICK);
+          clearConfirm(); // no state change — rows reappear untouched
+        },
+      );
+      for (const obj of objects) addConfirmObject(obj);
     };
 
     const renderStaffSection = () => {
@@ -1874,72 +1849,44 @@ export class MainStreetOverlayContent {
       clearConfirm();
       clearDynamic(); // hide the roster rows behind the confirm step
 
-      const cW = 440;
-      const cH = 210;
-      const cX = centerX;
-      const cY = s.layout.gameH / 2 - cH / 2;
-      const cOverlay = createOverlayBackground(
-        s, { depth: 202, alpha: 0.5 }, { width: cW, height: cH, color: 0x000000, alpha: 1.0, depth: 203 },
-      );
-      for (const obj of cOverlay.objects) addConfirm(obj);
-
-      // Copy comes from the shared builder (MS-0MWCB2Z20006R9FA) — the same
-      // single source the business-staff rows use, so the two doors can never
-      // drift (MS-0MWCB36A8002NKBX).
-      const confirmCopy = buildLayOffConfirmContent(row);
-      const confirmTitle = s.add.text(cX, cY + 26, confirmCopy.title, {
-        fontSize: '18px', fontStyle: 'bold', color: '#ffcc44', fontFamily: FONT_FAMILY,
-        align: 'center', wordWrap: { width: cW - 60 },
-      }).setOrigin(0.5).setDepth(204);
-      if (s.hudContainer) s.hudContainer.add(confirmTitle);
-      addConfirm(confirmTitle);
-
-      const costLine = s.add.text(
-        cX, cY + 78,
-        confirmCopy.body,
-        { fontSize: '14px', color: '#ddccbb', fontFamily: FONT_FAMILY, align: 'center', lineSpacing: 6 },
-      ).setOrigin(0.5, 0).setDepth(204);
-      if (s.hudContainer) s.hudContainer.add(costLine);
-      addConfirm(costLine);
-
-      const confirmBtn = createOverlayButton(s, cX - 90, cY + cH - 44, '[ Confirm ]', 204);
-      if (s.hudContainer) s.hudContainer.add(confirmBtn);
-      addConfirm(confirmBtn);
-      confirmBtn.on('pointerdown', () => {
-        safePlaySound(s, SFX_KEYS.DISCARD);
-        try {
-          const cmd = letGoStaffCommand(s.state, row.staffIndex);
-          if (s.undoManager) {
-            s.undoManager.execute(cmd);
-          } else {
-            cmd.execute();
+      // Copy and layout come from the shared builder/helper (MS-0MWCB2Z20006R9FA,
+      // MS-0MX5AGKLE0087H5E) — the same single source every lay-off door uses,
+      // so the two doors can never drift (MS-0MWCB36A8002NKBX).
+      const confirmObjects = this.createLayOffConfirmObjects(
+        buildLayOffConfirmContent(row),
+        () => {
+          safePlaySound(s, SFX_KEYS.DISCARD);
+          try {
+            const cmd = letGoStaffCommand(s.state, row.staffIndex);
+            if (s.undoManager) {
+              s.undoManager.execute(cmd);
+            } else {
+              cmd.execute();
+            }
+            addLog(
+              s.state,
+              `Laid off ${row.name} (−${formatCoins(row.layOffCoins)} salary, −${row.layOffReputation} reputation)`,
+              'loss',
+            );
+            flashConfirmation(s, `Laid off ${row.name}`);
+          } catch (e) {
+            console.error('[CompanyRoster] Lay-off failed:', e);
+            flashError(s, `Error laying off: ${(e as Error).message}`);
           }
-          addLog(
-            s.state,
-            `Laid off ${row.name} (−${formatCoins(row.layOffCoins)} salary, −${row.layOffReputation} reputation)`,
-            'loss',
-          );
-          flashConfirmation(s, `Laid off ${row.name}`);
-        } catch (e) {
-          console.error('[CompanyRoster] Lay-off failed:', e);
-          flashError(s, `Error laying off: ${(e as Error).message}`);
-        }
-        clearConfirm();
-        // Refresh the world (Staff Pile stack/count) and rebuild the rows in
-        // place — the dialog stays open (AC3).
-        s.refreshAll();
-        s.refreshUndoRedoButtons(s.undoManager.canUndo(), s.undoManager.canRedo());
-        renderContent();
-      });
-
-      const cancelBtn = createOverlayButton(s, cX + 90, cY + cH - 44, '[ Cancel ]', 204);
-      if (s.hudContainer) s.hudContainer.add(cancelBtn);
-      addConfirm(cancelBtn);
-      cancelBtn.on('pointerdown', () => {
-        safePlaySound(s, COMMON_SFX_KEYS.UI_CLICK);
-        clearConfirm();
-        renderContent(); // no state change — rows simply reappear
-      });
+          clearConfirm();
+          // Refresh the world (Staff Pile stack/count) and rebuild the rows in
+          // place — the dialog stays open (AC3).
+          s.refreshAll();
+          s.refreshUndoRedoButtons(s.undoManager.canUndo(), s.undoManager.canRedo());
+          renderContent();
+        },
+        () => {
+          safePlaySound(s, COMMON_SFX_KEYS.UI_CLICK);
+          clearConfirm();
+          renderContent(); // no state change — rows simply reappear
+        },
+      );
+      for (const obj of confirmObjects) addConfirm(obj);
     };
 
     /**
@@ -2124,6 +2071,76 @@ export class MainStreetOverlayContent {
   }
 
   /**
+   * Opens the shared quoted lay-off confirm step for one staff member by id
+   * (MS-0MX5AGKLE0087H5E) — the Staff Pile context menu's `Lay off` action.
+   *
+   * This is the **same** confirm the Company Roster row shows: the copy comes
+   * from `buildLayOffConfirmContent` and `[ Confirm ]` runs
+   * `letGoStaffCommand`, so the menu never silently skips the confirmation and
+   * the transition, undo step, transcript entry and quoted cost match the
+   * roster exactly. `[ Cancel ]` changes nothing. The member is re-resolved by
+   * id at confirm time, so a stale request (an undo or another lay-off removed
+   * the member) flashes feedback instead of acting on a shifted index.
+   *
+   * @param staffId Live id of the member to lay off.
+   */
+  public showStaffLayOffConfirm(staffId: string): void {
+    const s = this.scene;
+    if (s.replayMode) return;
+
+    const roster = buildCompanyRoster(s.state);
+    const row = [...roster.rows, ...roster.unassignedBusinessStaff]
+      .find(candidate => candidate.memberId === staffId);
+    if (!row) {
+      flashError(s, 'That staff member is no longer with the company.');
+      return;
+    }
+
+    const objects = this.createLayOffConfirmObjects(
+      buildLayOffConfirmContent(row),
+      () => {
+        safePlaySound(s, SFX_KEYS.DISCARD);
+        const index = (s.state.staffCards ?? []).findIndex((member: StaffCard) => member.id === staffId);
+        if (index === -1) {
+          flashError(s, `Cannot lay off ${row.name}: no longer with the company.`);
+          safePlaySound(s, COMMON_SFX_KEYS.ILLEGAL_MOVE);
+        } else {
+          try {
+            const cmd = letGoStaffCommand(s.state, index);
+            if (s.undoManager) {
+              s.undoManager.execute(cmd);
+            } else {
+              cmd.execute();
+            }
+            addLog(
+              s.state,
+              `Laid off ${row.name} (−${formatCoins(row.layOffCoins)} coins, −${row.layOffReputation} reputation)`,
+              'loss',
+            );
+            flashConfirmation(
+              s,
+              `Laid off ${row.name} (−${formatCoins(row.layOffCoins)} coins, −${row.layOffReputation} reputation)`,
+            );
+          } catch (e) {
+            console.error('[StaffPile] Lay-off failed:', e);
+            flashError(s, `Error laying off: ${(e as Error).message}`);
+          }
+        }
+        dismissOverlay(s.overlayObjects);
+        s.overlayObjects = [];
+        s.refreshAll();
+        s.refreshUndoRedoButtons(s.undoManager.canUndo(), s.undoManager.canRedo());
+      },
+      () => {
+        safePlaySound(s, COMMON_SFX_KEYS.UI_CLICK);
+        dismissOverlay(s.overlayObjects);
+        s.overlayObjects = [];
+      },
+    );
+    s.overlayObjects.push(...objects);
+  }
+
+  /**
    * Shows the **Card Packs** overlay (F9 / CG-0MUZIS4KZ003R1HP).
    *
    * Renders the reusable, SLL-positioned core `CardPackListing` over the packs
@@ -2210,5 +2227,65 @@ export class MainStreetOverlayContent {
     listing.destroy();
     dismissOverlay(s.overlayObjects);
     s.overlayObjects = [];
+  }
+
+  /**
+   * Creates the shared quoted lay-off confirm layer — backdrop, title, quoted
+   * cost body and `[ Confirm ]` / `[ Cancel ]` buttons — and wires the two
+   * handlers.
+   *
+   * One implementation backs every lay-off door (the Manage Card staff rows,
+   * the Company Roster rows and the Staff Pile context menu,
+   * MS-0MX5AGKLE0087H5E), so the quoted copy and the two buttons can never
+   * drift. The caller owns tracking/destruction of the returned objects and is
+   * responsible for clearing this layer in both handlers.
+   *
+   * @param copy      Shared confirm copy (title + quoted body).
+   * @param onConfirm Runs when `[ Confirm ]` is pressed.
+   * @param onCancel  Runs when `[ Cancel ]` is pressed.
+   * @returns The created game objects, in creation order.
+   */
+  private createLayOffConfirmObjects(
+    copy: LayOffConfirmContent,
+    onConfirm: () => void,
+    onCancel: () => void,
+  ): Phaser.GameObjects.GameObject[] {
+    const s = this.scene;
+    const objects: Phaser.GameObjects.GameObject[] = [];
+    const cW = 440;
+    const cH = 210;
+    const cX = s.layout.gameW / 2;
+    const cY = s.layout.gameH / 2 - cH / 2;
+    const cOverlay = createOverlayBackground(
+      s, { depth: 202, alpha: 0.5 }, { width: cW, height: cH, color: 0x000000, alpha: 1.0, depth: 203 },
+    );
+    objects.push(...cOverlay.objects);
+
+    const confirmTitle = s.add.text(cX, cY + 26, copy.title, {
+      fontSize: '18px', fontStyle: 'bold', color: '#ffcc44', fontFamily: FONT_FAMILY,
+      align: 'center', wordWrap: { width: cW - 60 },
+    }).setOrigin(0.5).setDepth(204);
+    if (s.hudContainer) s.hudContainer.add(confirmTitle);
+    objects.push(confirmTitle);
+
+    const costLine = s.add.text(
+      cX, cY + 78,
+      copy.body,
+      { fontSize: '14px', color: '#ddccbb', fontFamily: FONT_FAMILY, align: 'center', lineSpacing: 6 },
+    ).setOrigin(0.5, 0).setDepth(204);
+    if (s.hudContainer) s.hudContainer.add(costLine);
+    objects.push(costLine);
+
+    const confirmBtn = createOverlayButton(s, cX - 90, cY + cH - 44, '[ Confirm ]', 204);
+    if (s.hudContainer) s.hudContainer.add(confirmBtn);
+    objects.push(confirmBtn);
+    confirmBtn.on('pointerdown', onConfirm);
+
+    const cancelBtn = createOverlayButton(s, cX + 90, cY + cH - 44, '[ Cancel ]', 204);
+    if (s.hudContainer) s.hudContainer.add(cancelBtn);
+    objects.push(cancelBtn);
+    cancelBtn.on('pointerdown', onCancel);
+
+    return objects;
   }
 }

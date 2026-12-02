@@ -866,6 +866,34 @@ export function buildStaffPileTooltip(state: MainStreetState): string | null {
   return lines.join('\n');
 }
 
+/**
+ * Builds the **per-member** Staff Pile tooltip (MS-0MX5AGKLE0087H5E): one
+ * member's card details, exactly the lines their context menu paints, so
+ * hovering a member face describes that member rather than the whole payroll.
+ *
+ * Resolved from live state by staff id, so a repaint that rebuilds the fan can
+ * never describe a different member than the face under the cursor. The
+ * aggregate summary stays reachable through {@link buildStaffPileTooltip} on
+ * the pile's count badge and the band around the fan (recorded decision on
+ * MS-0MX5AGKLE0087H5E), so no existing information is lost.
+ *
+ * Salary is the member's `ongoingCost` per turn, the same figure the aggregate
+ * summary lists for them (management-company salary is never discounted).
+ *
+ * @param state   Current game state (read-only).
+ * @param staffId The live staff id the pressed face carries.
+ * @returns The member's tooltip body, or null when the id no longer resolves.
+ */
+export function buildStaffPileMemberTooltipInfo(
+  state: MainStreetState,
+  staffId: string,
+): string | null {
+  const member = (state.staffCards ?? []).find(card => card.id === staffId);
+  if (!member) return null;
+  const salary = Math.max(0, Math.round(member.ongoingCost ?? 0));
+  return `${formatStaffMemberLine(member)} — ${t(HUD_TOOLTIP_I18N_KEYS.staffPileSalarySuffix, { salary })}`;
+}
+
 // ── Helpers ───────────────────────────────────────────────────
 
 /**

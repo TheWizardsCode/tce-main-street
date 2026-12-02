@@ -20,8 +20,10 @@
  *   **market-row** actions ({@link marketActions} — *Take to hand* and
  *   *Hire*), the **hand** actions ({@link handActions} — *Place at Slot N*,
  *   *Apply to <business>*, *Play* and *Discard*), the **street** actions
- *   ({@link streetActions} — *Sell* and *Close*) and the **Staff Applicant**
- *   actions ({@link applicantActions} — *Hire* and *Decline*), and
+ *   ({@link streetActions} — *Sell* and *Close*), the **Staff Applicant**
+ *   actions ({@link applicantActions} — *Hire* and *Decline*) and the **Staff
+ *   Pile** member actions ({@link staffPileActions} — *Move to <business>*,
+ *   *Lay off* and *Open roster*), and
  *   {@link dispatchContextMenuAction} translates them back to the existing
  *   left-click/drag/dialog/turn-controller seams.
  *
@@ -45,7 +47,11 @@ import type {
   UpgradeCard,
 } from './MainStreetCards';
 import { canAddToHand } from './MainStreetMarketHand';
-import { canHireStaffApplicant, canPlaceFromHand } from './MainStreetEngineCommands';
+import {
+  canHireStaffApplicant,
+  canMoveStaffOnBusiness,
+  canPlaceFromHand,
+} from './MainStreetEngineCommands';
 import { canCloseBusiness, canSellBusiness } from './MainStreetMarket';
 import { canActiveSeatActOnSlot } from './MainStreetAdjacencyOwner';
 import {
@@ -56,6 +62,7 @@ import {
 } from './MainStreetMarketPurchase';
 import { buildCardTooltipInfo } from './MainStreetFormatting';
 import {
+  buildStaffPileMemberTooltipInfo,
   buildStaffPileTooltip,
   buildStreetBusinessTooltipInfo,
 } from './scenes/MainStreetHudTooltips';
@@ -118,8 +125,13 @@ export type ContextMenuTarget =
   | { readonly surface: 'hand'; readonly index: number }
   /** The Staff Applicant overlay card (`state.pendingApplicant.card`). */
   | { readonly surface: 'applicant' }
-  /** The Staff Pile (one aggregate hit area today; per-member slices own the member model). */
-  | { readonly surface: 'staff-pile'; readonly memberIndex: number }
+  /**
+   * The Staff Pile. A member face carries the pressed member's live `staffId`;
+   * the pile's badge/band carries **no** id, so its menu is the aggregate pile
+   * summary (details only) while a member face gets that member's actions
+   * (MS-0MX5AGKLE0087H5E).
+   */
+  | { readonly surface: 'staff-pile'; readonly staffId?: string }
   /** The face-down Incident deck — declared here, wired by the deck's own slice. */
   | { readonly surface: 'incident-deck' };
 
@@ -178,7 +190,11 @@ function tooltipTextForTarget(target: ContextMenuTarget, state: MainStreetState)
         : '';
     }
     case 'staff-pile':
-      return buildStaffPileTooltip(state) ?? '';
+      // A member face describes that member (the same detail lines its menu
+      // shows); the badge/band keeps the aggregate pile summary reachable.
+      return (target.staffId
+        ? buildStaffPileMemberTooltipInfo(state, target.staffId)
+        : buildStaffPileTooltip(state)) ?? '';
     case 'incident-deck':
       // The deck has no interactive hit area and no tooltip today; its own
       // slice adds a neutral face-down summary (parent AC 12).
@@ -231,7 +247,8 @@ export type MainStreetContextMenuAction =
   | MarketContextMenuAction
   | HandContextMenuAction
   | StreetContextMenuAction
-  | ApplicantContextMenuAction;
+  | ApplicantContextMenuAction
+  | StaffPileContextMenuAction;
 
 /** True when the daily action budget still allows a card press. */
 function hasActionLeft(state: MainStreetState): boolean {
@@ -352,6 +369,8 @@ function actionsForTarget(
       return streetActions(target, state);
     case 'applicant':
       return applicantActions(target, state);
+    case 'staff-pile':
+      return staffPileActions(target, state);
     default:
       return [];
   }
@@ -728,6 +747,140 @@ export function applicantActions(
   return actions;
 }
 
+// ── Staff Pile actions (MS-0MX5AGKLE0087H5E) ────────
+
+/** Stable dispatch-id prefix of a Staff Pile relocation action. */
+export const STAFF_PILE_MOVE_ACTION_PREFIX = 'pile-move';
+
+/** Stable dispatch id of the Staff Pile lay-off action. */
+export const STAFF_PILE_LAY_OFF_ACTION_ID = 'pile-lay-off';
+
+/** Stable dispatch id of the Staff Pile *Open roster* action. */
+export const STAFF_PILE_OPEN_ROSTER_ACTION_ID = 'pile-open-roster';
+
+/** The stable kind of a Staff Pile menu action. */
+export type StaffPileActionKind = 'move' | 'lay-off' | 'open-roster';
+
+/**
+ * A Staff Pile menu entry with its typed dispatch data.
+ *
+ * `id` is the stable handle the engine hands back; `surface`, `kind`,
+ * `staffId` and (for a move) `slotIndex` carry the same identity in typed
+ * form, so dispatch never parses a label or re-derives which member or
+ * destination was pressed. The member is resolved from live state by
+ * `staffId` at press **and** dispatch time, so a repaint that rebuilds the fan
+ * can never make the menu act on a different member.
+ */
+export interface StaffPileContextMenuAction extends ContextMenuAction {
+  /** The surface this action belongs to. */
+  readonly surface: 'staff-pile';
+  /** The action's typed kind, for dispatch without string parsing. */
+  readonly kind: StaffPileActionKind;
+  /** The live staff id the action targets (re-read when it is dispatched). */
+  readonly staffId: string;
+  /** The 0-based destination street slot (relocation only). */
+  readonly slotIndex?: number;
+}
+
+/** Stable id of the relocation action for a 0-based destination slot. */
+export function staffPileMoveActionId(slotIndex: number): string {
+  return `${STAFF_PILE_MOVE_ACTION_PREFIX}-${slotIndex}`;
+}
+
+function staffPileMoveAction(
+  staffId: string,
+  slotIndex: number,
+  businessName: string,
+): StaffPileContextMenuAction {
+  return {
+    id: staffPileMoveActionId(slotIndex),
+    label: `Move to ${businessName}`,
+    surface: 'staff-pile',
+    kind: 'move',
+    staffId,
+    slotIndex,
+  };
+}
+
+function staffPileLayOffAction(staffId: string): StaffPileContextMenuAction {
+  return {
+    id: STAFF_PILE_LAY_OFF_ACTION_ID,
+    label: 'Lay off',
+    surface: 'staff-pile',
+    kind: 'lay-off',
+    staffId,
+  };
+}
+
+function staffPileOpenRosterAction(staffId: string): StaffPileContextMenuAction {
+  return {
+    id: STAFF_PILE_OPEN_ROSTER_ACTION_ID,
+    label: 'Open roster',
+    surface: 'staff-pile',
+    kind: 'open-roster',
+    staffId,
+  };
+}
+
+/**
+ * The ordered actions one Staff Pile member offers, derived from live state.
+ *
+ * Every entry is gated by the predicate the equivalent roster/Manage-Card path
+ * runs — no rule is re-implemented and no entry is offered disabled:
+ *
+ * - **`Move to <business name>`** — one per destination
+ *   {@link canMoveStaffOnBusiness} accepts (business-type match, free
+ *   employment slot and the competitive ownership gate all live in that shared
+ *   predicate), and only while the daily action budget can pay the one-action
+ *   relocation. Management-company staff are never employed at a business
+ *   (engine rule MS-0MW3JXF6U00753LB, GDD D.4.2), so in normal play a pile
+ *   member has **no** legal destination and no move entry is painted.
+ * - **`Lay off`** — always offered for a resolved member; the quoted confirm
+ *   step is the one every lay-off door uses, and `letGoStaffCommand` is
+ *   action-free, so no further gate applies.
+ * - **`Open roster`** — always offered; it is the same hand-off the pile's
+ *   primary click uses.
+ *
+ * An unresolvable target (a member id that has left `state.staffCards`) or the
+ * aggregate badge/band target (no `staffId`) yields no actions.
+ *
+ * @param target The event-time Staff Pile target.
+ * @param state  Live game state.
+ * @returns The ordered actions, or an empty list when the member is gone.
+ */
+export function staffPileActions(
+  target: ContextMenuTarget,
+  state: MainStreetState,
+): readonly StaffPileContextMenuAction[] {
+  if (target.surface !== 'staff-pile') return [];
+  const staffId = target.staffId;
+  if (!staffId) return [];
+  const member = (state.staffCards ?? []).find(card => card.id === staffId);
+  if (!member) return [];
+
+  const actions: StaffPileContextMenuAction[] = [];
+  // A relocation costs exactly one action point; with none left the action is
+  // illegal, so it is omitted rather than offered disabled.
+  if (hasActionLeft(state)) {
+    for (let slotIndex = 0; slotIndex < state.streetGrid.length; slotIndex += 1) {
+      const business = state.streetGrid[slotIndex];
+      if (!business) continue;
+      if (!canMoveStaffOnBusiness(state, member.id, slotIndex).legal) continue;
+      actions.push(
+        staffPileMoveAction(
+          member.id,
+          slotIndex,
+          business.displayName ?? business.name,
+        ),
+      );
+    }
+  }
+
+  actions.push(staffPileLayOffAction(member.id));
+  actions.push(staffPileOpenRosterAction(member.id));
+  return actions;
+}
+
 // ── Action dispatch ──────────────────────────────────────────
 
 /** The turn-controller click seam a market menu action dispatches through. */
@@ -750,12 +903,19 @@ export type StreetCardActionSeam = 'sellStreetSlot' | 'closeStreetSlot';
 /** The turn-controller seam a Staff Applicant menu action dispatches through. */
 export type ApplicantCardActionSeam = 'onHireApplicant' | 'onDeclineApplicant';
 
+/** The seam a Staff Pile menu action dispatches through. */
+export type StaffPileCardActionSeam =
+  | 'onMoveStaffDestinationClick'
+  | 'showStaffLayOffConfirm'
+  | 'openCompanyRoster';
+
 /** Every seam a card context-menu action can dispatch through. */
 export type CardContextMenuSeam =
   | MarketCardClickSeam
   | HandCardClickSeam
   | StreetCardActionSeam
-  | ApplicantCardActionSeam;
+  | ApplicantCardActionSeam
+  | StaffPileCardActionSeam;
 
 /**
  * The scene surface dispatch needs: live state, the four market click seams
@@ -817,6 +977,25 @@ export interface CardContextMenuDispatchHost {
    * The same action-free decline seam the overlay's **Decline** button calls.
    */
   onDeclineApplicant(): void;
+
+  // ── Staff Pile seams (MS-0MX5AGKLE0087H5E) ────────────────
+  /**
+   * Arms a staff relocation exactly as the roster's **Move** button does
+   * (`buildMoveStaffAffordance` validation + `uiPhase = 'moving-staff'`).
+   */
+  onMoveStaffClick(staffId: string): void;
+  /** Commits the armed relocation to the chosen destination slot. */
+  onMoveStaffDestinationClick(slotIndex: number): void;
+  /**
+   * Opens the shared quoted lay-off confirm step for one staff member; on
+   * confirm it executes `letGoStaffCommand`, exactly like the roster row.
+   */
+  showStaffLayOffConfirm(staffId: string): void;
+  /**
+   * Opens the Company Roster through the same `renderer.onOpenCompanyRoster`
+   * hand-off the pile's primary click uses.
+   */
+  openCompanyRoster(): void;
 }
 
 /** Whether `action` carries the typed market dispatch data this slice emits. */
@@ -871,6 +1050,26 @@ export function isApplicantContextMenuAction(
     || (candidate.id === APPLICANT_DECLINE_ACTION_ID && candidate.kind === 'decline');
 }
 
+/** Whether `action` carries the typed Staff Pile dispatch data this slice emits. */
+export function isStaffPileContextMenuAction(
+  action: ContextMenuAction,
+): action is StaffPileContextMenuAction {
+  const candidate = action as Partial<StaffPileContextMenuAction>;
+  if (candidate.surface !== 'staff-pile') return false;
+  if (typeof candidate.staffId !== 'string') return false;
+  switch (candidate.kind) {
+    case 'move':
+      return typeof candidate.slotIndex === 'number'
+        && candidate.id === staffPileMoveActionId(candidate.slotIndex);
+    case 'lay-off':
+      return candidate.id === STAFF_PILE_LAY_OFF_ACTION_ID;
+    case 'open-roster':
+      return candidate.id === STAFF_PILE_OPEN_ROSTER_ACTION_ID;
+    default:
+      return false;
+  }
+}
+
 /**
  * Translate a chosen market action into the existing turn-controller seam.
  *
@@ -900,6 +1099,9 @@ export function dispatchContextMenuAction(
   }
   if (isApplicantContextMenuAction(action)) {
     return dispatchApplicantContextMenuAction(action, target, host);
+  }
+  if (isStaffPileContextMenuAction(action)) {
+    return dispatchStaffPileContextMenuAction(action, target, host);
   }
   if (!isMarketContextMenuAction(action)) return null;
   if (target.surface !== 'market') return null;
@@ -1077,6 +1279,63 @@ function dispatchApplicantContextMenuAction(
   }
   host.onDeclineApplicant();
   return 'onDeclineApplicant';
+}
+
+/**
+ * Translate a chosen Staff Pile action into the existing seam.
+ *
+ * The target must still resolve to the same member (by live `staffId`) and the
+ * action's typed data must agree with it, so a repaint that rebuilt the fan can
+ * never act on a different member than the face the player pressed. Dispatch
+ * reuses the existing paths — no command and no legality rule is duplicated:
+ *
+ * - `move` — re-guards the destination with {@link canMoveStaffOnBusiness},
+ *   arms the relocation with `onMoveStaffClick(staffId)` and commits it with
+ *   `onMoveStaffDestinationClick(slotIndex)`, exactly as the roster's **Move**
+ *   flow does, so exactly one action is charged once;
+ * - `lay-off` — opens the shared quoted confirm step (which executes
+ *   `letGoStaffCommand`), never skipping the confirmation the roster row shows;
+ * - `open-roster` — calls the same `renderer.onOpenCompanyRoster` hand-off the
+ *   pile's primary click uses.
+ *
+ * A foreign id, a mismatched member id/generation, a non-Staff-Pile target or a
+ * destination that is no longer legal resolves to `null` — an explicit no-op.
+ *
+ * @param action The descriptor the engine handed back.
+ * @param target The event-time Staff Pile target retained on the request.
+ * @param host   The scene's live state and Staff Pile seams.
+ * @returns The seam invoked, or `null` when the action is not dispatchable.
+ */
+function dispatchStaffPileContextMenuAction(
+  action: StaffPileContextMenuAction,
+  target: ContextMenuTarget,
+  host: CardContextMenuDispatchHost,
+): StaffPileCardActionSeam | null {
+  if (target.surface !== 'staff-pile') return null;
+  if (!target.staffId || target.staffId !== action.staffId) return null;
+
+  const member = (host.state.staffCards ?? []).find(card => card.id === action.staffId);
+  if (!member) return null;
+
+  switch (action.kind) {
+    case 'move': {
+      if (action.slotIndex === undefined) return null;
+      // Re-guard against live state so a street repaint that shifted the
+      // destination cannot relocate the member somewhere it is no longer legal.
+      if (!canMoveStaffOnBusiness(host.state, member.id, action.slotIndex).legal) return null;
+      host.onMoveStaffClick(member.id);
+      host.onMoveStaffDestinationClick(action.slotIndex);
+      return 'onMoveStaffDestinationClick';
+    }
+    case 'lay-off':
+      host.showStaffLayOffConfirm(member.id);
+      return 'showStaffLayOffConfirm';
+    case 'open-roster':
+      host.openCompanyRoster();
+      return 'openCompanyRoster';
+    default:
+      return null;
+  }
 }
 
 // ── Scene wiring helpers ─────────────────────────────────────
