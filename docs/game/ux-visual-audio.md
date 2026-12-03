@@ -42,7 +42,10 @@ action buttons; the action slices append entries to the same model.
   renderer-free (no Phaser import) and returns
   `{ detailLines, actions }`. `detailLines` come from the *same* composition
   source the hover tooltip uses, so the menu can never disagree with the hover:
-  market row → `buildCardTooltipInfo(..., { includeEventDetail: true })`; hand
+  market row → `buildMarketCardTooltipInfo(state, slotIndex)` (the composer that
+  also owns the dimmed-card rule, so the upgrade's *No actions remaining*
+  reason is repeated in the menu and the hover that narrates it stays the
+  single source); hand
   and Staff Applicant → `buildCardTooltipInfo(...)`; street →
   `buildStreetBusinessTooltipInfo(state, slotIndex)` (extracted from
   `drawBusinessSlot()`, which now calls it for its hover too); Staff Pile →

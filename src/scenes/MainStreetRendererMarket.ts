@@ -13,9 +13,8 @@ import { DEFAULT_DRAG_DISTANCE_THRESHOLD, FONT_FAMILY, createSelectionState } fr
 import { mainStreetRenderCardSvg } from '@ui/Renderer/adapters/MainStreetAdapter';
 import type { BusinessCard, CommunitySpaceCard, EventCard, StaffCard, UpgradeCard } from '../MainStreetCards';
 import { MARKET_TOTAL_SLOTS } from '../MainStreetCards';
-import { buildCardTooltipInfo } from '../MainStreetFormatting';
 import { canRefreshMarket } from '../MainStreetMarket';
-import { buildMarketRerollControl } from './MainStreetHudTooltips';
+import { buildMarketCardTooltipInfo, buildMarketRerollControl } from './MainStreetHudTooltips';
 import type { SpecializationSkill } from '../MainStreetStaffSkills';
 import { STAFF_SKILL_CHIP_COLORS, getSkill } from '../MainStreetStaffSkills';
 import { BOX_RADIUS, BOX_STROKE, CARD_BACK_TEMPLATE, PANEL_FILL, PANEL_FILL_ALPHA, PANEL_STROKE_ALPHA } from './MainStreetConstants';
@@ -471,8 +470,8 @@ export function drawMarketCard(renderer: MainStreetRendererContext,
         });
         container.on('pointerover', () => {
           selection.setHovered(true);
-          const info = buildCardTooltipInfo(card, s.state.config, { includeEventDetail: true }, { state: s.state });
-          s.tooltipManager?.show(info, container.x, container.y);
+          const info = buildMarketCardTooltipInfo(s.state, slotIndex);
+          if (info) s.tooltipManager?.show(info, container.x, container.y);
         });
         container.on('pointerout', () => {
           selection.setHovered(false);
@@ -511,8 +510,8 @@ export function drawMarketCard(renderer: MainStreetRendererContext,
         hitArea.on('pointerover', () => {
           selection.setHovered(true);
           if (!s.replayMode) {
-            const info = buildCardTooltipInfo(card, s.state.config, { includeEventDetail: true }, { state: s.state });
-            s.tooltipManager?.show(info, container.x, container.y);
+            const info = buildMarketCardTooltipInfo(s.state, slotIndex);
+            if (info) s.tooltipManager?.show(info, container.x, container.y);
           }
         });
         hitArea.on('pointerout', () => {
@@ -536,8 +535,8 @@ export function drawMarketCard(renderer: MainStreetRendererContext,
       });
       hitArea.on('pointerover', () => {
         if (s.replayMode) return;
-        const info = buildCardTooltipInfo(card, s.state.config, { includeEventDetail: true }, { state: s.state });
-        s.tooltipManager?.show(info, container.x, container.y);
+        const info = buildMarketCardTooltipInfo(s.state, slotIndex);
+        if (info) s.tooltipManager?.show(info, container.x, container.y);
       });
       hitArea.on('pointerout', () => {
         if (!s.replayMode) s.tooltipManager?.hide();
@@ -567,12 +566,11 @@ export function drawMarketCard(renderer: MainStreetRendererContext,
         hover.on('pointerover', () => {
           // Upgrades additionally state WHY they are unavailable: the full card
           // details stay (CG-0MT24RFIV007NQMP) and the blocking reason is added
-          // alongside (CG-0MT3IYSRL001VVUP).
-          const info = buildCardTooltipInfo(card, s.state.config, {
-            includeEventDetail: true,
-            noActionsRemaining: card.family === 'upgrade',
-          }, { state: s.state });
-          s.tooltipManager?.show(info, container.x, container.y);
+          // alongside (CG-0MT3IYSRL001VVUP). That rule lives in the shared
+          // market composer, so the right-click menu repeats the same lines
+          // (MS-0MX54S4JV005J92H AC1).
+          const info = buildMarketCardTooltipInfo(s.state, slotIndex);
+          if (info) s.tooltipManager?.show(info, container.x, container.y);
         });
         hover.on('pointerout', () => s.tooltipManager?.hide());
         hover.on('pointerdown', (pointer: Phaser.Input.Pointer) => {

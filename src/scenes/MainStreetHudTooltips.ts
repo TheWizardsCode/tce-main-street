@@ -33,6 +33,7 @@ import type { MainStreetState, MainStreetCampaignProgress } from '../MainStreetS
 import { selectManagementCompanyStaff } from '../MainStreetStaffBuffs';
 import { staffCardScope } from '../MainStreetStaffSkills';
 import {
+  buildCardTooltipInfo,
   formatDuplicatePenaltyLine,
   formatEffectiveIncomeLine,
   formatEffectiveReputationLine,
@@ -42,7 +43,7 @@ import {
   formatSynergyRate,
 } from '../MainStreetFormatting';
 import { computeEffectiveCardValues, duplicateIncomeFactor } from '../MainStreetAdjacencyScoring';
-import type { StaffCard } from '../MainStreetCards';
+import type { EventCard, StaffCard } from '../MainStreetCards';
 import { t, registerLocale } from '@core-engine/I18n';
 
 // ── i18n Keys ───────────────────────────────────────────────
@@ -770,6 +771,52 @@ export function buildMoveStaffAffordance(
     staffId: target?.id ?? null,
     destinationSlots,
   };
+}
+
+/**
+ * Builds the hover tooltip for one market-row slot.
+ *
+ * This is the single composition source shared by the market-row hover and the
+ * right-click context menu (MS-0MX54S4JV005J92H AC1), so the menu's detail
+ * lines can never drift from the tooltip. It mirrors the renderer's dimming
+ * rule (CG-0MSTOF1N5005PK2R): a card that consumes a daily action is dimmed
+ * once the budget is spent, and a dimmed **upgrade** additionally states why it
+ * is unavailable (CG-0MT3IYSRL001VVUP). That blocking line is part of the
+ * hover, so the menu must repeat it verbatim — previously it was added only by
+ * the renderer, leaving one reachable state where menu and hover disagreed.
+ *
+ * Returns null for an empty slot (nothing to describe).
+ *
+ * @param state     Current game state (read-only).
+ * @param slotIndex Market-row slot to describe.
+ */
+export function buildMarketCardTooltipInfo(
+  state: MainStreetState,
+  slotIndex: number,
+): string | null {
+  const card = state.market?.cards?.[slotIndex];
+  if (!card) return null;
+
+  const isIncidentEvent = card.family === 'event'
+    && (card as EventCard).trigger === 'Incident';
+  // Mirrors `MainStreetRendererMarket.drawMarketCard`: every family except an
+  // Incident event consumes a daily action, so the whole row dims when the
+  // budget is spent (an Incident event is never purchasable and stays as-is).
+  const consumesAction = card.family === 'business'
+    || card.family === 'community-space'
+    || card.family === 'staff'
+    || card.family === 'upgrade'
+    || card.family === 'event';
+  const noActions = (state.actionsRemaining ?? 0) <= 0;
+  const dimmed = consumesAction && noActions && !isIncidentEvent;
+
+  return buildCardTooltipInfo(card, state.config, {
+    includeEventDetail: true,
+    // Only the upgrade family composes the reason line (CG-0MT3IYSRL001VVUP);
+    // every other dimmed family shows its untouched details, exactly as the
+    // hover does.
+    noActionsRemaining: dimmed && card.family === 'upgrade',
+  }, { state });
 }
 
 /**

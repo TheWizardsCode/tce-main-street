@@ -29,8 +29,9 @@ for an Investment event, and *Discard* on every hand card. A player-owned
 street card offers *Sell* and *Close* — the same transitions as the **Manage
 Card** dialog buttons — while a sold or opponent-owned card shows details only.
 The Staff Applicant overlay card offers *Hire* and *Decline* in addition to its
-own buttons. The Staff Pile and face-down Incident deck remain details-only
-until their action slices land. Right-click
+own buttons. Each Staff Pile member face offers *Move to <business>*, *Lay off*
+and *Open roster*, while the face-down Incident deck stays details-only with a
+neutral remaining-count summary. Right-click
 never behaves like a left-click (it does not select, buy, sell, manage, place,
 hire, discard or drag a card) and the browser's native context menu is
 suppressed on the game canvas only. Escape, an outside click, a window blur or

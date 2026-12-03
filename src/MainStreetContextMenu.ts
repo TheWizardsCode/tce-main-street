@@ -65,6 +65,7 @@ import {
 import { buildCardTooltipInfo } from './MainStreetFormatting';
 import {
   buildIncidentDeckSummaryLines,
+  buildMarketCardTooltipInfo,
   buildStaffPileMemberTooltipInfo,
   buildStaffPileTooltip,
   buildStreetBusinessTooltipInfo,
@@ -158,10 +159,12 @@ export interface CardContextMenu {
 /**
  * Resolve the hover-tooltip text for the pressed card, from live state.
  *
- * Each surface routes to the **same composition source the hover uses**:
- * market/hand/applicant through `buildCardTooltipInfo`, the street through
- * `buildStreetBusinessTooltipInfo` and the pile through `buildStaffPileTooltip`
- * — so the menu can never disagree with the tooltip (MS-0MX5AGHG7002E19K AC2).
+ * Each surface routes to the **same composition source the hover uses**: the
+ * market through `buildMarketCardTooltipInfo` (which owns the dimmed-card
+ * blocking reason too), hand/applicant through `buildCardTooltipInfo`, the
+ * street through `buildStreetBusinessTooltipInfo` and the pile through
+ * `buildStaffPileTooltip` — so the menu can never disagree with the tooltip
+ * (MS-0MX5AGHG7002E19K AC2, MS-0MX54S4JV005J92H AC1).
  * An unresolvable target (shifted index, removed card) yields an empty string
  * — the menu simply shows nothing rather than stale content, and the board
  * repaint that removed the target dismisses the menu anyway (AC5).
@@ -177,10 +180,10 @@ export function tooltipDetailLines(
 function tooltipTextForTarget(target: ContextMenuTarget, state: MainStreetState): string {
   switch (target.surface) {
     case 'market': {
-      const card = state.market?.cards?.[target.slotIndex];
-      return card
-        ? buildCardTooltipInfo(card, state.config, { includeEventDetail: true }, { state })
-        : '';
+      // The market row's hover and this menu share one composer, so the
+      // dimmed-upgrade blocking reason the hover shows is also in the menu
+      // (MS-0MX54S4JV005J92H AC1).
+      return buildMarketCardTooltipInfo(state, target.slotIndex) ?? '';
     }
     case 'hand': {
       const card = state.hand?.[target.index];

@@ -1196,6 +1196,37 @@ describe('market-row context menu actions (MS-0MX5AGI2W004EJ4H)', () => {
     resetMenu(scene);
   });
 
+  it('dimmed upgrade: the menu repeats the hover blocking reason (parent AC1)', async () => {
+    game = await bootGame();
+    (globalThis as any).__CTX_GAME__ = game;
+    const scene = getScene(game);
+    const upgrade = makeUpgrade('ctx-act-dimmed-upgrade');
+    seedMarket(scene, [upgrade, makeBusiness('ctx-act-dimmed-filler'), makeEvent('ctx-act-dimmed-event')]);
+    // Spend the daily action budget so the market row dims. The upgrade then
+    // states WHY it is unavailable on hover; the menu must repeat that line
+    // verbatim instead of presenting a shorter, contradictory tooltip.
+    scene.state.actionsRemaining = 0;
+    scene.refreshAll();
+    await waitForMarketSettled(scene);
+
+    const container = scene.marketContainer.getByName(
+      `ms-market-card-${upgrade.id}`,
+    ) as Phaser.GameObjects.Container;
+    expect(container).toBeTruthy();
+    const before = invariants(scene);
+
+    await rightClickAt(game, container.x, container.y);
+    await waitForMenuOpen(scene);
+
+    const text = menuDetailLines().join('\n');
+    expect(text).toContain(upgrade.name);
+    expect(text).toContain('No actions remaining this week');
+    // Dimmed and action-less, so the menu is details-only.
+    expect(menuRoot()?.querySelectorAll('button').length ?? 0).toBe(0);
+    expect(invariants(scene)).toEqual(before);
+    resetMenu(scene);
+  });
+
   it('omits the action entirely when the hand is full (never disabled)', async () => {
     game = await bootGame();
     (globalThis as any).__CTX_GAME__ = game;

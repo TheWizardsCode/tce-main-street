@@ -64,6 +64,7 @@ import {
 } from '../../src/MainStreetFormatting';
 import {
   buildIncidentDeckSummaryLines,
+  buildMarketCardTooltipInfo,
   buildStaffPileMemberTooltipInfo,
   buildStaffPileTooltip,
   buildStreetBusinessTooltipInfo,
@@ -159,6 +160,56 @@ describe('detail reuse per surface (AC2)', () => {
     // The detail lines still carry an action in this slice; the menu is not
     // details-only for a legal market business.
     expect(buildCardContextMenu(target, state).actions).toHaveLength(1);
+  });
+
+  it('market dimmed upgrade: equals the shared market composer, including its blocking reason', () => {
+    const state = baseState();
+    const upgrade = makeUpgrade('ctx-market-dimmed-upgrade');
+    state.market.cards = [upgrade];
+    // Dimmed state: the daily action budget is spent, so the market renderer
+    // paints the "dimmed + reason" tooltip for this card.
+    state.actionsRemaining = 0;
+
+    const target: ContextMenuTarget = { surface: 'market', slotIndex: 0 };
+    const hover = buildMarketCardTooltipInfo(state, 0);
+    expect(hover).not.toBeNull();
+    expect(hover as string).toContain('No actions remaining this week');
+    // The menu must not drop the blocking reason the hover shows — one
+    // composition source, one reachable state (parent AC1).
+    expect(tooltipDetailLines(target, state).join('\n')).toBe(hover as string);
+    expect(buildCardContextMenu(target, state).detailLines.join('\n')).toBe(hover as string);
+    // The action list is empty in the dimmed state, so this is a
+    // details-only menu whose details still match the hover.
+    expect(buildCardContextMenu(target, state).actions).toEqual([]);
+  });
+
+  it('market upgrade with actions left: no blocking reason in either surface', () => {
+    const state = baseState();
+    const upgrade = makeUpgrade('ctx-market-ready-upgrade');
+    state.market.cards = [upgrade];
+    state.actionsRemaining = 2;
+
+    const target: ContextMenuTarget = { surface: 'market', slotIndex: 0 };
+    const hover = buildMarketCardTooltipInfo(state, 0);
+    expect(hover).not.toBeNull();
+    expect(hover as string).not.toContain('No actions remaining');
+    expect(tooltipDetailLines(target, state).join('\n')).toBe(hover as string);
+    expect(buildCardContextMenu(target, state).actions.map(a => a.id))
+      .toEqual([MARKET_TAKE_TO_HAND_ACTION_ID]);
+  });
+
+  it('market dimmed business: the shared composer adds no upgrade-only reason', () => {
+    const state = baseState();
+    const card = makeBusiness('ctx-market-dimmed-biz');
+    state.market.cards = [card];
+    state.actionsRemaining = 0;
+
+    const target: ContextMenuTarget = { surface: 'market', slotIndex: 0 };
+    const hover = buildMarketCardTooltipInfo(state, 0);
+    expect(hover).not.toBeNull();
+    expect(hover as string).not.toContain('No actions remaining');
+    expect(tooltipDetailLines(target, state).join('\n')).toBe(hover as string);
+    expect(buildCardContextMenu(target, state).actions).toEqual([]);
   });
 
   it('market Investment event: includes the coin/rep detail lines', () => {
