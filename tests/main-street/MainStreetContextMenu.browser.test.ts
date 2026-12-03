@@ -1196,6 +1196,34 @@ describe('market-row context menu actions (MS-0MX5AGI2W004EJ4H)', () => {
     resetMenu(scene);
   });
 
+  it('rejection feedback: a stale request shows the same refusal the click shows', async () => {
+    game = await bootGame();
+    (globalThis as any).__CTX_GAME__ = game;
+    const scene = getScene(game);
+    const biz = makeBusiness('ctx-act-stale-biz');
+    seedMarket(scene, [biz, makeEvent('ctx-act-stale-event'), makeUpgrade('ctx-act-stale-upgrade')]);
+    await waitForMarketSettled(scene);
+
+    const undoBefore = scene.undoManager.undoSize;
+    const button = await openMarketMenu(scene, biz.id);
+    expect(button.textContent).toBe('Take to hand');
+
+    // The daily budget is spent by another action while the menu is open, so
+    // the request is stale by the time the entry is chosen. The menu
+    // dispatches through the same seam the left click uses, so that seam's own
+    // gate supplies the refusal — the menu neither silently no-ops nor
+    // swallows the feedback.
+    scene.state.actionsRemaining = 0;
+    scene.lastFeedback = undefined;
+    clickMenuAction(button);
+
+    expect(String(scene.lastFeedback?.text ?? '')).toContain('No actions remaining');
+    expect(scene.lastFeedback?.kind).toBe('error');
+    // Nothing changed: the card is still in the market and no undo step landed.
+    expect(scene.state.market.cards.some((c: any) => c.id === biz.id)).toBe(true);
+    expect(scene.undoManager.undoSize).toBe(undoBefore);
+  });
+
   it('dimmed upgrade: the menu repeats the hover blocking reason (parent AC1)', async () => {
     game = await bootGame();
     (globalThis as any).__CTX_GAME__ = game;
