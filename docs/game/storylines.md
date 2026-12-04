@@ -295,9 +295,46 @@ per arc, persisted as plain data):
   unchanged. A beat card without options applies its effect immediately.
 - **Burnout.** The fuse expiring closes the thread as `burned_out`; the chosen
   beat option refines its `outcome` label. Defusing a thread before the fuse
-  expires (`resolved`) belongs to the priced-interventions slice.
+  expires (`resolved`) is a priced intervention (see §3.2).
 - **Legacy saves.** The field is additive: a payload without
   `storylineThreads` loads with no live threads and the shipped behaviour.
+
+### 3.2 Priced, state-aware interventions (`MS-0MWZ7C6RJ0013M43`)
+
+A live thread (`open` or `beat_due`) can be steered during the **MarketPhase**
+with the `intervene-thread` player action. One action plus the chosen option's
+declared `cost` buys the thread's current beat option early, so the choice is
+the player's rather than a die roll.
+
+- **The presented list is the thread's beat card.** `getThreadInterventionOptions`
+  compiles the escalated card the fuse is counting down to
+  (`storylineBeatCardFor`) with `state` supplied, so `condition` callbacks and
+the declarative `cost` affordability gate apply exactly as for a drawn choice
+  card. An option the player cannot afford is **absent** from the list
+  (`'omit'` policy), never presented disabled.
+- **The action spends one action and the cost, atomically.** `executeAction`
+  consumes the action and `applyThreadIntervention` re-checks the cost against
+  the *current* resources: an option that became unaffordable after the list was
+  presented is **refused** (thrown) with no partial state, and the action budget
+  is restored. The option is resolved through the core seam, so
+  `effectPolicy`, the declared `cost` and `extraEffect` settle exactly as on a
+  drawn choice — `extraEffect` applies independently of `effectPolicy` and is
+  reflected in the shared ledger.
+- **The branch is arithmetic, not a draw.** The option's ordered
+  `conditionalSuccessors` rules are evaluated first-match against live `coins` /
+  `reputation`, then the single `successorId` fallback; no RNG is consumed. A
+  `null` successor **defuses** the thread (`resolved`, outcome label recorded); a
+  card successor **advances** it one fuse step. `successorIds` candidate draws
+  are deliberately not used, so an intervention can never introduce run
+  randomness.
+- **Callback allowlist.** Interventions are declarative-first:
+  `STORYLINE_INTERVENTION_CALLBACK_ALLOWLIST` is empty for shipped content, and
+  the validation test over every shipped arc fails on an unlisted
+  `condition` / `successorResolver` callback (callbacks are invisible to the
+  validator, graph export and visual editor).
+- **Undo/redo.** `interveneThreadCommand` snapshots the action budget,
+  `resourceBank`, `storylineThreads`, `incidentDeck` and activity log, so undo
+  restores them exactly and redo re-applies the intervention.
 
 ---
 

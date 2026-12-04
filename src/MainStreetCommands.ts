@@ -48,6 +48,7 @@ import {
   layoffStaffCard,
   takeLoan,
 } from './MainStreetEngine';
+import { applyThreadIntervention } from './MainStreetStoryline';
 
 // ── Action Budget Enforcement ────────────────────────────────
 
@@ -415,8 +416,7 @@ function snapshotAction(
 // ── Commands ────────────────────────────────────────────────
 
 /** Command: Buy Business (consumes 1 action) */
-export function buyBusinessCommand(
-  state: MainStreetState,
+export function buyBusinessCommand(  state: MainStreetState,
   cardId: string,
   slotIndex: number,
 ) {
@@ -1037,6 +1037,33 @@ export function peekIncidentDeckCommand(state: MainStreetState) {
     snapshotAction(
       (s) => { peekIncidentDeck(s); },
       'PeekIncidentDeck',
+    ),
+  );
+}
+
+/**
+ * Command: intervene on one live storyline thread (MS-0MWZ7C6RJ0013M43).
+ *
+ * Spends one action plus the chosen option's declarative `cost`, applies its
+ * `extraEffect`, and advances or defuses the thread per its declarative branch
+ * (`conditionalSuccessors`, first match, no RNG). The snapshot captures the
+ * action budget, `resourceBank`, `storylineThreads`, `incidentDeck` and the
+ * activity log, so undo restores all of them exactly and redo re-applies the
+ * intervention.
+ */
+export function interveneThreadCommand(
+  state: MainStreetState,
+  threadId: string,
+  optionLabel: string,
+) {
+  return toCommand(
+    state,
+    snapshotAction(
+      (s) => {
+        consumeAction(s);
+        applyThreadIntervention(s, threadId, optionLabel);
+      },
+      `InterveneThread ${threadId}`,
     ),
   );
 }

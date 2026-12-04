@@ -62,9 +62,13 @@
 
 import { shuffleArray } from '@card-system';
 import { createSeededRng } from '@core-engine';
-import { parseStorylineOptionsEncoding } from '@story-line';
-import type { EventCard } from './MainStreetCardsTypes';
-import type { StorylineThread, StorylineThreadStatus } from './MainStreetStateTypes';
+import { evaluateCondition, parseStorylineOptionsEncoding } from '@story-line';
+import type { EventCard, StorylineOption } from './MainStreetCardsTypes';
+import type {
+  MainStreetState,
+  StorylineThread,
+  StorylineThreadStatus,
+} from './MainStreetStateTypes';
 import { getBaseTypeId } from './MainStreetCardsUtils';
 
 /**
@@ -485,4 +489,76 @@ export function storylineBeatCardFor(
     if (card) return { ...card };
   }
   return storylineFallbackBeatCard(thread);
+}
+
+// ── Priced, state-aware interventions (MS-0MWZ7C6RJ0013M43) ──
+
+/**
+ * Thread statuses a priced intervention may steer.
+ *
+ * A settled thread (`resolved` / `burned_out`) is terminal for the run, so it
+ * accepts no intervention. A `beat_due` thread is still live — its beat has not
+ * fired yet — so the player may defuse it during the MarketPhase before the
+ * incident phase supplies it.
+ */
+export const STORYLINE_INTERVENTION_LIVE_STATUSES: readonly StorylineThreadStatus[] = [
+  'open',
+  'beat_due',
+];
+
+/** True when a priced intervention may target the thread. */
+export function isStorylineInterventionLive(thread: StorylineThread): boolean {
+  return STORYLINE_INTERVENTION_LIVE_STATUSES.includes(thread.status);
+}
+
+/**
+ * The branch a thread intervention takes, resolved first-match from the
+ * option's declarative rules.
+ *
+ * Deterministic by construction: no RNG is drawn. It mirrors the core
+ * resolution precedence but stops before the random candidate-set draw, so a
+ * branch is pure arithmetic over live run state:
+ *
+ * 1. a `successorResolver` callback (a listed, documented hook), when present;
+ * 2. the first matching `conditionalSuccessors` rule, in declaration order;
+ * 3. the option's single `successorId` (the deterministic fallback).
+ *
+ * A `null`/absent `successorId` ends the arc: the thread is defused
+ * (`resolved`). A non-null id means the arc is still running, so the thread
+ * advances one fuse step.
+ */
+export interface ThreadInterventionBranch {
+  /** The successor card id the branch selects, or `null` when the arc ends. */
+  successorId: string | null;
+  /** True when a `conditionalSuccessors` rule (or the resolver) matched. */
+  matchedRule: boolean;
+}
+
+/**
+ * Selects a thread intervention's branch from live run state (no RNG).
+ *
+ * Reads only the adapter's declared `coins` / `reputation` projection, the
+ * same resources the declarative `Condition` vocabulary supports. Board- or
+ * history-aware logic would need the `successorResolver` hook (listed in
+ * `STORYLINE_INTERVENTION_CALLBACK_ALLOWLIST`); shipped content is declarative.
+ */
+export function selectInterventionSuccessor(
+  state: MainStreetState,
+  option: StorylineOption,
+): ThreadInterventionBranch {
+  if (option.successorResolver) {
+    const resolved = option.successorResolver(state);
+    return { successorId: resolved ?? null, matchedRule: true };
+  }
+  const rules = option.conditionalSuccessors;
+  if (rules && rules.length > 0) {
+    const resources = {
+      coins: state.resourceBank.coins,
+      reputation: state.resourceBank.reputation,
+    };
+    const match = rules.find((rule) => evaluateCondition(rule.when, resources));
+    if (match) return { successorId: match.successorId ?? null, matchedRule: true };
+    return { successorId: option.successorId ?? null, matchedRule: false };
+  }
+  return { successorId: option.successorId ?? null, matchedRule: false };
 }

@@ -29,9 +29,24 @@
  */
 
 import type { EventCard, StorylineOption, CompiledStoryline } from './MainStreetCardsTypes';
-import type { MainStreetState, PendingEventChoice } from './MainStreetStateTypes';
+import type {
+  MainStreetState,
+  PendingEventChoice,
+  StorylineThread,
+} from './MainStreetStateTypes';
 import { recordMainStreetEvent } from './MainStreetTranscript';
 import { getMainStreetStorylineSystem } from './MainStreetStorylineAdapter';
+import { isOptionAffordable } from '@story-line';
+import { getEventTemplates } from './MainStreetCards';
+import { addLogShared, syncResourceBankToLedger } from './MainStreetStateLog';
+import {
+  advanceStorylineThread,
+  closeStorylineThread,
+  isStorylineInterventionLive,
+  selectInterventionSuccessor,
+  storylineBeatCardFor,
+  storylineThreadFor,
+} from './MainStreetStorylineThreads';
 
 /**
  * Pushes a chain successor card onto the incident deck.
@@ -219,4 +234,195 @@ export function markChoiceResolved(
   option: string,
 ): void {
   getMainStreetStorylineSystem().markChoiceResolved(pending, option);
+}
+
+// ── Priced, state-aware interventions (MS-0MWZ7C6RJ0013M43) ──
+
+/**
+ * Callback allowlist for thread interventions (AC6 of MS-0MWZ7C6RJ0013M43).
+ *
+ * Interventions are **declarative-first**: `cost`, `extraEffect` and
+ * `conditionalSuccessors` express every shipped arc's priced steering, so this
+ * allowlist is **empty** for shipped content. It exists so a future arc that
+ * genuinely needs a board- or history-aware runtime callback can be reviewed
+ * and listed here (arc id → option labels that may use a callback); the
+ * validation test over every shipped arc fails on an unlisted callback, because
+ * callbacks are invisible to the validator, graph export and visual editor.
+ */
+export const STORYLINE_INTERVENTION_CALLBACK_ALLOWLIST: Readonly<
+  Record<string, readonly string[]>
+> = Object.freeze({});
+
+/** One callback on a shipped arc that the intervention allowlist does not list. */
+export interface UnlistedInterventionCallback {
+  /** The arc's `storylineId`. */
+  arcId: string;
+  /** The card instance the option belongs to. */
+  cardId: string;
+  /** The option label the callback sits on. */
+  optionLabel: string;
+  /** The runtime hook in use. */
+  hook: 'condition' | 'successorResolver';
+}
+
+/**
+ * Lists every intervention callback that is not in the documented allowlist.
+ *
+ * Walks each storyline card's compiled option list (registered options take
+ * precedence, exactly as the runtime does) and reports any runtime
+ * `condition` / `successorResolver` callback whose arc + option label is not
+ * allowlisted. Shipped content must produce an empty list; a registered test
+ * option with a callback proves the guard can fail.
+ */
+export function findUnlistedInterventionCallbacks(
+  cards: readonly EventCard[],
+): UnlistedInterventionCallback[] {
+  const unlisted: UnlistedInterventionCallback[] = [];
+  for (const card of cards) {
+    const arcId = card.storylineId?.trim();
+    if (!arcId) continue;
+    const allowed = STORYLINE_INTERVENTION_CALLBACK_ALLOWLIST[arcId] ?? [];
+    for (const option of getStorylineOptions(card)) {
+      for (const hook of ['condition', 'successorResolver'] as const) {
+        if (typeof option[hook] === 'function' && !allowed.includes(option.label)) {
+          unlisted.push({ arcId, cardId: card.id, optionLabel: option.label, hook });
+        }
+      }
+    }
+  }
+  return unlisted;
+}
+
+/**
+ * The intervention option list presented for one live thread.
+ *
+ * Sourced from the thread's **current beat card** (`storylineBeatCardFor` — the
+ * escalated card its fuse is counting down to) and compiled through the shipped
+ * draw-time pipeline with `state` supplied, so `condition` callbacks and the
+ * declarative `cost` affordability gate are applied exactly as they are for a
+ * drawn choice card. An unaffordable option is therefore **absent** from this
+ * list (`'omit'` policy), never presented disabled.
+ *
+ * Returns an empty list for an unknown or settled thread, so a caller can treat
+ * "nothing to steer" as a no-op.
+ */
+export function getThreadInterventionOptions(
+  state: MainStreetState,
+  threadId: string,
+): StorylineOption[] {
+  const thread = storylineThreadFor(state.storylineThreads ?? [], threadId);
+  if (!thread || !isStorylineInterventionLive(thread)) return [];
+  const card = storylineBeatCardFor(thread, getEventTemplates());
+  return getStorylineOptions(card, state);
+}
+
+/** Result of applying one priced intervention to a live thread. */
+export interface ThreadInterventionResult {
+  /** The thread after the intervention (advanced or resolved). */
+  thread: StorylineThread;
+  /** The chosen option. */
+  option: StorylineOption;
+  /** `resolved` when the branch ended the arc; `advanced` otherwise. */
+  outcome: 'advanced' | 'resolved';
+  /** Signed coin change across the card effect, declared cost and extra effect. */
+  coinChange: number;
+  /** Signed reputation change across the card effect, declared cost and extra effect. */
+  repChange: number;
+  /** The successor card id the branch selected (`null` = the arc ended). */
+  successorId: string | null;
+}
+
+/**
+ * Applies one priced intervention to a live thread.
+ *
+ * Order of operations (build → test → commit is the workflow, this is runtime):
+ *
+ * 1. **Validate** — the thread must be live and the option label must exist on
+ *    its current beat card. Nothing is fetched from a re-filtered list, so an
+ *    intervention cannot silently target a different option.
+ * 2. **Refuse** — an unaffordable option throws *before* any mutation (the
+ *    caller restores the action budget), so a cost that became unaffordable
+ *    after the list was presented is refused rather than overspent.
+ * 3. **Settle** — through the core `resolveStorylineOption` seam exactly as a
+ *    drawn choice would (`effectPolicy`, declared `cost`, `extraEffect`), with
+ *    the successor neutralised so no chain card is pushed (a thread's next beat
+ *    is content-derived, never a chain card).
+ * 4. **Steer** — the option's declarative branch: a `null` successor defuses
+ *    the thread (`resolved`); a card successor advances it one fuse step.
+ *
+ * Consuming the action itself is the caller's job (`executeAction` / the
+ * command wrapper), so this helper mutates only resources and thread state.
+ *
+ * @throws Error when the thread is not live, the label is unknown, or the cost
+ *               is unaffordable.
+ */
+export function applyThreadIntervention(
+  state: MainStreetState,
+  threadId: string,
+  optionLabel: string,
+): ThreadInterventionResult {
+  const threads = state.storylineThreads ?? [];
+  const thread = storylineThreadFor(threads, threadId);
+  if (!thread || !isStorylineInterventionLive(thread)) {
+    throw new Error(`No live storyline thread "${threadId}" to intervene on.`);
+  }
+  const card = storylineBeatCardFor(thread, getEventTemplates());
+  // Raw list (no state): the chosen option is found even when its cost has
+  // become unaffordable since presentation, so resolution can REFUSE it rather
+  // than pretend it was never offered (AC1). Condition callbacks are a
+  // draw-time presentation concern, not a resolution gate.
+  const option = getStorylineOptions(card).find(
+    (candidate) => candidate.label === optionLabel,
+  );
+  if (!option) {
+    throw new Error(
+      `No intervention option "${optionLabel}" for storyline thread "${threadId}".`,
+    );
+  }
+  const resources = {
+    coins: state.resourceBank.coins,
+    reputation: state.resourceBank.reputation,
+  };
+  if (!isOptionAffordable(option, resources)) {
+    throw new Error(
+      `Cannot afford intervention "${optionLabel}" on storyline "${threadId}".`,
+    );
+  }
+
+  const branch = selectInterventionSuccessor(state, option);
+  const settlement: StorylineOption = {
+    ...option,
+    conditionalSuccessors: undefined,
+    successorResolver: undefined,
+    successorIds: undefined,
+    successorId: null,
+  };
+  const resolution = resolveStorylineOption(state, card, settlement);
+  syncResourceBankToLedger(state);
+
+  const outcome: 'advanced' | 'resolved' =
+    branch.successorId === null ? 'resolved' : 'advanced';
+  const updated =
+    outcome === 'resolved'
+      ? closeStorylineThread(thread, 'resolved', option.label)
+      : advanceStorylineThread(thread);
+  state.storylineThreads = threads.map((candidate) =>
+    candidate.id === threadId ? updated : candidate,
+  );
+  addLogShared(
+    state,
+    outcome === 'resolved'
+      ? `Intervention: ${option.label} — the ${threadId} thread is defused.`
+      : `Intervention: ${option.label} — the ${threadId} arc advances.`,
+    'neutral',
+  );
+
+  return {
+    thread: updated,
+    option,
+    outcome,
+    coinChange: resolution.coinChange,
+    repChange: resolution.repChange,
+    successorId: branch.successorId,
+  };
 }

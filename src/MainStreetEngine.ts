@@ -35,6 +35,7 @@ export type {
   EndTurnAction,
   EventChoiceResolution,
   HireStaffAction,
+  InterveneThreadAction,
   MoveToHandAction,
   PeekIncidentAction,
   PendingEndOfTurnDeltas,

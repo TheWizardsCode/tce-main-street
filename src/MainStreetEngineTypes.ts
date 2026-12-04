@@ -174,6 +174,31 @@ export interface TakeLoanAction {
   optionIndex: number;
 }
 
+/**
+ * Spend one action plus the chosen intervention option's declared `cost` to
+ * steer one live storyline thread (MS-0MWZ7C6RJ0013M43).
+ *
+ * The presented option list is the thread's current beat card compiled with
+ * the draw-time affordability filter (`'omit'`) — a priced the player cannot
+ * pay is not offered. Resolution re-checks the chosen option's cost and
+ * refuses atomically rather than overspending (a cost that became unaffordable
+ * after the list was presented is refused, not silently applied). The option's
+ * declarative `conditionalSuccessors` picks the branch from live run state
+ * (first match, no RNG): a `null` successor defuses the thread (`resolved`),
+ * a card successor advances it one fuse step.
+ */
+export interface InterveneThreadAction {
+  type: 'intervene-thread';
+  /** The arc's `storylineId` of the live thread to steer. */
+  threadId: string;
+  /**
+   * The chosen option's label — the stable token the presented list and the
+   * transcript use (labels, not indices, so a re-filtered list can never
+   * resolve the wrong option).
+   */
+  optionLabel: string;
+}
+
 /** Union of all player actions. */
 
 export type PlayerAction =
@@ -193,6 +218,7 @@ export type PlayerAction =
   | CommunityFavourAction
   | CloseBusinessAction
   | TakeLoanAction
+  | InterveneThreadAction
   | EndTurnAction;
 
 // ── One-off attribution (MS-0MWBZDNH3006DXV7) ────────────────

@@ -18,6 +18,7 @@ import { hasPeekCapableStaff } from './MainStreetStaffSkills';
 import { recordOneOffAttribution } from './MainStreetOneOffAttribution';
 import type { MainStreetState } from './MainStreetState';
 import { addLog, syncResourceBankToLedger, describeEventEffects, classifyEffect } from './MainStreetState';
+import { applyThreadIntervention } from './MainStreetStoryline';
 
 /**
  * Validates and executes a player action during the MarketPhase.
@@ -314,6 +315,25 @@ function dispatchPlayerAction(
       // throw inside takeLoan with a user-facing reason and mutate nothing.
       takeLoan(state, action.optionIndex);
       return null;
+    }
+    case 'intervene-thread': {
+      // Priced, state-aware intervention (MS-0MWZ7C6RJ0013M43): one action plus
+      // the chosen option's declarative cost. Consumed atomically like every
+      // other action-spending case, so an unaffordable/unknown intervention —
+      // which throws before mutating resources or thread state — leaves the
+      // budget exactly as it was (AC1: refused, not merely hidden).
+      const hadBanked = (state.bankedActions ?? 0) > 0;
+      consumeAction(state);
+      try {
+        applyThreadIntervention(state, action.threadId, action.optionLabel);
+        return null;
+      } catch (e) {
+        state.actionsRemaining += 1;
+        if (hadBanked) {
+          state.bankedActions = Math.min(2, (state.bankedActions ?? 0) + 1);
+        }
+        throw e;
+      }
     }
     default:
       throw new Error(`Unknown action type: ${(action as PlayerAction).type}`);
