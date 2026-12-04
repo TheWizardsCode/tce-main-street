@@ -92,13 +92,70 @@ returned, while a genuine `AssertionError` (alone, or alongside the
 module-fetch text) is never retried and never accepted, and a module-fetch
 failure that persists on both attempts keeps its failing status.
 
-**Residual gap (tracked as a discovered-from item on MS-0MX4RNW9S000AGDF).** A
-*source* change that maps to browser tests only by convention/import graph and
-matches no group's `paths` still falls back to the selector's plain file-level
-`vitest run` command. Closing that needs the selector itself — the test skill
-in the SorraAgents framework — to accept a repo-declared runner for its
-generated command. Repo-local groups cannot express it: a group's command is
-fixed, so a `src/**`-wide group would have to run the entire browser suite.
+### The changed-scope routing gap is closed (MS-0MX9IMS13006ZNW9)
+
+The remaining gap had two independent causes, and a repo-local fix now closes
+each one:
+
+1. **A repo-declared runner template (`MS-0MX94D6YF0090Z3A`).** Without a
+   `vitestCommandTemplate`, the selector's file-level fallback emits a plain
+   `vitest run <files>` command. `.pi/test-config.json` now declares
+   `npx tsx core/scripts/vitest-run-with-retry.ts {args} --timeout-ms 2400000`,
+   so **every** file-level selection — browser *and* unit — routes through the
+   retry runner with an inner hang bound. The selector substitutes `{args}` with
+   `--project browser|unit <files>` per bucket, which is why the template must
+   not embed `--project` itself.
+2. **A declared group for the import-graph hubs (`main-street-engine-core`).**
+   A source file that maps to browser tests only by import graph and matches no
+   group's `paths` still falls back to the file-level command. In the incident
+   behind `MS-0MX9IMS13006ZNW9`, three changed files
+   (`src/MainStreetEngine.ts`, `src/MainStreetEngineActions.ts`,
+   `src/MainStreetStorylineThreads.ts`) each matched no group and mapped to
+   **479 test files, 79 of them `*.browser.test.ts`**. The
+   `main-street-engine-core` group lists the six hub modules
+   (`MainStreetEngine.ts`, `MainStreetEngineActions.ts`,
+   `MainStreetStoryline.ts`, `MainStreetStorylineThreads.ts`,
+   `MainStreetEngineTypes.ts`, `MainStreetCommands.ts`) in its `paths`, and its
+   `commands` are exactly the bounded `suiteCommands`.
+
+**Why the hubs run the bounded full suite.** The browser project is serial
+(`fileParallelism: false`) and a browser file costs roughly 9–137 s depending
+on contention, so 79 serial browser files need **711–10 823 s** — and at the
+contended 129–137 s per file the incident actually ran at, ≈10 200–10 800 s.
+The file-level bulk therefore cannot fit the 3600 s
+`timeoutPerCommand` budget — batching does not overlap a serial project and a
+larger inner bound cannot rescue it — so the hub change runs the deliberately
+bounded `suiteCommands` instead (see
+[the bounded full suite](#why-the-bounded-full-suite-does-not-run-every-browser-file-ms-0mx4qymos0010cnl)).
+This is also why the template's inner bound (2 400 000 ms = 2400 s) stays
+strictly below `timeoutPerCommand`.
+
+`tests/tooling/browser-runner-routing.test.ts` pins both layers:
+`evaluateCommandTemplate` fails when the template is missing, blank, lacks
+`{args}`, names no retry runner, embeds `--project`, or carries an absent,
+non-positive or over-budget `--timeout-ms`; `evaluateChangedScopeRouting` fails
+when any pinned `EXPECTED_ENGINE_HUB_MODULES` entry matches no group's `paths`.
+
+**Adding a hub module.** When a source module is shown to map to a large browser
+closure (measure it by replaying `changed_scope_selection` on a change set that
+contains it), add it to two places in the same change:
+
+1. the `main-street-engine-core` group's `paths` in `.pi/test-config.json`;
+2. the `EXPECTED_ENGINE_HUB_MODULES` pin in
+   `tests/tooling/test-config-timeout-guard.ts`.
+
+The pin and the group cannot drift: the guard fails when a pinned hub matches no
+group's `paths`. Widening the group's `commands` beyond the bounded
+`suiteCommands` is likewise a deliberate two-file change (the config plus the
+group's command pin in the guard).
+
+**Changing the runner template.** Edit `vitestCommandTemplate` in
+`.pi/test-config.json` and keep the guard's contract: the template must carry
+the `{args}` placeholder, must name `core/scripts/vitest-run-with-retry.ts`,
+must **not** embed `--project` (the selector injects it per bucket), and its
+inner `--timeout-ms` must be positive and **strictly below** `timeoutPerCommand`
+(currently 3600 s). `evaluateCommandTemplate` fails the unit suite on any
+violation, so a config edit cannot silently re-introduce an un-routed command.
 
 ### Why the bounded full suite does not run every browser file (MS-0MX4QYMOS0010CNL)
 
@@ -1090,7 +1147,7 @@ knowingly-wrong layout-anchor assertion once passed the gate
 once is `SA-0MVEJIHIG003WTH9` (open, medium); today the pick is still one
 group, with only the file-level selector unioned in.
 
-**Group inventory.** `.pi/test-config.json` declares 30 named `groups`
+**Group inventory.** `.pi/test-config.json` declares 31 named `groups`
 (pinned by `EXPECTED_GROUP_NAMES` in `tests/tooling/test-config-timeout-guard.ts`,
 so every one of them has a matching entry there):
 
@@ -1112,11 +1169,17 @@ so every one of them has a matching entry there):
   `browser-retry-game-over-and-turn`, `browser-retry-staff-and-market`,
   `browser-retry-upgrade-and-undo`, `browser-retry-tutorial`,
   `browser-retry-banner-and-events`
+- `main-street-engine-core` — the import-graph hub group
+  (`MS-0MX9IMS13006ZNW9`): its `paths` are the six engine hub modules and its
+  `commands` are exactly the bounded `suiteCommands`, so a hub change runs the
+  bounded full suite instead of an un-gateable 479-file/79-browser bulk (see
+  [above](#the-changed-scope-routing-gap-is-closed-ms-0mx9ims13006znw9)).
 
 The first fifteen were added by `MS-0MWCL3W0O0016P9K` and earlier items for the
 renderer/HUD/layout modules (see the config-guard section above); the
 `browser-retry-*` buckets exist purely so a browser selection can never fall
-back to a plain `vitest run` command.
+back to a plain `vitest run` command, and `main-street-engine-core` closes the
+source-side gap for import-graph hubs (`MS-0MX9IMS13006ZNW9`).
 
 The fallback states why it fell back ("no changed files", "no changed source
 or test files", "no matching group") rather than giving a generic list, so a

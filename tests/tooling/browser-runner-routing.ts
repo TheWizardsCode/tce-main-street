@@ -30,12 +30,22 @@
  *    `--project browser`, and carry an inner `--timeout-ms` that is positive
  *    and strictly below `timeoutPerCommand` (the outer gate budget).
  *
- * A repo-local gap remains by design and is documented in
- * `docs/dev/testing.md`: a *source* change that maps to browser tests by
- * convention/import-graph but matches no group's `paths` still falls back to
- * the file-level plain command. Closing that needs the selector itself
- * (SorraAgents) to be repo-configurable; it is tracked as a discovered-from
- * item on MS-0MX4RNW9S000AGDF.
+ * A repo-local gap remained after the `browser-retry-*` buckets landed
+ * (`MS-0MX4RNW9S000AGDF`): a *source* change that maps to browser tests by
+ * convention/import-graph but matches no group's `paths` still fell back to
+ * the file-level plain command, and the incident behind `MS-0MX9IMS13006ZNW9`
+ * showed it selecting 479 files, 79 of them browser files. Two layers now
+ * close it, and both are pinned in this module:
+ *
+ * 1. **The repo-declared runner template** (`MS-0MX94D6YF0090Z3A`) — the
+ *    `vitestCommandTemplate` in `.pi/test-config.json` routes every file-level
+ *    selection through the retry runner, and
+ * 2. **the `main-street-engine-core` hub group** — the import-graph hub modules
+ *    match a declared group that runs the bounded `suiteCommands`, so their
+ *    mass browser closure is never unioned into a plain command.
+ *
+ * The template contract is enforced by `evaluateCommandTemplate` and the hub
+ * coverage by `evaluateChangedScopeRouting`; see `docs/dev/testing.md`.
  *
  * @module tests/tooling/browser-runner-routing
  */
