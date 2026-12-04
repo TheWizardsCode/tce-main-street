@@ -19,6 +19,7 @@ import { recordOneOffAttribution } from './MainStreetOneOffAttribution';
 import type { MainStreetState } from './MainStreetState';
 import { addLog, syncResourceBankToLedger, describeEventEffects, classifyEffect } from './MainStreetState';
 import { applyThreadIntervention } from './MainStreetStoryline';
+import { consumeFreeIntervention, hasFreeIntervention } from './MainStreetStorylineThreads';
 
 /**
  * Validates and executes a player action during the MarketPhase.
@@ -322,15 +323,25 @@ function dispatchPlayerAction(
       // other action-spending case, so an unaffordable/unknown intervention —
       // which throws before mutating resources or thread state — leaves the
       // budget exactly as it was (AC1: refused, not merely hidden).
+      //
+      // A free-intervention perk (MS-0MWZ7C7WH00578YD) substitutes for the
+      // action: the grant is only spent after the intervention succeeds, so a
+      // refused intervention never burns it.
+      const free = hasFreeIntervention(state.runPayoffs ?? [], state.turn);
       const hadBanked = (state.bankedActions ?? 0) > 0;
-      consumeAction(state);
+      if (!free) consumeAction(state);
       try {
         applyThreadIntervention(state, action.threadId, action.optionLabel);
+        if (free) {
+          state.runPayoffs = consumeFreeIntervention(state.runPayoffs ?? [], state.turn);
+        }
         return null;
       } catch (e) {
-        state.actionsRemaining += 1;
-        if (hadBanked) {
-          state.bankedActions = Math.min(2, (state.bankedActions ?? 0) + 1);
+        if (!free) {
+          state.actionsRemaining += 1;
+          if (hadBanked) {
+            state.bankedActions = Math.min(2, (state.bankedActions ?? 0) + 1);
+          }
         }
         throw e;
       }

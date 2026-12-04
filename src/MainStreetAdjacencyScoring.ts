@@ -26,6 +26,7 @@ import { hasAdjacentSameType, resolveNeighbors, sameStreetCell } from './MainStr
 import { DUPLICATE_FACTOR_MAX_COUNT, DUPLICATE_FACTOR_TABLE } from './MainStreetCardsConstants';
 import { getSlotOwnerId } from './MainStreetAdjacencyOwner';
 import { eventSynergyTargets, matchesEventSynergyTargets } from './MainStreetEventSynergy';
+import { runPayoffIncomeModifiers } from './MainStreetStorylineThreads';
 
 /**
  * Resolves the effective per-card coin synergy rate for a card.
@@ -1113,6 +1114,23 @@ export function applyIncome(
       });
       runningValue = newVal;
     }
+    // Run-scoped perks/debuffs (MS-0MWZ7C7WH00578YD): declarative income
+    // shapes applied after duration effects, before the reputation multiplier.
+    for (const modifier of runPayoffIncomeModifiers(
+      state.runPayoffs ?? [],
+      slot.slotIndex,
+      state.turn,
+      gridDims,
+    )) {
+      const newVal = roundInt(runningValue * modifier.multiplier);
+      const delta = newVal - runningValue;
+      phaseSlot.eventDeltas.push({
+        cardId: modifier.id,
+        name: modifier.label,
+        delta,
+      });
+      runningValue = newVal;
+    }
     modifiedTotal += runningValue;
   }
 
@@ -1384,6 +1402,22 @@ export function applyCompetitiveIncome(state: MainStreetState): OwnerIncomeResul
         phaseSlot.eventDeltas.push({
           cardId: effect.sourceEventId,
           name: effect.description,
+          delta,
+        });
+        runningValue = newVal;
+      }
+      // Run-scoped perks/debuffs (MS-0MWZ7C7WH00578YD), mirroring applyIncome.
+      for (const modifier of runPayoffIncomeModifiers(
+        state.runPayoffs ?? [],
+        slot.slotIndex,
+        state.turn,
+        gridDims,
+      )) {
+        const newVal = roundInt(runningValue * modifier.multiplier);
+        const delta = newVal - runningValue;
+        phaseSlot.eventDeltas.push({
+          cardId: modifier.id,
+          name: modifier.label,
           delta,
         });
         runningValue = newVal;

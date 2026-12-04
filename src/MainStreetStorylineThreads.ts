@@ -66,6 +66,9 @@ import { evaluateCondition, parseStorylineOptionsEncoding } from '@story-line';
 import type { EventCard, StorylineOption } from './MainStreetCardsTypes';
 import type {
   MainStreetState,
+  RunPayoffKind,
+  RunPayoffRecord,
+  RunPayoffShape,
   StorylineThread,
   StorylineThreadStatus,
 } from './MainStreetStateTypes';
@@ -561,4 +564,299 @@ export function selectInterventionSuccessor(
     return { successorId: option.successorId ?? null, matchedRule: false };
   }
   return { successorId: option.successorId ?? null, matchedRule: false };
+}
+
+// ── Run payoffs: perks and burnout debuffs (MS-0MWZ7C7WH00578YD) ──
+//
+// A clean resolution grants one run perk; a fuse expiry applies one lasting
+// debuff. Both are declarative data (shape + magnitude) interpreted by the
+// helpers below, so content can add an arc payoff without new engine code and
+// neither adds a loss path nor a score term.
+
+/**
+ * Street-wide income bonus granted by a clean resolution.
+ *
+ * Tunable balance constant: reputation (and therefore income) feeds the score,
+ * so a perk's magnitude must never be an inline literal.
+ */
+export const STORYLINE_PERK_INCOME_MULTIPLIER = 1.1;
+
+/** Street-wide income penalty applied by a burnout debuff. */
+export const STORYLINE_DEBUFF_INCOME_MULTIPLIER = 0.9;
+
+/** Reputation granted each week by a reputation perk (per week tick). */
+export const STORYLINE_PERK_REPUTATION_PER_WEEK = 3;
+
+/** Reputation drained each week by a burnout debuff. */
+export const STORYLINE_DEBUFF_REPUTATION_PER_WEEK = -5;
+
+/** Free interventions a clean resolution can grant (one action saved each). */
+export const STORYLINE_PERK_FREE_INTERVENTION_GRANTS = 1;
+
+/** The perk and debuff an arc can grant, declared as data. */
+export interface StorylinePayoffProfile {
+  /** Shape applied when the arc is resolved cleanly. */
+  readonly perk: RunPayoffShape;
+  /** Shape applied when the arc's fuse expires (burnout). */
+  readonly debuff: RunPayoffShape;
+}
+
+/** Fallback profile for arcs without an explicit entry (unknown/new content). */
+export const STORYLINE_DEFAULT_PAYOFF_PROFILE: StorylinePayoffProfile = {
+  perk: {
+    type: 'income-multiplier',
+    row: null,
+    multiplier: STORYLINE_PERK_INCOME_MULTIPLIER,
+  },
+  debuff: {
+    type: 'reputation-per-week',
+    amount: STORYLINE_DEBUFF_REPUTATION_PER_WEEK,
+  },
+};
+
+/**
+ * Declarative payoff profiles keyed by `storylineId`.
+ *
+ * This table is the only arc-specific payoff data: a new arc gets a payoff by
+ * adding an entry here (or inherits {@link STORYLINE_DEFAULT_PAYOFF_PROFILE}),
+ * never by adding a branch to the engine.
+ */
+export const STORYLINE_PAYOFF_PROFILES: Readonly<Record<string, StorylinePayoffProfile>> = {
+  'storyline-tax': {
+    perk: {
+      type: 'income-multiplier',
+      row: null,
+      multiplier: STORYLINE_PERK_INCOME_MULTIPLIER,
+    },
+    debuff: {
+      type: 'income-multiplier',
+      row: null,
+      multiplier: STORYLINE_DEBUFF_INCOME_MULTIPLIER,
+    },
+  },
+  'storyline-health': {
+    perk: { type: 'reputation-per-week', amount: STORYLINE_PERK_REPUTATION_PER_WEEK },
+    debuff: { type: 'reputation-per-week', amount: STORYLINE_DEBUFF_REPUTATION_PER_WEEK },
+  },
+  'storyline-economy': {
+    perk: { type: 'free-intervention', grants: STORYLINE_PERK_FREE_INTERVENTION_GRANTS },
+    debuff: {
+      type: 'income-multiplier',
+      row: null,
+      multiplier: STORYLINE_DEBUFF_INCOME_MULTIPLIER,
+    },
+  },
+  'storyline-labor': {
+    perk: { type: 'reputation-per-week', amount: STORYLINE_PERK_REPUTATION_PER_WEEK },
+    debuff: { type: 'reputation-per-week', amount: STORYLINE_DEBUFF_REPUTATION_PER_WEEK },
+  },
+  'storyline-restaurant': {
+    perk: {
+      type: 'income-multiplier',
+      row: null,
+      multiplier: STORYLINE_PERK_INCOME_MULTIPLIER,
+    },
+    debuff: {
+      type: 'income-multiplier',
+      row: null,
+      multiplier: STORYLINE_DEBUFF_INCOME_MULTIPLIER,
+    },
+  },
+};
+
+/** The declared payoff profile for an arc (falls back to the default). */
+export function storylinePayoffProfile(arcId: string): StorylinePayoffProfile {
+  return STORYLINE_PAYOFF_PROFILES[arcId] ?? STORYLINE_DEFAULT_PAYOFF_PROFILE;
+}
+
+/** Human-readable description of a declarative payoff shape. */
+export function describeRunPayoffShape(shape: RunPayoffShape): string {
+  switch (shape.type) {
+    case 'income-multiplier': {
+      const pct = Math.round((shape.multiplier - 1) * 100);
+      const sign = pct >= 0 ? '+' : '';
+      const scope = shape.row === null ? 'street income' : `row ${shape.row + 1} income`;
+      return `${sign}${pct}% ${scope} for the rest of the run`;
+    }
+    case 'reputation-per-week': {
+      const sign = shape.amount >= 0 ? '+' : '';
+      return `${sign}${shape.amount} reputation each week for the rest of the run`;
+    }
+    case 'free-intervention': {
+      const plural = shape.grants === 1 ? '' : 's';
+      return `${shape.grants} free intervention${plural} (no action spent)`;
+    }
+    default:
+      return 'run payoff';
+  }
+}
+
+/** Prefix marker for a payoff journal row (`Story update — `). */
+const PAYOFF_JOURNAL_PREFIX = 'Story update — ';
+
+/**
+ * Journal line for a granted payoff or a burnout scar.
+ *
+ * Uses the shipped story-update prefix so `buildJournal` surfaces it as a row:
+ * `Story update — <arc title>: <ending>. <Perk|Scar>: <description>.`
+ *
+ * @param arcTitle Human-readable arc title (the journal's storyline column).
+ * @param kind     Perk (clean resolution) or debuff (burnout).
+ * @param shape    The declarative shape granted.
+ * @param ending   How the arc ended (chosen option label, or beat name).
+ */
+export function storylinePayoffJournalLine(
+  arcTitle: string,
+  kind: RunPayoffKind,
+  shape: RunPayoffShape,
+  ending?: string,
+): string {
+  const title = arcTitle.trim() || 'Storyline';
+  const outcome = ending && ending.trim() !== '' ? ending.trim() : kind === 'perk' ? 'resolved' : 'burned out';
+  const noun = kind === 'perk' ? 'Run perk' : 'Run scar';
+  return `${PAYOFF_JOURNAL_PREFIX}${title}: ${outcome}. ${noun}: ${describeRunPayoffShape(shape)}.`;
+}
+
+/** Inputs for {@link grantRunPayoff}. */
+export interface GrantRunPayoffInput {
+  readonly arcId: string;
+  readonly arcTitle: string;
+  readonly kind: RunPayoffKind;
+  readonly shape: RunPayoffShape;
+  readonly week: number;
+  readonly turn: number;
+}
+
+/**
+ * Returns the payoff list with one payoff granted (idempotent per arc + kind).
+ *
+ * A payoff already present for the same `arcId`/`kind` is left untouched —
+ * resolving an arc twice can never stack the same perk (AC1).
+ *
+ * @returns The new list, or `null` when the payoff already existed (no write).
+ */
+export function grantRunPayoff(
+  payoffs: readonly RunPayoffRecord[],
+  input: GrantRunPayoffInput,
+): RunPayoffRecord[] | null {
+  const id = `${input.arcId}:${input.kind}`;
+  if (payoffs.some((record) => record.id === id)) return null;
+  const record: RunPayoffRecord = {
+    id,
+    arcId: input.arcId,
+    arcTitle: input.arcTitle.trim() || input.arcId,
+    kind: input.kind,
+    shape: input.shape,
+    appliedWeek: input.week,
+    appliedTurn: input.turn,
+    effectiveFromTurn: input.turn + 1,
+    ...(input.shape.type === 'free-intervention'
+      ? { usesRemaining: Math.max(0, Math.floor(input.shape.grants)) }
+      : {}),
+  };
+  return [...payoffs, record];
+}
+
+/** True when the payoff is in effect on `turn` (never before its grant turn + 1). */
+export function isRunPayoffActive(record: RunPayoffRecord, turn: number): boolean {
+  return turn >= record.effectiveFromTurn;
+}
+
+/** Total reputation change from active payoffs for this week tick. */
+export function runPayoffReputationPerWeek(
+  payoffs: readonly RunPayoffRecord[],
+  turn: number,
+): number {
+  let total = 0;
+  for (const record of payoffs) {
+    if (record.shape.type !== 'reputation-per-week') continue;
+    if (!isRunPayoffActive(record, turn)) continue;
+    total += record.shape.amount;
+  }
+  return total;
+}
+
+/** Grid dimensions needed to resolve a slot's street row. */
+export interface PayoffGridDims {
+  readonly cols: number;
+  readonly rows: number;
+}
+
+/** The street row a grid slot belongs to (0-based). */
+export function streetRowOfSlot(
+  slotIndex: number,
+  dims?: PayoffGridDims,
+): number {
+  if (!dims || dims.cols <= 0) return 0;
+  return Math.floor(slotIndex / dims.cols);
+}
+
+/** One active income modifier, labelled for the income/phase breakdown. */
+export interface RunPayoffIncomeModifier {
+  readonly id: string;
+  readonly label: string;
+  readonly multiplier: number;
+}
+
+/**
+ * Active income modifiers that apply to one street slot, in grant order.
+ *
+ * Row scoping is declarative (`shape.row === null` = whole street), so a perk
+ * for one row is content data rather than an engine special case.
+ */
+export function runPayoffIncomeModifiers(
+  payoffs: readonly RunPayoffRecord[],
+  slotIndex: number,
+  turn: number,
+  dims?: PayoffGridDims,
+): RunPayoffIncomeModifier[] {
+  const row = streetRowOfSlot(slotIndex, dims);
+  const modifiers: RunPayoffIncomeModifier[] = [];
+  for (const record of payoffs) {
+    if (record.shape.type !== 'income-multiplier') continue;
+    if (!isRunPayoffActive(record, turn)) continue;
+    if (record.shape.row !== null && record.shape.row !== row) continue;
+    modifiers.push({
+      id: record.id,
+      label: `${record.arcTitle} (${record.kind})`,
+      multiplier: record.shape.multiplier,
+    });
+  }
+  return modifiers;
+}
+
+/** True when a free-intervention grant is available to spend. */
+export function hasFreeIntervention(
+  payoffs: readonly RunPayoffRecord[],
+  turn: number,
+): boolean {
+  return payoffs.some(
+    (record) =>
+      record.shape.type === 'free-intervention' &&
+      isRunPayoffActive(record, turn) &&
+      (record.usesRemaining ?? 0) > 0,
+  );
+}
+
+/**
+ * Returns the payoff list with one free-intervention grant spent.
+ *
+ * Spends the oldest available grant (deterministic list order). An empty list
+ * or no available grant returns the input unchanged.
+ */
+export function consumeFreeIntervention(
+  payoffs: readonly RunPayoffRecord[],
+  turn: number,
+): RunPayoffRecord[] {
+  const index = payoffs.findIndex(
+    (record) =>
+      record.shape.type === 'free-intervention' &&
+      isRunPayoffActive(record, turn) &&
+      (record.usesRemaining ?? 0) > 0,
+  );
+  if (index < 0) return [...payoffs];
+  const next = [...payoffs];
+  const record = next[index]!;
+  next[index] = { ...record, usesRemaining: (record.usesRemaining ?? 0) - 1 };
+  return next;
 }

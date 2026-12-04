@@ -42,6 +42,8 @@ import type {
   PlayerRecord,
   OwnerTaggedSlot,
   StorylineThread,
+  RunPayoffRecord,
+  RunPayoffShape,
   TurnStatSnapshot,
 } from './MainStreetStateTypes';
 import type { TurnOneOffAttribution } from './MainStreetEngineTypes';
@@ -105,6 +107,18 @@ export function serializeMainStreetState(state: MainStreetState): MainStreetSeri
     // Live thread records (MS-0MWZ7C4HQ001STL4): plain data, persisted per
     // record so save/load, replay and the ledger read the same lifecycle.
     storylineThreads: (state.storylineThreads ?? []).map((thread) => ({ ...thread })),
+    // Run-scoped perks/debuffs (MS-0MWZ7C7WH00578YD): plain data, persisted so
+    // income/reputation modifiers and their visibility survive save/load. The
+    // field is omitted while no payoff exists, so a pre-payoff save keeps its
+    // exact byte shape (the seed-parity setup digest is a byte-identical gate).
+    ...((state.runPayoffs ?? []).length > 0
+      ? {
+          runPayoffs: (state.runPayoffs ?? []).map((record) => ({
+            ...record,
+            shape: { ...record.shape },
+          })),
+        }
+      : {}),
     incidentBalance: structuredClone(state.incidentBalance),
     gameResult: state.gameResult,
     endReason: state.endReason,
@@ -281,6 +295,70 @@ function restoreStorylineThreads(raw: unknown): StorylineThread[] {
     });
   }
   return restored;
+}
+
+/**
+ * Restores the persisted run payoffs (MS-0MWZ7C7WH00578YD).
+ *
+ * Additive field with a documented default: a pre-payoff save carries no
+ * `runPayoffs` and loads with none active (AC5), so its behaviour is exactly
+ * the shipped one. Each record is validated defensively — a malformed entry or
+ * unknown shape is dropped rather than poisoning income arithmetic.
+ */
+function restoreRunPayoffs(raw: unknown): RunPayoffRecord[] {
+  if (!Array.isArray(raw)) return [];
+  const restored: RunPayoffRecord[] = [];
+  for (const entry of raw) {
+    if (!entry || typeof entry !== 'object') continue;
+    const record = entry as Record<string, unknown>;
+    const { id, arcId, arcTitle, kind, shape, appliedWeek, appliedTurn, effectiveFromTurn, usesRemaining } = record;
+    if (typeof id !== 'string' || id.trim() === '') continue;
+    if (typeof arcId !== 'string' || arcId.trim() === '') continue;
+    if (typeof arcTitle !== 'string') continue;
+    if (kind !== 'perk' && kind !== 'debuff') continue;
+    if (typeof appliedWeek !== 'number' || !Number.isFinite(appliedWeek)) continue;
+    if (typeof appliedTurn !== 'number' || !Number.isFinite(appliedTurn)) continue;
+    if (typeof effectiveFromTurn !== 'number' || !Number.isFinite(effectiveFromTurn)) continue;
+    const restoredShape = restoreRunPayoffShape(shape);
+    if (!restoredShape) continue;
+    restored.push({
+      id,
+      arcId,
+      arcTitle,
+      kind,
+      shape: restoredShape,
+      appliedWeek,
+      appliedTurn,
+      effectiveFromTurn,
+      ...(typeof usesRemaining === 'number' && Number.isFinite(usesRemaining)
+        ? { usesRemaining: Math.max(0, Math.floor(usesRemaining)) }
+        : {}),
+    });
+  }
+  return restored;
+}
+
+/** Validates one declarative payoff shape (save data is untrusted). */
+function restoreRunPayoffShape(raw: unknown): RunPayoffShape | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const shape = raw as Record<string, unknown>;
+  if (shape.type === 'income-multiplier') {
+    const { row, multiplier } = shape;
+    if (row !== null && (typeof row !== 'number' || !Number.isFinite(row) || row < 0)) return null;
+    if (typeof multiplier !== 'number' || !Number.isFinite(multiplier) || multiplier <= 0) return null;
+    return { type: 'income-multiplier', row: row as number | null, multiplier };
+  }
+  if (shape.type === 'reputation-per-week') {
+    const { amount } = shape;
+    if (typeof amount !== 'number' || !Number.isFinite(amount)) return null;
+    return { type: 'reputation-per-week', amount };
+  }
+  if (shape.type === 'free-intervention') {
+    const { grants } = shape;
+    if (typeof grants !== 'number' || !Number.isFinite(grants) || grants < 0) return null;
+    return { type: 'free-intervention', grants: Math.floor(grants) };
+  }
+  return null;
 }
 
 /**
@@ -964,6 +1042,10 @@ export function deserializeMainStreetState(saved: MainStreetSerializedState): Ma
     // shipped behaviour. Entries are untrusted save data, so each record is
     // validated rather than trusted wholesale.
     storylineThreads: restoreStorylineThreads(saved.storylineThreads),
+    // Run payoffs (MS-0MWZ7C7WH00578YD AC5): an absent field is a pre-payoff
+    // save and loads with none active; entries are untrusted, so each is
+    // validated rather than trusted wholesale.
+    runPayoffs: restoreRunPayoffs(saved.runPayoffs),
     incidentBalance: saved.incidentBalance
       ? structuredClone(saved.incidentBalance)
       // New-format saves always carry incidentBalance; this fallback only

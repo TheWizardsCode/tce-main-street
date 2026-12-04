@@ -714,6 +714,17 @@ export function presentTurnSummaryPanel(
         }
       }
 
+      // ── Storyline payoffs (run perks and burnout scars, MS-0MWZ7C7WH00578YD) ──
+      if ((summary.storylinePayoffs?.length ?? 0) > 0) {
+        addHeading('Storyline');
+        for (const payoff of summary.storylinePayoffs ?? []) {
+          addWrappedLine(
+            `${payoff.label} (${payoff.kind === 'perk' ? 'perk' : 'scar'}): ${payoff.description}`,
+            { fontSize: '12px', color: payoff.kind === 'perk' ? PROFIT_COLOUR : LOSS_COLOUR },
+          );
+        }
+      }
+
       // ── Income / Reputation / Score (one row per metric) ──
       addHeading('Income / Reputation / Score');
       for (const metric of summary.metrics) {

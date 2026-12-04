@@ -32,6 +32,8 @@ import type { EventCard, StorylineOption, CompiledStoryline } from './MainStreet
 import type {
   MainStreetState,
   PendingEventChoice,
+  RunPayoffKind,
+  RunPayoffRecord,
   StorylineThread,
 } from './MainStreetStateTypes';
 import { recordMainStreetEvent } from './MainStreetTranscript';
@@ -42,8 +44,13 @@ import { addLogShared, syncResourceBankToLedger } from './MainStreetStateLog';
 import {
   advanceStorylineThread,
   closeStorylineThread,
+  collectStorylineArcs,
+  describeRunPayoffShape,
+  grantRunPayoff,
   isStorylineInterventionLive,
   selectInterventionSuccessor,
+  storylinePayoffJournalLine,
+  storylinePayoffProfile,
   storylineBeatCardFor,
   storylineThreadFor,
 } from './MainStreetStorylineThreads';
@@ -316,6 +323,55 @@ export function getThreadInterventionOptions(
   return getStorylineOptions(card, state);
 }
 
+/**
+ * Grants the arc's declared perk or debuff from its declarative payoff profile
+ * (MS-0MWZ7C7WH00578YD).
+ *
+ * The shape is data ({@link storylinePayoffProfile}), so adding an arc payoff
+ * never adds engine code. The payoff is journalled with the arc title and the
+ * ending, logged with its human-readable description, and becomes effective
+ * from the following turn (`grantRunPayoff`). A payoff already present for the
+ * same arc/kind is a no-op, so a repeated resolution cannot stack it.
+ *
+ * @param state   Current game state (mutated: `runPayoffs`, activity log).
+ * @param arcId   The arc's `storylineId`.
+ * @param kind    `perk` for a clean resolution, `debuff` for a burnout.
+ * @param ending  How the arc ended (chosen option label or beat name).
+ * @returns The granted record, or `null` when the payoff already existed.
+ */
+export function applyStorylinePayoff(
+  state: MainStreetState,
+  arcId: string,
+  kind: RunPayoffKind,
+  ending: string,
+): RunPayoffRecord | null {
+  const arcTitle =
+    collectStorylineArcs(getEventTemplates()).find((arc) => arc.id === arcId)?.title ?? arcId;
+  const shape = storylinePayoffProfile(arcId)[kind];
+  const next = grantRunPayoff(state.runPayoffs ?? [], {
+    arcId,
+    arcTitle,
+    kind,
+    shape,
+    week: state.week,
+    turn: state.turn,
+  });
+  if (!next) return null;
+  state.runPayoffs = next;
+  const record = next[next.length - 1]!;
+  addLogShared(
+    state,
+    storylinePayoffJournalLine(arcTitle, kind, shape, ending),
+    kind === 'perk' ? 'gain' : 'loss',
+  );
+  addLogShared(
+    state,
+    `${kind === 'perk' ? 'Run perk' : 'Run scar'}: ${describeRunPayoffShape(shape)}.`,
+    kind === 'perk' ? 'gain' : 'loss',
+  );
+  return record;
+}
+
 /** Result of applying one priced intervention to a live thread. */
 export interface ThreadInterventionResult {
   /** The thread after the intervention (advanced or resolved). */
@@ -409,6 +465,12 @@ export function applyThreadIntervention(
   state.storylineThreads = threads.map((candidate) =>
     candidate.id === threadId ? updated : candidate,
   );
+  // Clean resolution payoff (MS-0MWZ7C7WH00578YD AC1): exactly one run perk,
+  // granted from the following week, recorded in the journal with the arc name
+  // and ending. Idempotent per arc, so a second resolution cannot stack it.
+  if (outcome === 'resolved') {
+    applyStorylinePayoff(state, threadId, 'perk', option.label);
+  }
   addLogShared(
     state,
     outcome === 'resolved'

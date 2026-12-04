@@ -9,8 +9,9 @@
 import { resolveStaffApplicant } from './MainStreetEngineCommands';
 import { refillMarket, cycleMarketCards } from './MainStreetMarket';
 import { resetOneOffAttribution } from './MainStreetOneOffAttribution';
+import { runPayoffReputationPerWeek } from './MainStreetStorylineThreads';
 import type { MainStreetState, TurnPhase } from './MainStreetState';
-import { PHASE_ORDER, addLogShared } from './MainStreetState';
+import { PHASE_ORDER, addLogShared, describeEventEffects, syncResourceBankToLedger } from './MainStreetState';
 import { applyInfiniteMoneyCheat } from './MainStreetDebugCheats';
 
 export function executeWeekStart(state: MainStreetState, skipMarketRefill: boolean = false): void {
@@ -79,6 +80,20 @@ export function executeWeekStart(state: MainStreetState, skipMarketRefill: boole
   // other cheats that mutate state before the snapshot).
   if (state.debugInfiniteMoney) {
     applyInfiniteMoneyCheat(state);
+  }
+
+  // Run payoff week tick (MS-0MWZ7C7WH00578YD): a reputation-drain scar pays
+  // once per week, before the day snapshot so the turn's net row reconciles.
+  // Effective-from-turn gating lives in the pure payoff helper.
+  const payoffRepDelta = runPayoffReputationPerWeek(state.runPayoffs ?? [], state.turn);
+  if (payoffRepDelta !== 0) {
+    state.resourceBank.reputation += payoffRepDelta;
+    syncResourceBankToLedger(state);
+    addLogShared(
+      state,
+      `Storyline ${payoffRepDelta < 0 ? 'scar' : 'perk'}: ${describeEventEffects(0, payoffRepDelta)}.`,
+      payoffRepDelta < 0 ? 'loss' : 'gain',
+    );
   }
 
   // Day-start snapshot for the per-turn net summary row (CG-0MT5W7UJJ0065MEZ

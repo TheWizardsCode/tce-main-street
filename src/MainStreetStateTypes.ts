@@ -524,6 +524,13 @@ export interface MainStreetState {
    */
   storylineThreads: StorylineThread[];
   /**
+   * Run-scoped perks and burnout debuffs (MS-0MWZ7C7WH00578YD). One record per
+   * arc and kind, persisted so income/reputation modifiers and visibility
+   * survive save/load and undo. Optional/additive: a pre-payoff save loads
+   * with none active, preserving the shipped behaviour.
+   */
+  runPayoffs?: RunPayoffRecord[];
+  /**
    * Runtime-mutable incident-draw balance: repeat-spacing window, streak
    * limit, and the recent-draw history needed to enforce them. Limits can be
    * adjusted mid-session via `setIncidentBalanceLimits`; changes affect
@@ -946,6 +953,86 @@ export interface PendingApplicant {
 export type StorylineThreadStatus = 'open' | 'beat_due' | 'resolved' | 'burned_out';
 
 /**
+ * Whether a run payoff is a reward (clean resolution) or a scar (burnout).
+ *
+ * MS-0MWZ7C7WH00578YD: the only two payoff kinds. Neither adds a loss path or
+ * a score term — a perk/debuff is felt through income and reputation.
+ */
+export type RunPayoffKind = 'perk' | 'debuff';
+
+/**
+ * Declarative income shape: multiplies the income of one street row.
+ *
+ * `row === null` means the whole street, so shipped content can express a
+ * street-wide perk/scar without a per-arc code path. Magnitudes are always
+ * named constants (reputation is score), never inline literals.
+ */
+export interface RunPayoffIncomeShape {
+  readonly type: 'income-multiplier';
+  /** Street row the modifier applies to, or `null` for the whole street. */
+  readonly row: number | null;
+  /** Income multiplier (e.g. `1.1` for a perk, `0.9` for a scar). */
+  readonly multiplier: number;
+}
+
+/** Declarative reputation shape: a flat reputation change applied each week. */
+export interface RunPayoffReputationShape {
+  readonly type: 'reputation-per-week';
+  /** Signed reputation change applied once per week tick. */
+  readonly amount: number;
+}
+
+/** Declarative grant shape: free storyline interventions (no action spent). */
+export interface RunPayoffFreeInterventionShape {
+  readonly type: 'free-intervention';
+  /** Number of free interventions granted. */
+  readonly grants: number;
+}
+
+/**
+ * One declarative payoff shape (MS-0MWZ7C7WH00578YD AC6).
+ *
+ * Adding a new payoff is adding data (a {@link RunPayoffRecord} shape), not a
+ * switch per arc: the engine interprets these three shapes generically.
+ */
+export type RunPayoffShape =
+  | RunPayoffIncomeShape
+  | RunPayoffReputationShape
+  | RunPayoffFreeInterventionShape;
+
+/**
+ * One persisted run-scoped payoff (MS-0MWZ7C7WH00578YD).
+ *
+ * A clean arc resolution grants exactly one `perk`; a fuse expiry applies
+ * exactly one `debuff`. Records are keyed by arc + kind, so resolving an arc a
+ * second time can never stack a second copy of the same payoff.
+ */
+export interface RunPayoffRecord {
+  /** Stable identity: `${arcId}:${kind}` (one payoff per arc per kind). */
+  readonly id: string;
+  /** The arc's `storylineId` (e.g. `storyline-tax`). */
+  readonly arcId: string;
+  /** Human-readable arc title (journal narration). */
+  readonly arcTitle: string;
+  /** Perk or debuff. */
+  readonly kind: RunPayoffKind;
+  /** Declarative effect shape. */
+  readonly shape: RunPayoffShape;
+  /** Week the payoff was granted. */
+  readonly appliedWeek: number;
+  /** Turn the payoff was granted. */
+  readonly appliedTurn: number;
+  /**
+   * First turn the payoff takes effect. Always `appliedTurn + 1`, so a payoff
+   * can never retroactively change the turn that produced it (AC1: applied
+   * from the following week).
+   */
+  readonly effectiveFromTurn: number;
+  /** Remaining free-intervention grants (`free-intervention` shape only). */
+  usesRemaining?: number;
+}
+
+/**
  * One persisted storyline thread: the run-scoped record of an arc that has
  * opened (MS-0MWZ7C4HQ001STL4).
  *
@@ -1117,6 +1204,11 @@ export interface MainStreetSerializedState {
    * (MS-0MWZ7C4HQ001STL4 AC6) and the shipped behaviour.
    */
   storylineThreads?: StorylineThread[];
+  /**
+   * Run-scoped perks and debuffs (see `MainStreetState.runPayoffs`). Optional
+   * in the saved shape: absent on legacy saves, which load with none active.
+   */
+  runPayoffs?: RunPayoffRecord[];
   /** Incident-draw balance limits + recent-draw history (see MainStreetState). */
   incidentBalance: IncidentBalanceState;
   gameResult: GameResult;

@@ -49,6 +49,7 @@ import {
   takeLoan,
 } from './MainStreetEngine';
 import { applyThreadIntervention } from './MainStreetStoryline';
+import { consumeFreeIntervention, hasFreeIntervention } from './MainStreetStorylineThreads';
 
 // ── Action Budget Enforcement ────────────────────────────────
 
@@ -114,6 +115,12 @@ interface MarketActionSnapshot {
    * fired, and so redo restores the exact lifecycle it replayed.
    */
   storylineThreads: any | null;
+  /**
+   * Run-scoped perks and burnout debuffs (MS-0MWZ7C7WH00578YD). Captured so
+   * undoing an intervention restores the payoffs it granted (and re-spends a
+   * free-intervention grant it consumed) exactly.
+   */
+  runPayoffs: any | null;
   /**
    * Pending piggyback decision set (F3 of MS-0MUYC47EL005Z69H). Captured so
    * undoing an eligible event play returns to the unresolved pending state
@@ -247,6 +254,7 @@ function captureSnapshot(state: MainStreetState): MarketActionSnapshot {
     justMovedEventCardId: (state as any).justMovedEventCardId ?? null,
     pendingEventChoice: clonePendingChoice((state as any).pendingEventChoice ?? null),
     storylineThreads: safeClone(state.storylineThreads ?? []),
+    runPayoffs: safeClone(state.runPayoffs ?? []),
     pendingPiggyback: safeClone((state as any).pendingPiggyback ?? null),
     players: safeClone(state.players ?? null),
     activeEffects: safeClone(state.activeEffects ?? []),
@@ -322,6 +330,9 @@ function restoreSnapshot(state: MainStreetState, snap: MarketActionSnapshot): vo
   }
   if ('storylineThreads' in snap) {
     state.storylineThreads = (snap.storylineThreads ?? []) as any;
+  }
+  if ('runPayoffs' in snap) {
+    state.runPayoffs = (snap.runPayoffs ?? []) as any;
   }
   if ('pendingPiggyback' in snap) {
     (state as any).pendingPiggyback = snap.pendingPiggyback;
@@ -1060,8 +1071,15 @@ export function interveneThreadCommand(
     state,
     snapshotAction(
       (s) => {
-        consumeAction(s);
+        // A free-intervention perk (MS-0MWZ7C7WH00578YD) replaces the action
+        // cost. The grant is spent only after the intervention succeeds, so a
+        // refused intervention never burns it.
+        const free = hasFreeIntervention(s.runPayoffs ?? [], s.turn);
+        if (!free) consumeAction(s);
         applyThreadIntervention(s, threadId, optionLabel);
+        if (free) {
+          s.runPayoffs = consumeFreeIntervention(s.runPayoffs ?? [], s.turn);
+        }
       },
       `InterveneThread ${threadId}`,
     ),

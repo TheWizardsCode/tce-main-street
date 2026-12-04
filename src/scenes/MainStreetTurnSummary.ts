@@ -90,7 +90,7 @@
  */
 
 import type { MainStreetState } from '../MainStreetState';
-import type { LogEntryActionType } from '../MainStreetStateTypes';
+import type { LogEntryActionType, RunPayoffKind } from '../MainStreetStateTypes';
 import type { OneOffBreakdownEntry, OwnerOngoingCosts, OwnerRoundLedger, TurnLedger, TurnResult } from '../MainStreetEngineTypes';
 import { getSeatDisplayLabel, getSlotOwnerId } from '../MainStreetAdjacencyOwner';
 import {
@@ -106,6 +106,7 @@ import {
 import { getEmployedStaffForBusiness } from '../MainStreetEngineCommands';
 import { getSkill, type SpecializationSkill } from '../MainStreetStaffSkills';
 import { roundInt } from '../MainStreetDifficulty';
+import { describeRunPayoffShape } from '../MainStreetStorylineThreads';
 import { buildCompetitiveScoreboard } from './MainStreetCompetitiveScoreboard';
 import {
   buildTurnSummaryLoanDescriptor,
@@ -1844,6 +1845,18 @@ export interface SummaryMetricRow {
 }
 
 /** The Summary tab's whole model (sections in confirmed order). */
+/** One run-scoped storyline payoff shown in the Summary tab (MS-0MWZ7C7WH00578YD). */
+export interface SummaryPayoffRow {
+  /** Stable id (`<arcId>:<kind>`). */
+  id: string;
+  /** Human-readable arc title. */
+  label: string;
+  /** Perk (clean resolution) or debuff (burnout). */
+  kind: RunPayoffKind;
+  /** Human-readable effect description. */
+  description: string;
+}
+
 export interface SummaryTabModel {
   /** Shared day / turn the closing belongs to. */
   turn: number;
@@ -1855,6 +1868,12 @@ export interface SummaryTabModel {
   events: SummaryEventRow[];
   /** One row per metric, each carrying every seat's change and balance. */
   metrics: SummaryMetricRow[];
+  /**
+   * Run-scoped perks and burnout debuffs currently in effect
+   * (MS-0MWZ7C7WH00578YD). Absent-safe: a legacy/hand-built summary, or one
+   * with no payoffs, omits it and the section simply does not render.
+   */
+  storylinePayoffs?: SummaryPayoffRow[];
 }
 
 /** Fixed metric order and labels for the Summary tab. */
@@ -2021,6 +2040,16 @@ export function buildSummaryTabModelFromSummary(
       entries,
     ),
     metrics,
+    ...(state && (state.runPayoffs ?? []).length > 0
+      ? {
+          storylinePayoffs: (state.runPayoffs ?? []).map((record) => ({
+            id: record.id,
+            label: record.arcTitle,
+            kind: record.kind,
+            description: describeRunPayoffShape(record.shape),
+          })),
+        }
+      : {}),
   };
 }
 

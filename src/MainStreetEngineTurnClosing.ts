@@ -43,6 +43,7 @@ import {
   recordStorylineResolution,
   eventHasStoryline,
   createPendingStorylineChoice,
+  applyStorylinePayoff,
 } from './MainStreetStoryline';
 import { storyUpdateLine } from './MainStreetStorylineUi';
 import {
@@ -178,6 +179,11 @@ function resolveStorylineBeat(
     `Storyline beat: ${beat.name} — the ${thread.id} fuse has run out.`,
     'loss',
   );
+  // Burnout debuff (MS-0MWZ7C7WH00578YD AC2): the fuse expiry without a
+  // resolution applies exactly one lasting, run-scoped scar, journalled with
+  // the arc name and ending. No new loss path: the scar is felt through
+  // income/reputation, never as an extra end condition.
+  applyStorylinePayoff(state, thread.id, 'debuff', beat.name);
 
   const pending = createPendingStorylineChoice(beat, state);
   if (pending) {

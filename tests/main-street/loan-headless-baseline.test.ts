@@ -32,6 +32,12 @@ import {
  * incidents and end earlier than the pre-thread golden. The recorded values
  * were re-captured from the same fixed seed list; the loan feature's own
  * no-drift contract is unchanged.
+ *
+ * Re-pinned again for run perks and burnout debuffs (MS-0MWZ7C7WH00578YD):
+ * a resolved arc now grants a run-scoped perk and a burned-out arc applies a
+ * lasting debuff, so headless micro-economy outcomes legitimately move while
+ * the loans-off no-drift contract stays intact. Values re-captured from the
+ * same fixed seed list.
  */
 describe('loan headless determinism baseline (pre-loan golden record)', () => {
   it('plain endTurnHeadless loop matches the recorded baseline', () => {
@@ -42,18 +48,18 @@ describe('loan headless determinism baseline (pre-loan golden record)', () => {
     expect(aggregates.losses).toBe(5);
     expect(aggregates.bankruptcies).toBe(5);
     expect(aggregates.meanTurns).toBeCloseTo(21.4, 6);
-    expect(aggregates.meanFinalScore).toBeCloseTo(609.8, 6);
+    expect(aggregates.meanFinalScore).toBeCloseTo(595.8, 6);
   });
 
   it(`Monte Carlo batch runner (${LOAN_HEADLESS_BASELINE_STRATEGY}) matches the recorded baseline`, () => {
     const aggregates = runMonteCarloHeadlessBaseline();
 
     expect(aggregates.gamesPlayed).toBe(5);
-    expect(aggregates.wins).toBe(2);
-    expect(aggregates.losses).toBe(3);
-    expect(aggregates.bankruptcies).toBe(3);
-    expect(aggregates.meanTurns).toBeCloseTo(14.4, 6);
-    expect(aggregates.meanFinalScore).toBeCloseTo(6317, 6);
+    expect(aggregates.wins).toBe(3);
+    expect(aggregates.losses).toBe(2);
+    expect(aggregates.bankruptcies).toBe(2);
+    expect(aggregates.meanTurns).toBeCloseTo(17.4, 6);
+    expect(aggregates.meanFinalScore).toBeCloseTo(7733.4, 6);
   });
 
   it('reproduces the same plain-loop results from a fresh state (seed determinism)', () => {
