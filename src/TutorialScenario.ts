@@ -406,6 +406,10 @@ export function createTutorialScenario(
     // pool is empty and no storyline opening card is filtered in
     // (MS-0MWZ7C3I7005JYQO — selection is a run-setup concern).
     storylinePool: [],
+    // No arc thread is live at tutorial start (MS-0MWZ7C4HQ001STL4): a drawn
+    // storyline card still opens one, but the fixed tutorial deck opens none
+    // by design.
+    storylineThreads: [],
     // Backfill the balance history from the scenario-defined deck so
     // subsequent constrained rebuilds see the actual sequence
     // (CG-0MSL0OP040043KKZ).

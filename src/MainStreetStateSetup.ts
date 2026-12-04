@@ -14,6 +14,7 @@
 import { shuffleArray } from '@card-system';
 import { createSeededRng } from '@core-engine';
 import {
+  advanceStorylineThreads,
   composeIncidentDeckForPool,
   createStorylinePoolStream,
   selectStorylinePool,
@@ -109,6 +110,13 @@ export function advanceWeek(state: MainStreetState): void {
     state.year += 1;
   } else {
     state.week += 1;
+  }
+  // Thread fuse tick (MS-0MWZ7C4HQ001STL4): one step per week tick, by pure
+  // arithmetic. This is the single week-tick point (single-player, headless
+  // and competitive all funnel through here), so a thread can never advance
+  // twice in one week. No RNG: `state.rng` is untouched.
+  if (Array.isArray(state.storylineThreads) && state.storylineThreads.length > 0) {
+    state.storylineThreads = advanceStorylineThreads(state.storylineThreads);
   }
 }
 
@@ -686,6 +694,7 @@ export function setupMainStreetGame(options: MainStreetSetupOptions = {}): MainS
     activeChallenges: [],
     incidentDeck,
     storylinePool,
+    storylineThreads: [],
     incidentBalance,
     gameResult: 'playing',
     endReason: null,

@@ -108,6 +108,12 @@ interface MarketActionSnapshot {
    */
   pendingEventChoice: any | null;
   /**
+   * Live storyline threads (MS-0MWZ7C4HQ001STL4). Captured so undoing a
+   * market action can never rewind the run past a fuse tick or a beat that
+   * fired, and so redo restores the exact lifecycle it replayed.
+   */
+  storylineThreads: any | null;
+  /**
    * Pending piggyback decision set (F3 of MS-0MUYC47EL005Z69H). Captured so
    * undoing an eligible event play returns to the unresolved pending state
    * (and redo re-raises it) instead of leaving a stale decision set behind.
@@ -239,6 +245,7 @@ function captureSnapshot(state: MainStreetState): MarketActionSnapshot {
     justMovedUpgradeCardId: (state as any).justMovedUpgradeCardId ?? null,
     justMovedEventCardId: (state as any).justMovedEventCardId ?? null,
     pendingEventChoice: clonePendingChoice((state as any).pendingEventChoice ?? null),
+    storylineThreads: safeClone(state.storylineThreads ?? []),
     pendingPiggyback: safeClone((state as any).pendingPiggyback ?? null),
     players: safeClone(state.players ?? null),
     activeEffects: safeClone(state.activeEffects ?? []),
@@ -311,6 +318,9 @@ function restoreSnapshot(state: MainStreetState, snap: MarketActionSnapshot): vo
   }
   if ('pendingEventChoice' in snap) {
     (state as any).pendingEventChoice = snap.pendingEventChoice;
+  }
+  if ('storylineThreads' in snap) {
+    state.storylineThreads = (snap.storylineThreads ?? []) as any;
   }
   if ('pendingPiggyback' in snap) {
     (state as any).pendingPiggyback = snap.pendingPiggyback;

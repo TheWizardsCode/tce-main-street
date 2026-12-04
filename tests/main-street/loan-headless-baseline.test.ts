@@ -25,6 +25,13 @@ import {
  * Loans-disabled note: `loansEnabled` does not exist yet, so these runs are
  * loans-off by construction. When the flag lands it must default to `false`
  * for headless/simulation configs; the later comparison test asserts that.
+ *
+ * Re-pinned for the thread fuse and beat precedence
+ * (MS-0MWZ7C4HQ001STL4): an opened arc's fuse now expires into a beat that
+ * takes the week's incident slot, so seeded headless runs resolve different
+ * incidents and end earlier than the pre-thread golden. The recorded values
+ * were re-captured from the same fixed seed list; the loan feature's own
+ * no-drift contract is unchanged.
  */
 describe('loan headless determinism baseline (pre-loan golden record)', () => {
   it('plain endTurnHeadless loop matches the recorded baseline', () => {
@@ -34,19 +41,19 @@ describe('loan headless determinism baseline (pre-loan golden record)', () => {
     expect(aggregates.wins).toBe(0);
     expect(aggregates.losses).toBe(5);
     expect(aggregates.bankruptcies).toBe(5);
-    expect(aggregates.meanTurns).toBeCloseTo(22.4, 6);
-    expect(aggregates.meanFinalScore).toBeCloseTo(790.6, 6);
+    expect(aggregates.meanTurns).toBeCloseTo(21.4, 6);
+    expect(aggregates.meanFinalScore).toBeCloseTo(609.8, 6);
   });
 
   it(`Monte Carlo batch runner (${LOAN_HEADLESS_BASELINE_STRATEGY}) matches the recorded baseline`, () => {
     const aggregates = runMonteCarloHeadlessBaseline();
 
     expect(aggregates.gamesPlayed).toBe(5);
-    expect(aggregates.wins).toBe(3);
-    expect(aggregates.losses).toBe(2);
-    expect(aggregates.bankruptcies).toBe(2);
-    expect(aggregates.meanTurns).toBeCloseTo(16.2, 6);
-    expect(aggregates.meanFinalScore).toBeCloseTo(7758.4, 6);
+    expect(aggregates.wins).toBe(2);
+    expect(aggregates.losses).toBe(3);
+    expect(aggregates.bankruptcies).toBe(3);
+    expect(aggregates.meanTurns).toBeCloseTo(14.4, 6);
+    expect(aggregates.meanFinalScore).toBeCloseTo(6317, 6);
   });
 
   it('reproduces the same plain-loop results from a fresh state (seed determinism)', () => {

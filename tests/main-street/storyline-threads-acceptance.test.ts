@@ -393,7 +393,7 @@ describe('AC1 — seeded arc supply (MS-0MWZ7C3I7005JYQO)', () => {
 // ── AC1: opening week is draw-determined (parent AC1b) ───────
 
 describe('AC1 — opening week draw-determined (red until MS-0MWZ7C4HQ001STL4)', () => {
-  it.fails(
+  it(
     'AC1 (opening): the same seed opens the same arc in the same week (replay determinism)',
     () => {
       /** Runs the seed to the bound and returns (arcId → openedWeek) for every selected arc. */
@@ -455,7 +455,7 @@ describe('AC1 — opening week draw-determined (red until MS-0MWZ7C4HQ001STL4)',
 // ── AC2: fuse (parent AC2 / engine child AC4) ────────────────
 
 describe('AC2 — fuse advances one step per week tick, no RNG (red until MS-0MWZ7C4HQ001STL4)', () => {
-  it.fails(
+  it(
     'AC2 (fuse): an open thread\u2019s weeksElapsed advances exactly one step per headless week tick, consuming zero main-stream RNG',
     () => {
       const state = controlledState('tc-fuse-tick');
@@ -483,7 +483,7 @@ describe('AC2 — fuse advances one step per week tick, no RNG (red until MS-0MW
 // ── AC3: beat precedence + deck untouched (parent AC3) ───────
 
 describe('AC3 — beats take the incident slot (red until MS-0MWZ7C4HQ001STL4)', () => {
-  it.fails(
+  it(
     'AC3 (precedence): on a due-beat week the beat supplies the incident and state.incidentDeck is deep-equal after (structuredClone)',
     () => {
       const state = controlledState('tc-beat-precedence');
@@ -502,7 +502,7 @@ describe('AC3 — beats take the incident slot (red until MS-0MWZ7C4HQ001STL4)',
     },
   );
 
-  it.fails(
+  it(
     'AC3 (pause shape): the beat\u2019s choice produces the standard pending-choice pause shape',
     () => {
       const state = controlledState('tc-beat-shape');
@@ -518,7 +518,7 @@ describe('AC3 — beats take the incident slot (red until MS-0MWZ7C4HQ001STL4)',
     },
   );
 
-  it.fails(
+  it(
     'AC3 (avert immunity): a due beat survives Risk Manager + Health & Safety at 100% avert',
     () => {
       const state = controlledState('tc-beat-avert');
@@ -545,7 +545,7 @@ describe('AC3 — beats take the incident slot (red until MS-0MWZ7C4HQ001STL4)',
 // ── AI no-stall (parent AC3 / AI child AC1) ──────────────────
 
 describe('AC3/AI — headless no-stall on a due beat (red until MS-0MWZ7C90G004G2FQ)', () => {
-  it.fails(
+  it(
     'AC3/AI (no-stall): a headless turn with a due beat completes with no pending choice left open and a resolved thread stage',
     () => {
       const state = controlledState('tc-beat-headless');
@@ -567,7 +567,7 @@ describe('AC3/AI — headless no-stall on a due beat (red until MS-0MWZ7C90G004G
 // ── Legacy save (sibling engine AC6) ─────────────────────────
 
 describe('Legacy save — v3 payload without thread fields (red until MS-0MWZ7C4HQ001STL4)', () => {
-  it.fails(
+  it(
     'AC6 (legacy): a v3 payload with no thread fields deserialises with zero live threads and the shipped behaviour',
     () => {
       const state = setupMainStreetGame({ seed: 'tc-legacy-v3', difficulty: 'Medium' });

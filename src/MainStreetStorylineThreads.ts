@@ -1,10 +1,17 @@
 /**
- * Main Street: Seeded storyline (arc) pool selection
- * (MS-0MWZ7C3I7005JYQO)
+ * Main Street: seeded storyline (arc) pool selection and thread lifecycle
+ * (MS-0MWZ7C3I7005JYQO, MS-0MWZ7C4HQ001STL4)
  *
  * Turns the content's storyline metadata into a per-run pool: a deliberately
  * chosen but randomly drawn handful of town arcs that the run is guaranteed
  * to be able to tell, without scheduling any of them to a fixed week.
+ *
+ * The second half of this module owns the **thread lifecycle** those arcs
+ * open into: the fuse arithmetic (`openStorylineThread`,
+ * `advanceStorylineThread`), stage derivation, due-beat detection and the
+ * deterministic beat-card lookup. Every part is pure and RNG-free — the fuse
+ * advances by arithmetic on the week tick, and a due beat takes the week's
+ * incident slot without consuming a draw.
  *
  * ## Stream derivation (no main-stream perturbation)
  *
@@ -57,6 +64,7 @@ import { shuffleArray } from '@card-system';
 import { createSeededRng } from '@core-engine';
 import { parseStorylineOptionsEncoding } from '@story-line';
 import type { EventCard } from './MainStreetCardsTypes';
+import type { StorylineThread, StorylineThreadStatus } from './MainStreetStateTypes';
 import { getBaseTypeId } from './MainStreetCardsUtils';
 
 /**
@@ -268,4 +276,213 @@ export function storylinePoolTitles(
     collectStorylineArcs(cards).map((arc) => [arc.id, arc.title] as const),
   );
   return pool.map((id) => titlesById.get(id) ?? id);
+}
+
+// ── Thread state: fuse, stage and beat scheduling ───────────
+// (MS-0MWZ7C4HQ001STL4)
+
+/**
+ * Default fuse length in weeks.
+ *
+ * The parent epic's band is 2–3 weeks; three keeps a drawn arc inside a
+ * ~10–11 turn winning run while leaving the player two decision weeks before
+ * the deadline. A documented default, threaded through
+ * {@link openStorylineThread} so a per-arc length can be added without
+ * changing any caller.
+ */
+export const STORYLINE_FUSE_LENGTH = 3;
+
+/** Stage label while the fuse still has weeks left. */
+export const STORYLINE_STAGE_WARNING = 'warning';
+
+/** Stage label in the final fuse week and after the deadline. */
+export const STORYLINE_STAGE_CRISIS = 'crisis';
+
+/** Stage label of a thread (see {@link STORYLINE_STAGE_WARNING}). */
+export type StorylineThreadStage =
+  | typeof STORYLINE_STAGE_WARNING
+  | typeof STORYLINE_STAGE_CRISIS;
+
+/**
+ * Derives a thread's stage from its fuse position.
+ *
+ * Pure arithmetic: the final fuse week (and every week after it) is `crisis`;
+ * the earlier weeks are `warning`. A fuse of one week is crisis immediately.
+ *
+ * @param weeksElapsed Whole weeks elapsed since opening.
+ * @param fuseLength   Fuse length in weeks.
+ */
+export function storylineThreadStage(
+  weeksElapsed: number,
+  fuseLength: number,
+): StorylineThreadStage {
+  const fuse = Math.max(1, Math.floor(fuseLength));
+  return weeksElapsed >= fuse - 1
+    ? STORYLINE_STAGE_CRISIS
+    : STORYLINE_STAGE_WARNING;
+}
+
+/** Weeks left before the fuse expires (never negative). */
+export function storylineWeeksRemaining(thread: StorylineThread): number {
+  return Math.max(0, thread.fuseLength - thread.weeksElapsed);
+}
+
+/** The live thread for an arc, or `undefined` when the arc never opened. */
+export function storylineThreadFor(
+  threads: readonly StorylineThread[],
+  arcId: string,
+): StorylineThread | undefined {
+  return threads.find((thread) => thread.id === arcId);
+}
+
+/** True once the fuse has run out (stored status or elapsed arithmetic). */
+export function isStorylineBeatDue(thread: StorylineThread): boolean {
+  if (thread.status === 'beat_due') return true;
+  return thread.status === 'open' && thread.weeksElapsed >= thread.fuseLength;
+}
+
+/** The first thread whose beat is due, in thread order (deterministic). */
+export function nextDueBeatThread(
+  threads: readonly StorylineThread[],
+): StorylineThread | undefined {
+  return threads.find(isStorylineBeatDue);
+}
+
+/**
+ * Opens a thread for an arc.
+ *
+ * `openedWeek` is the week the arc's card was drawn, so opening stays
+ * draw-determined: the thread records the draw, it never schedules one.
+ */
+export function openStorylineThread(
+  arcId: string,
+  openedWeek: number,
+  fuseLength: number = STORYLINE_FUSE_LENGTH,
+): StorylineThread {
+  const fuse = Math.max(1, Math.floor(fuseLength));
+  return {
+    id: arcId,
+    stage: storylineThreadStage(0, fuse),
+    openedWeek,
+    fuseLength: fuse,
+    weeksElapsed: 0,
+    status: 'open',
+  };
+}
+
+/**
+ * Advances one thread by a single week tick.
+ *
+ * Pure arithmetic — no RNG, no wall clock. Only a running fuse advances;
+ * `resolved` and `burned_out` threads are terminal. The tick that reaches the
+ * fuse length marks the thread `beat_due`, so the NEXT turn's incident phase
+ * supplies the beat (the tick runs after the incident phase).
+ */
+export function advanceStorylineThread(thread: StorylineThread): StorylineThread {
+  if (thread.status !== 'open' && thread.status !== 'beat_due') return thread;
+  const weeksElapsed = thread.weeksElapsed + 1;
+  const due = weeksElapsed >= thread.fuseLength;
+  return {
+    ...thread,
+    weeksElapsed,
+    stage: storylineThreadStage(weeksElapsed, thread.fuseLength),
+    status: thread.status === 'beat_due' ? 'beat_due' : due ? 'beat_due' : 'open',
+  };
+}
+
+/**
+ * Advances every thread by one week tick (the week tick calls this).
+ *
+ * Returns a new array with only the advanced records replaced, so callers can
+ * assign it back to `state.storylineThreads` without mutating shared records.
+ */
+export function advanceStorylineThreads(
+  threads: readonly StorylineThread[],
+): StorylineThread[] {
+  return threads.map(advanceStorylineThread);
+}
+
+/** Marks a thread closed with an outcome label (terminal). */
+export function closeStorylineThread(
+  thread: StorylineThread,
+  status: Extract<StorylineThreadStatus, 'resolved' | 'burned_out'>,
+  outcome?: string,
+): StorylineThread {
+  return { ...thread, status, ...(outcome !== undefined ? { outcome } : {}) };
+}
+
+/**
+ * The thread record after a beat has fired: the fuse expired without the arc
+ * being defused, so the thread burned out. The outcome label is refined to the
+ * chosen beat option when the pending choice resolves.
+ */
+export function burnedOutStorylineThread(
+  thread: StorylineThread,
+  outcome?: string,
+): StorylineThread {
+  return closeStorylineThread(thread, 'burned_out', outcome);
+}
+
+/**
+ * Card id of the generic beat used when a thread's arc content is unavailable
+ * (a removed content pack or a legacy save). Distinct from every shipped
+ * incident so it can never collide with the deck.
+ */
+export const STORYLINE_FALLBACK_BEAT_ID = 'storyline-beat';
+
+/**
+ * Builds the generic crisis beat for a thread whose arc content is gone.
+ *
+ * A save can outlive the content it was written with, but a due beat must
+ * still supply the week's incident — and must still be a legible choice (the
+ * pending-choice pause, transcript and AI policy are inherited unchanged). The
+ * fallback is deliberately modest: it costs reputation only, adds no loss path
+ * and no score term.
+ */
+export function storylineFallbackBeatCard(thread: StorylineThread): EventCard {
+  return {
+    family: 'event',
+    id: `${STORYLINE_FALLBACK_BEAT_ID}-${thread.id}`,
+    name: 'Civic Crisis',
+    trigger: 'Incident',
+    cost: 0,
+    effect: 'Lose 50 reputation as the neglected crisis lands.',
+    coinDelta: 0,
+    reputationDelta: -50,
+    target: 'All',
+    storylineId: thread.id,
+    storylineTitle: thread.id,
+    options: 'Ride it out|;Pay for help|',
+  };
+}
+
+/**
+ * Resolves the card a due beat supplies, deterministically from content.
+ *
+ * The beat is the arc's escalated card: for a `crisis` stage the last card of
+ * the arc in content order (the terminal beat), for an earlier stage the first
+ * escalated card. Only the opening card is excluded — escalated beats never
+ * enter the initial deck, so taking the card straight from content is the only
+ * way a beat can supply the week's incident without touching the deck.
+ *
+ * An arc with no escalated card left (removed content, or a single-card arc)
+ * falls back to {@link storylineFallbackBeatCard}, so scheduling never depends
+ * on content being complete.
+ */
+export function storylineBeatCardFor(
+  thread: StorylineThread,
+  cards: readonly EventCard[],
+): EventCard {
+  const arc = collectStorylineArcs(cards).find((candidate) => candidate.id === thread.id);
+  if (arc && arc.openingCardId !== null) {
+    const escalated = arc.cards.filter(
+      (card) => getBaseTypeId(card.id) !== arc.openingCardId,
+    );
+    const card =
+      thread.stage === STORYLINE_STAGE_CRISIS
+        ? escalated[escalated.length - 1]
+        : escalated[0];
+    if (card) return { ...card };
+  }
+  return storylineFallbackBeatCard(thread);
 }

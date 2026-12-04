@@ -41,6 +41,7 @@ import type {
   MainStreetSerializedState,
   PlayerRecord,
   OwnerTaggedSlot,
+  StorylineThread,
   TurnStatSnapshot,
 } from './MainStreetStateTypes';
 import type { TurnOneOffAttribution } from './MainStreetEngineTypes';
@@ -101,6 +102,9 @@ export function serializeMainStreetState(state: MainStreetState): MainStreetSeri
     // Persisted arc selection: save/load, replay and the ledger must read the
     // same set (MS-0MWZ7C3I7005JYQO AC4).
     storylinePool: [...state.storylinePool],
+    // Live thread records (MS-0MWZ7C4HQ001STL4): plain data, persisted per
+    // record so save/load, replay and the ledger read the same lifecycle.
+    storylineThreads: (state.storylineThreads ?? []).map((thread) => ({ ...thread })),
     incidentBalance: structuredClone(state.incidentBalance),
     gameResult: state.gameResult,
     endReason: state.endReason,
@@ -232,6 +236,51 @@ function applyLoanFieldDefaults(saved: Record<string, unknown>): void {
   if (!('pendingLoanOffer' in saved)) {
     saved.pendingLoanOffer = null;
   }
+}
+
+/** Valid thread status values (save data is untrusted). */
+const STORYLINE_THREAD_STATUSES = new Set([
+  'open',
+  'beat_due',
+  'resolved',
+  'burned_out',
+]);
+
+/**
+ * Restores the persisted storyline threads (MS-0MWZ7C4HQ001STL4).
+ *
+ * Additive field with a documented default: a pre-thread save carries no
+ * `storylineThreads` and loads with an empty list, so its behaviour is exactly
+ * the shipped one (AC6). Each record is validated defensively — a malformed
+ * entry is dropped rather than poisoning the fuse arithmetic or the ledger.
+ */
+function restoreStorylineThreads(raw: unknown): StorylineThread[] {
+  if (!Array.isArray(raw)) return [];
+  const restored: StorylineThread[] = [];
+  for (const entry of raw) {
+    if (!entry || typeof entry !== 'object') continue;
+    const record = entry as Record<string, unknown>;
+    const { id, stage, openedWeek, fuseLength, weeksElapsed, status, outcome } = record;
+    if (typeof id !== 'string' || id.trim() === '') continue;
+    if (typeof status !== 'string' || !STORYLINE_THREAD_STATUSES.has(status)) continue;
+    if (
+      typeof openedWeek !== 'number' || !Number.isFinite(openedWeek) ||
+      typeof fuseLength !== 'number' || !Number.isFinite(fuseLength) ||
+      typeof weeksElapsed !== 'number' || !Number.isFinite(weeksElapsed)
+    ) {
+      continue;
+    }
+    restored.push({
+      id,
+      stage: typeof stage === 'string' && stage.trim() !== '' ? stage : 'warning',
+      openedWeek,
+      fuseLength,
+      weeksElapsed,
+      status: status as StorylineThread['status'],
+      ...(typeof outcome === 'string' ? { outcome } : {}),
+    });
+  }
+  return restored;
 }
 
 /**
@@ -910,6 +959,11 @@ export function deserializeMainStreetState(saved: MainStreetSerializedState): Ma
     storylinePool: Array.isArray(saved.storylinePool)
       ? saved.storylinePool.filter((id): id is string => typeof id === 'string')
       : selectStorylinePool(getEventTemplates(), createStorylinePoolStream(saved.numericSeed)),
+    // Live threads (MS-0MWZ7C4HQ001STL4 AC6): an absent field is a pre-thread
+    // (legacy v3) payload and loads with no live threads, preserving the
+    // shipped behaviour. Entries are untrusted save data, so each record is
+    // validated rather than trusted wholesale.
+    storylineThreads: restoreStorylineThreads(saved.storylineThreads),
     incidentBalance: saved.incidentBalance
       ? structuredClone(saved.incidentBalance)
       // New-format saves always carry incidentBalance; this fallback only

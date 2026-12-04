@@ -38,9 +38,11 @@ const WIN_RATE_BANDS: Record<'Easy' | 'Medium' | 'Hard', { min: number; max: num
   // Medium's ceiling is temporarily widened 0.85 → 0.90 for the seeded arc-pool
   // change (MS-0MWZ7C3I7005JYQO), which removes unselected storylines' harsh
   // incidents from the initial deck and lifts the measured greedy Medium win
-  // rate to ~0.89. The arc-pool balance evidence child (MS-0MWZ7CC4O001MW60)
-  // re-tunes this band back to design intent — the headroom is documented, not
-  // silently accepted.
+  // rate to ~0.89. The thread fuse and beat precedence (MS-0MWZ7C4HQ001STL4)
+  // then fire each opened arc's escalated beat, bringing the measured Medium
+  // rate back to ~0.80 (Easy ~0.87, Hard ~0.44); the ladder is preserved. The
+  // arc-pool balance evidence child (MS-0MWZ7CC4O001MW60) re-tunes this band
+  // back to design intent — the headroom is documented, not silently accepted.
   Easy: { min: 0.45, max: 0.95 },
   Medium: { min: 0.20, max: 0.90 },
   Hard: { min: 0.05, max: 0.60 },

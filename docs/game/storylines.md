@@ -263,6 +263,42 @@ removed in `MS-0MV8KQL820077BOS`).
 option's label is the only recorded resolution token. The shape is identical
 for player and AI.
 
+### 3.1 Storyline threads: fuse and beat precedence (`MS-0MWZ7C4HQ001STL4`)
+
+An arc that has opened is a **thread** (`state.storylineThreads`, one record
+per arc, persisted as plain data):
+
+```ts
+{ id, stage, openedWeek, fuseLength, weeksElapsed, status, outcome? }
+// status: 'open' | 'beat_due' | 'resolved' | 'burned_out'
+```
+
+- **Opening is draw-determined.** The thread is created when one of its arc's
+  cards is drawn (`resolveIncident`), recording that week as `openedWeek`.
+  Nothing schedules an opening, and opening consumes no RNG. A settled thread
+  is terminal for the run, so an arc never reopens.
+- **The fuse is arithmetic.** `advanceWeek` ticks every running thread one week
+  (`advanceStorylineThread`); the stage is `warning` until the final fuse week
+  and `crisis` from then on. The default fuse is
+  `STORYLINE_FUSE_LENGTH = 3` weeks. The tick consumes **no** RNG, so seeded
+  replay and Monte Carlo comparability are unaffected by scheduling.
+- **A due beat takes the incident slot.** The tick that reaches the fuse marks
+  the thread `beat_due`; on the next turn's incident phase `resolveIncident`
+  checks for a due beat **before** the avert rolls and the draw. The beat's
+  escalated card (the arc's terminal card in content order) supplies that
+  week's incident and `state.incidentDeck` is never read or mutated — so the
+  beat is immune to Risk Manager / Health & Safety averts and is still the
+  turn's only incident. Scheduling consumes no RNG.
+- **Beats reuse the choice seam.** A beat card with options creates the same
+  `pendingEventChoice` shape as a drawn choice card, so the pause, frozen
+  presented list, transcript entry, journal row and AI policy are inherited
+  unchanged. A beat card without options applies its effect immediately.
+- **Burnout.** The fuse expiring closes the thread as `burned_out`; the chosen
+  beat option refines its `outcome` label. Defusing a thread before the fuse
+  expires (`resolved`) belongs to the priced-interventions slice.
+- **Legacy saves.** The field is additive: a payload without
+  `storylineThreads` loads with no live threads and the shipped behaviour.
+
 ---
 
 ## 4. AI policy

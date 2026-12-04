@@ -512,6 +512,18 @@ export interface MainStreetState {
    */
   storylinePool: string[];
   /**
+   * Live storyline threads for this run (MS-0MWZ7C4HQ001STL4): one record per
+   * arc that has opened. A thread opens when one of its arc's cards is drawn
+   * (draw-determined, never scheduled), advances one fuse step per week tick
+   * by pure arithmetic, and on expiry supplies the week's incident through the
+   * existing pending-choice pause.
+   *
+   * Always an array in the runtime state (empty when no arc has opened); a
+   * legacy save without the field loads with an empty list, preserving the
+   * shipped behaviour.
+   */
+  storylineThreads: StorylineThread[];
+  /**
    * Runtime-mutable incident-draw balance: repeat-spacing window, streak
    * limit, and the recent-draw history needed to enforce them. Limits can be
    * adjusted mid-session via `setIncidentBalanceLimits`; changes affect
@@ -922,6 +934,47 @@ export interface PendingApplicant {
 }
 
 /**
+ * Lifecycle of one open storyline thread (MS-0MWZ7C4HQ001STL4).
+ *
+ * - `open` — the arc has opened and its fuse is running.
+ * - `beat_due` — the fuse has run out; the arc's next beat takes the week's
+ *   incident slot (immune to the ordinary draw and its avert rolls).
+ * - `resolved` — the arc was defused before its fuse expired (priced
+ *   interventions land in a later slice).
+ * - `burned_out` — the fuse expired and the beat fired; the arc is over.
+ */
+export type StorylineThreadStatus = 'open' | 'beat_due' | 'resolved' | 'burned_out';
+
+/**
+ * One persisted storyline thread: the run-scoped record of an arc that has
+ * opened (MS-0MWZ7C4HQ001STL4).
+ *
+ * Opening stays draw-determined: a thread is created when one of its arc's
+ * cards is drawn, and its `openedWeek` is the week of that draw. The fuse then
+ * advances by arithmetic only (one step per week tick, never consuming RNG).
+ */
+export interface StorylineThread {
+  /** The arc's `storylineId` (e.g. `storyline-tax`). One thread per arc. */
+  id: string;
+  /**
+   * Current stage label: `warning` while the fuse has weeks left, `crisis` in
+   * the final week and after the deadline. Derived, but persisted so the
+   * ledger and save/load read the same label the engine produced.
+   */
+  stage: string;
+  /** Week the arc opened (the week its opening card was drawn). */
+  openedWeek: number;
+  /** Fuse length in weeks (documented default in the threads module). */
+  fuseLength: number;
+  /** Whole weeks elapsed since opening; one step per week tick. */
+  weeksElapsed: number;
+  /** Lifecycle status (see {@link StorylineThreadStatus}). */
+  status: StorylineThreadStatus;
+  /** Outcome label once the thread is closed (e.g. the chosen beat option). */
+  outcome?: string;
+}
+
+/**
  * A dual-choice incident event awaiting the player's Accept / Reject decision
  * (CG-0MTSHG8RP008E128). Stored as a typed field on `MainStreetState`
  * (`pendingEventChoice`) so it survives save/load and undo of the choice.
@@ -1058,6 +1111,12 @@ export interface MainStreetSerializedState {
    * from `numericSeed` (MS-0MWZ7C3I7005JYQO AC4).
    */
   storylinePool?: string[];
+  /**
+   * Live storyline threads (see `MainStreetState.storylineThreads`). Optional
+   * in the saved shape: absent on legacy saves, which load with an empty list
+   * (MS-0MWZ7C4HQ001STL4 AC6) and the shipped behaviour.
+   */
+  storylineThreads?: StorylineThread[];
   /** Incident-draw balance limits + recent-draw history (see MainStreetState). */
   incidentBalance: IncidentBalanceState;
   gameResult: GameResult;
