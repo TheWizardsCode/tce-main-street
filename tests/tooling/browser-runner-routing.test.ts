@@ -111,22 +111,19 @@ describe('the repository config', () => {
     }
   });
 
-  it.fails('declares a vitestCommandTemplate that routes changed-scope commands through the retry runner', () => {
-    // Red phase (repo test-first convention): `.pi/test-config.json` has no
-    // `vitestCommandTemplate` yet, so passing no hub modules isolates the
-    // template seam and the evaluation fails, naming the missing template.
-    // The dependent config child (MS-0MX9JARMT006P7SJ) declares it and flips
-    // this to a plain `it`; leaving it as `it.fails` afterwards fails the
-    // suite, so the guard cannot go stale.
+  it('declares a vitestCommandTemplate that routes changed-scope commands through the retry runner', () => {
+    // The declaration child (MS-0MX9JARMT006P7SJ) declares the template, so
+    // the seam evaluation passes with no hub modules supplied (isolating the
+    // template rule). A blank, mis-named, `--project`-embedding or
+    // un-bounded template is rejected by the dedicated fixture cases below.
     expect(evaluateChangedScopeRouting(readConfig(), [])).toEqual([]);
   });
 
-  it.fails('covers every pinned engine hub module with a declared group', () => {
-    // Red phase: `MainStreetEngine`, `MainStreetEngineActions`,
-    // `MainStreetStorylineThreads` and `MainStreetEngineTypes`'s closure
-    // currently matches no group's `paths`. The canonical template is supplied
-    // so the hub rule is isolated from the template rule; the config child
-    // adds the `main-street-engine-core` group and flips this to a plain `it`.
+  it('covers every pinned engine hub module with a declared group', () => {
+    // The declaration child adds the `main-street-engine-core` group covering
+    // all six hub modules, so a hub change runs that bounded group instead of
+    // an un-routed 479-file browser bulk. The canonical template is supplied
+    // so the hub rule is isolated from the template rule.
     const config = readConfig();
 
     expect(

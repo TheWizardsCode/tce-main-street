@@ -1,5 +1,6 @@
 {
   "timeoutPerCommand": 3600,
+  "vitestCommandTemplate": "npx tsx core/scripts/vitest-run-with-retry.ts {args} --timeout-ms 2400000",
   "suiteCommands": [
     "npm --silent test",
     "npx tsx core/scripts/vitest-run-with-retry.ts --project browser --timeout-ms 2400000 tests/main-street/MainStreetScene.browser.test.ts",
@@ -417,6 +418,22 @@
         "tests/main-street/event-played.browser.test.ts",
         "tests/main-street/investor-reroll-ui.browser.test.ts",
         "tests/main-street/incident-reveal.browser.test.ts"
+      ]
+    },
+    "main-street-engine-core": {
+      "commands": [
+        "npm --silent test",
+        "npx tsx core/scripts/vitest-run-with-retry.ts --project browser --timeout-ms 2400000 tests/main-street/MainStreetScene.browser.test.ts",
+        "npx tsx core/scripts/vitest-run-with-retry.ts --project browser --timeout-ms 2400000 tests/e2e/main-street-no-console-errors.browser.test.ts",
+        "npx tsx core/scripts/vitest-run-with-retry.ts --project browser --timeout-ms 2400000 tests/main-street/MainStreetContextMenu.browser.test.ts"
+      ],
+      "paths": [
+        "src/MainStreetEngine.ts",
+        "src/MainStreetEngineActions.ts",
+        "src/MainStreetStoryline.ts",
+        "src/MainStreetStorylineThreads.ts",
+        "src/MainStreetEngineTypes.ts",
+        "src/MainStreetCommands.ts"
       ]
     }
   }

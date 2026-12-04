@@ -130,6 +130,9 @@ export const EXPECTED_GROUP_NAMES = [
   'browser-retry-upgrade-and-undo',
   'browser-retry-tutorial',
   'browser-retry-banner-and-events',
+  // Import-graph hub coverage (MS-0MX9IMS13006ZNW9): the hub modules run the
+  // bounded `suiteCommands` instead of an un-gateable 479-file browser bulk.
+  'main-street-engine-core',
 ] as const;
 
 /**

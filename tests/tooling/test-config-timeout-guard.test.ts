@@ -88,6 +88,18 @@ describe('the repository config', () => {
     expect([...new Set(EXPECTED_GROUP_NAMES)]).toEqual([...EXPECTED_GROUP_NAMES]);
     expect([...declared].sort()).toEqual([...EXPECTED_GROUP_NAMES].sort());
   });
+
+  it('runs exactly the bounded suiteCommands for the engine-hub group', () => {
+    // AC2: the hub group must not drift from the deliberately bounded full
+    // suite. A hub change runs this group, so widening it here (or narrowing
+    // suiteCommands) must fail rather than silently changing the gate budget.
+    const groups = readConfig().groups as Record<string, { commands: string[] }>;
+
+    expect(groups['main-street-engine-core']).toBeDefined();
+    expect(groups['main-street-engine-core'].commands).toEqual([
+      ...EXPECTED_SUITE_COMMANDS,
+    ]);
+  });
 });
 
 describe('the pinned browser stages', () => {
