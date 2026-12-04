@@ -100,6 +100,41 @@ in the SorraAgents framework — to accept a repo-declared runner for its
 generated command. Repo-local groups cannot express it: a group's command is
 fixed, so a `src/**`-wide group would have to run the entire browser suite.
 
+### Why the bounded full suite does not run every browser file (MS-0MX4QYMOS0010CNL)
+
+The declared full suite (`suiteCommands`) is deliberately bounded to `npm test`
+plus three end-to-end browser stages — the scene boot
+(`MainStreetScene.browser.test.ts`), the console-error sweep
+(`main-street-no-console-errors.browser.test.ts`) and the context menu
+(`MainStreetContextMenu.browser.test.ts`). It does **not** run every one of the
+107 browser files: the browser project is serial and a single file is roughly
+9–137 s under contention, so running all of them on every full-suite gate would
+add the whole browser suite to every audit.
+
+The browser files outside that bounded set — including the six from
+`MS-0MX4QYMOS0010CNL` (`cash-line-two-tone`, `income-phase-animation`,
+`hud-total-counting-live`, `peek`, `MainStreetAutoAdvanceTurn`,
+`hand-drag-post-refresh`) — are kept from rotting silently by two mechanisms
+instead:
+
+1. **Group coverage is mandatory.** Every browser file is in a
+   `browser-retry-*` (or equivalent) group, and
+   `tests/tooling/browser-runner-routing.test.ts` fails the suite when one is
+   left out — a new browser file cannot slip past.
+2. **Changed-scope selection runs the group.** The changed-scope gate walks the
+   static import graph, so any change to the core state modules these files
+   exercise selects their group and runs it through the retry runner (see
+   [above](#changed-scope-selections-get-the-same-runner-ms-0mx4rnw9s000agdf)).
+   The six files were red precisely because that selection ran them while the
+   routing bypassed the retry runner; both defects are now fixed.
+
+That is why the six files stay out of `suiteCommands` rather than being added
+to the bounded full suite: they run on every change that can affect them, with
+the same runner the CI stages use. The tests themselves pin their fixtures to
+the production contract (per-file causes are recorded on
+`MS-0MX4QYMOS0010CNL`) and the load-tolerant wait budgets are ratcheted by
+`tests/tooling/wait-budget-guard.test.ts`.
+
 ### Sizing the inner `--timeout-ms` bound
 
 The routed stage carries its own wall-clock bound, `--timeout-ms 2400000`

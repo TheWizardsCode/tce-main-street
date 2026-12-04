@@ -649,7 +649,6 @@ describe('browser-test wait-budget migration ratchet', () => {
   'tests/main-street/market-deal-in.browser.test.ts',
   'tests/main-street/owner-card-border.browser.test.ts',
   'tests/main-street/pedestrians-scene-behaviour.browser.test.ts',
-  'tests/main-street/peek.browser.test.ts',
   'tests/main-street/sell-demolition.browser.test.ts',
   'tests/main-street/staff-market-row.browser.test.ts',
   'tests/main-street/stats-chart.browser.test.ts',

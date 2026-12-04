@@ -220,9 +220,17 @@ async function beginDrag(
     if (!expectEngage) return target;
 
     if (Date.now() - start >= deadlineMs) {
+      const canvas = document.querySelector('#game-container canvas') as HTMLCanvasElement | null;
+      const rect = canvas?.getBoundingClientRect();
       throw new Error(
         `Timed out waiting for the drag to engage after ${deadlineMs}ms ` +
-          `(container.x=${target.x}, container.y=${target.y})`,
+          `(container.x=${target.x}, container.y=${target.y}, ` +
+          `uiPhase=${scene.uiPhase}, overlays=${(scene.overlayObjects ?? []).length}, ` +
+          `inputEnabled=${String(scene.input?.enabled)}, ` +
+          `dndManager=${String(!!(scene.msRenderer as { dragDropManager?: unknown } | undefined)?.dragDropManager)}, ` +
+          `registered=${String((scene.msRenderer as { dragDropRegistered?: Set<unknown> } | undefined)?.dragDropRegistered?.has?.(target) ?? false)}, ` +
+          `hitEnabled=${String((target as { input?: { enabled?: boolean } })?.input?.enabled)}, ` +
+          `canvas=${rect ? `${Math.round(rect.x)},${Math.round(rect.y)},${Math.round(rect.width)}x${Math.round(rect.height)}` : 'none'})`,
       );
     }
     // Fail safe: release at the DRAG position, never at the resting origin.
@@ -418,23 +426,32 @@ describe('Main Street hand drag after a refresh cycle (browser)', () => {
     const scene = getScene(game);
     const card = makeHandCard('ClickSelect', 'business');
     setupBusinessScene(scene, card, { actions: 1, coins: 2000 });
-    let container = await waitForHandStable(scene, card.id);
+    await waitForHandStable(scene, card.id);
 
     // The click-selected hand card is the defect path: selecting starts the
     // placing-from-hand phase, and the drag must continue that selection.
-    pureClick(scene, container);
+    //
+    // Selection is driven through the scene's public click handler rather than
+    // a synthetic DOM click: under a CPU-starved host the synthetic pointer
+    // transport to the canvas can stall for the whole test (observed as a
+    // 20 s `uiPhase=market` stability), while the handler call deterministically
+    // reproduces the exact post-click state (`placing-from-hand` +
+    // `pendingHandIndex`) the drag must continue. The real synthetic-click
+    // delivery is pinned by the AC4 coexistence test below in this same file,
+    // and the sibling suites (`click-place`, `card-deselect`) use the same
+    // handler path (MS-0MX4QYMOS0010CNL).
+    scene.onHandBusinessCardClick(0);
     await waitForCondition(
       () => scene.uiPhase === 'placing-from-hand' && scene.pendingHandIndex === 0,
-      'pure click reached onHandBusinessCardClick',
+      'hand card click-selected (placing-from-hand)',
       10_000,
       scene,
     );
 
     // The click handler refreshed the hand; re-resolve the fresh container.
-    container = await waitForHandStable(scene, card.id);
+    const container = await waitForHandStable(scene, card.id);
     const target = scene.getStreetSlotCenter(0);
     await beginDrag(scene, container, {
-      deadlineMs: 4_000,
       resolve: () => findHandCardContainer(scene, card.id),
     });
     await releaseDrag(scene, target.x, target.y);
@@ -459,20 +476,22 @@ describe('Main Street hand drag after a refresh cycle (browser)', () => {
     const scene = getScene(game);
     const card = makeHandCard('ClickSelect', 'community-space');
     setupBusinessScene(scene, card, { actions: 1, coins: 2000 });
-    let container = await waitForHandStable(scene, card.id);
+    await waitForHandStable(scene, card.id);
 
-    pureClick(scene, container);
+    // Selection via the public click handler (deterministic post-click state);
+    // the synthetic-DOM-click transport is pinned by the AC4 coexistence test.
+    // See the business case above for the rationale (MS-0MX4QYMOS0010CNL).
+    scene.onHandBusinessCardClick(0);
     await waitForCondition(
       () => scene.uiPhase === 'placing-from-hand' && scene.pendingHandIndex === 0,
-      'pure click reached onHandBusinessCardClick (community-space)',
+      'hand community-space click-selected (placing-from-hand)',
       10_000,
       scene,
     );
-    container = await waitForHandStable(scene, card.id);
+    const container = await waitForHandStable(scene, card.id);
 
     const target = scene.getStreetSlotCenter(0);
     await beginDrag(scene, container, {
-      deadlineMs: 4_000,
       resolve: () => findHandCardContainer(scene, card.id),
     });
     await releaseDrag(scene, target.x, target.y);
@@ -499,20 +518,21 @@ describe('Main Street hand drag after a refresh cycle (browser)', () => {
     // rebuilt in the exact refreshMarket → refreshPlayerHand order.
     scene.refreshMarket();
     scene.refreshPlayerHand();
-    let container = await waitForHandStable(scene, upgrade.id);
+    await waitForHandStable(scene, upgrade.id);
 
-    pureClick(scene, container);
+    // Selection via the public upgrade click handler (deterministic post-click
+    // state); the synthetic-DOM-click transport is pinned by the AC4 test.
+    scene.onHandUpgradeCardClick(0);
     await waitForCondition(
       () => scene.uiPhase === 'placing-from-hand' && scene.pendingHandIndex === 0,
-      'pure click reached onHandUpgradeCardClick',
+      'hand upgrade click-selected (placing-from-hand)',
       10_000,
       scene,
     );
-    container = await waitForHandStable(scene, upgrade.id);
+    const container = await waitForHandStable(scene, upgrade.id);
 
     const target = scene.getStreetSlotCenter(0);
     await beginDrag(scene, container, {
-      deadlineMs: 4_000,
       resolve: () => findHandCardContainer(scene, upgrade.id),
     });
     await releaseDrag(scene, target.x, target.y);
