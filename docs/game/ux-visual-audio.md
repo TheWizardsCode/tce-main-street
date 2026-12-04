@@ -1791,11 +1791,12 @@ hired" member.
     closing coin balance and the businesses owned for the selected player.
   - **Tab model** — one `PLTab` per player: `{ id, label, colour?, isHuman,
     isDefault }`. `id` is the ledger owner key (`String(playerId)`), `label`
-    is `You` for the human seat and `AI n` otherwise, `colour` is the seat's
+    is `Player` in single-player, `You` for a competitive human seat and `AI n`
+    otherwise, `colour` is the seat's
     shared `resolveSeatColour` value (absent in single-player, where there is
     nothing to compare), and exactly one tab is the default: the human seat,
     else the first tab. A single-player player who owns no business yet still
-    gets one `You` tab — staff wages, incidents and one-offs can move the
+    gets one `Player` tab — staff wages, incidents and one-offs can move the
     day's result with an empty street.
   - **One source of truth for both entry points** — `buildPLTabs` /
     `buildPLProjection` resolve which ledger shape the result carries, and the
@@ -1909,12 +1910,12 @@ hired" member.
     panel**: `ensureReadableSeatColour()` lightens a hue that would fall below
     the WCAG AA contrast ratio toward white, keeping the seat colour exactly
     wherever it already clears it. Without this the colour-blind-safe palette's
-    Okabe–Ito black (`#000000`) made a `[ You ]` or `[ AI n ]` label invisible
-    on the black panel — the producer saw the AI tabs but no `You` tab
-    (MS-0MWBWRITL0089GGJ).
+    Okabe–Ito black (`#000000`) made a `[ Player ]` / `[ You ]` or `[ AI n ]`
+    label invisible on the black panel — the producer saw the AI tabs but no
+    human tab (MS-0MWBWRITL0089GGJ).
     Selecting any tab redraws the **whole** body (the Summary headline view or
     that player's statement) from the committed figures. Single-player renders
-    an interactive `[ Summary ]` and `[ You ]` tab; competitive renders the
+    an interactive `[ Summary ]` and `[ Player ]` tab; competitive renders the
     `[ Summary ]` tab plus one interactive tab per non-eliminated seat. Tabs
     are operable by pointer **and** keyboard — the Left/Right arrow keys cycle
     Summary and the players' tabs with wrap-around — and a tab press plays
@@ -1925,7 +1926,7 @@ hired" member.
     - **Major actions** — the turn's player- and AI-initiated actions
       (placing a business, hiring staff, playing an upgrade/event, moving a
       card to hand, selling, laying off, closing a street card, loans,
-      challenge completions), attributed per seat (`You` / `AI n`). Selected
+      challenge completions), attributed per seat (`Player` / `You` / `AI n`). Selected
       structurally from `state.activityLog` by the new optional
       `LogEntry.actionType` marker, so turn headers and the per-turn monetary
       summary rows (which carry no marker) never appear. Bounded to six rows
@@ -2040,7 +2041,7 @@ hired" member.
   and the `[ Next Turn ]` pointer blocker leaving a hand card beneath the
   button unselected) and `tests/main-street/turn-summary-pl-overlay.browser.test.ts` (the
   tabbed P&L body, the default and per-seat tabs, tab switching by pointer and
-  Left/Right keys, the single non-interactive `You` tab and the selected tab
+  Left/Right keys, the single non-interactive `Player` tab and the selected tab
   surviving the post-loan-take re-render).
 
 ### Competitive Turn Summary panel (per-seat round rows, MS-0MVRNV9Y8008IKGK)
@@ -2472,10 +2473,10 @@ owner-keyed, so the whole panel is testable without a browser.
     *Turn limit exhausted*). In competitive mode a
     per-seat failure names the player concerned (e.g. `Bankruptcy — You`,
     `Reputation collapse — AI 1`), preferring the human seat.
-  - **Left "Game State" column:** one row per player — `You` for the human
-    seat, `AI <n>` for AI seats — showing coins, reputation and score read
+  - **Left "Game State" column:** one row per player — `You` for a competitive
+    human seat, `AI <n>` for AI seats — showing coins, reputation and score read
     directly from each `PlayerRecord` (single-player synthesises the sole
-    `You` row from the shared wallet). A failing or eliminated seat carries a
+    `Player` row from the shared wallet). A failing or eliminated seat carries a
     `Bankrupt`, `Reputation collapse` or `Eliminated` badge (cause before
     consequence; reputation collapse applies only after turn 1). The run's
     challenges met follow below. In competitive mode the challenge summary is
@@ -2693,9 +2694,9 @@ seat has one colour everywhere.
   distinguishable under common forms of colour blindness (producer decision
   Q2 = A). It is large enough for the maximum supported AI opponent count.
 - **Colour is never the sole carrier of meaning.** Every seat-identity surface
-  pairs the colour with the seat label text — `You` for the human and `AI 1`,
-  `AI 2`, … for AI opponents — so the game remains fully playable without
-  colour perception.
+  pairs the colour with the seat label text — `Player` in single-player, `You`
+  for a competitive human and `AI 1`, `AI 2`, … for AI opponents — so the game
+  remains fully playable without colour perception.
 - **Legibility is resolved per surface.** The activity-log prefix lightens a
   seat colour until it clears a minimum WCAG contrast ratio against the dark
   log panel and a minimum RGB distance from the gain/loss/neutral line colour,
@@ -2715,7 +2716,7 @@ seat has one colour everywhere.
 ## Activity log seat prefixes (F3, MS-0MUWNTN8W006C7EF)
 
 In competitive (multi-seat) games each activity-log entry that is attributable
-to a seat is prefixed with that seat's label — `You` for the human, `AI 1`,
+to a seat is prefixed with that seat's label — `Player` for the human, `AI 1`,
 `AI 2`, ... for AI opponents — drawn in the seat's colour.
 
 - Data: `addLog(state, seatId, text, type)` (`src/MainStreetStateLog.ts`) stamps

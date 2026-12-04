@@ -3,7 +3,7 @@
  *
  * Feature F3 (MS-0MV34M1QN007MOVB) of epic MS-0MUWNTN8W006C7EF — verify that
  * activity-log entries attributable to a seat carry the seat's canonical label
- * (`You`, `AI 1`, ...) and persisted colour, and that the rendered prefix
+ * (`Player`, `AI 1`, ...) and persisted colour, and that the rendered prefix
  * colour stays legible on the dark log panel against the gain/loss/neutral
  * line-type colours.
  *
@@ -79,8 +79,8 @@ const LINE_COLOURS = [LOG_COLORS.gain, LOG_COLORS.loss, LOG_COLORS.neutral];
 // ── AC5 — shared label source ───────────────────────────────
 
 describe('getSeatDisplayLabel (shared seat-label source)', () => {
-  it('labels seat 0 as the human "You"', () => {
-    expect(getSeatDisplayLabel(0)).toBe('You');
+  it('labels seat 0 as the human "Player"', () => {
+    expect(getSeatDisplayLabel(0)).toBe('Player');
   });
 
   it('labels AI seats as "AI n"', () => {
@@ -106,7 +106,7 @@ describe('addLog seat prefixes', () => {
     expect(SEAT_COLOUR_PALETTE).toContain(entry.seatColour);
   });
 
-  it('prefixes the human seat entry with "You" in its colour', () => {
+  it('prefixes the human seat entry with "Player" in its colour', () => {
     const state = competitive();
     const human = state.players![0];
 
@@ -114,7 +114,7 @@ describe('addLog seat prefixes', () => {
 
     const entry = state.activityLog[state.activityLog.length - 1]!;
     expect(entry.seatId).toBe(0);
-    expect(entry.seatLabel).toBe('You');
+    expect(entry.seatLabel).toBe('Player');
     expect(entry.seatColour).toBe(human.colour);
   });
 

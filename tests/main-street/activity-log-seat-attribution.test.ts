@@ -142,7 +142,7 @@ function ownSlot(state: MainStreetState, slotIndex: number, card: BusinessCard, 
 function expectAttributed(entry: LogEntry | undefined, state: MainStreetState, seatId: number): void {
   expect(entry, 'expected an attributed entry').toBeDefined();
   expect(entry!.seatId).toBe(seatId);
-  expect(entry!.seatLabel).toBe(seatId === 0 ? 'You' : `AI ${seatId}`);
+  expect(entry!.seatLabel).toBe(seatId === 0 ? 'Player' : `AI ${seatId}`);
   expect(entry!.seatColour).toBe(state.players![seatId].colour);
 }
 
@@ -689,7 +689,7 @@ describe('undo/redo and multi-seat turns keep attribution truthful (AC6)', () =>
     // No entry is double-stamped: each attributed entry names exactly one seat.
     for (const entry of state.activityLog) {
       if (entry.seatId === undefined) continue;
-      expect(entry.seatLabel).toBe(entry.seatId === 0 ? 'You' : `AI ${entry.seatId}`);
+      expect(entry.seatLabel).toBe(entry.seatId === 0 ? 'Player' : `AI ${entry.seatId}`);
       expect(entry.seatColour).toBe(state.players![entry.seatId].colour);
     }
   });

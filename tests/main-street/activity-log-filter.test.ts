@@ -146,7 +146,7 @@ describe('Activity Log filter baseline — headless harness (MS-0MW3PFLDP000CF2X
       expect(buyEntries.length).toBeGreaterThan(0);
       for (const e of buyEntries) {
         expect(e.seatId, `buy-business: ${e.text}`).toBe(0);
-        expect(e.seatLabel, `buy-business: ${e.text}`).toBe('You');
+        expect(e.seatLabel, `buy-business: ${e.text}`).toBe('Player');
         expect(e.seatColour, `buy-business: ${e.text}`).toBe(buy.players![0].colour);
       }
 
@@ -199,7 +199,7 @@ describe('Activity Log filter baseline — headless harness (MS-0MW3PFLDP000CF2X
       expect(rep!.seatColour).toBe(state.players![1].colour);
     });
 
-    it('stamps the human seat with seatId 0 and label "You"', () => {
+    it('stamps the human seat with seatId 0 and label "Player"', () => {
       const state = competitive('baseline-seat-human');
       ownSlot(state, 0, makeBiz({ id: 'inc-human', name: 'Cafe', baseIncome: 3 }), 0);
 
@@ -208,7 +208,7 @@ describe('Activity Log filter baseline — headless harness (MS-0MW3PFLDP000CF2X
 
       expect(income).toBeDefined();
       expect(income!.seatId).toBe(0);
-      expect(income!.seatLabel).toBe('You');
+      expect(income!.seatLabel).toBe('Player');
       expect(income!.seatColour).toBe(state.players![0].colour);
     });
 

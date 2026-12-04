@@ -222,7 +222,7 @@ describe('buildTurnSummary — businesses owned', () => {
     expect(summary.owners[0]).toMatchObject({
       ownerId: '0',
       playerId: 0,
-      label: 'You',
+      label: 'Player',
       isHuman: true,
       businessesOwned: 3,
       coins: 990,
@@ -329,7 +329,7 @@ describe('buildTurnSummary — committed engine data', () => {
     // One human owner with the standing business.
     expect(summary.owners).toHaveLength(1);
     expect(summary.owners[0].businessesOwned).toBe(1);
-    expect(summary.humanOwner?.label).toBe('You');
+    expect(summary.humanOwner?.label).toBe('Player');
     expect(summary.incidentName).toBeNull();
   });
 });

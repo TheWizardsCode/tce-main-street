@@ -70,6 +70,10 @@ function makeCashLineBiz(): BusinessCard {
     id: `cashline-biz-${tpl.id}`,
     level: 1,
     baseIncome: 2,
+    // A placed card carries the engine-computed `currentIncome`; the overlay
+    // and effective-value calculator read that (not `baseIncome`) for the
+    // rendered cash line.
+    currentIncome: 2,
     ongoingCost: 0.75,
     incomeBonus: 0,
     synergyRangeBonus: 0,

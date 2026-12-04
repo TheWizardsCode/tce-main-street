@@ -20,9 +20,9 @@ import {
   type ActivityLogSceneHandle,
 } from './helpers/activity-log-harness';
 
-/** Seat-prefix text objects look like `"You "` / `"AI 1 "` (trailing space). */
+/** Seat-prefix text objects look like `"Player "` / `"AI 1 "` (trailing space). */
 function seatPrefixLines(handle: ActivityLogSceneHandle): string[] {
-  return handle.renderedTexts().filter((t) => /^(You|AI \d+) $/.test(t));
+  return handle.renderedTexts().filter((t) => /^(Player|AI \d+) $/.test(t));
 }
 
 describe('Activity Log filter baseline — browser harness (MS-0MW3PFLDP000CF2X)', () => {
@@ -109,7 +109,7 @@ describe('Filtered Activity Log rendering (MS-0MW3PFRV6003LJLD)', () => {
 
   /**
    * Replaces the boot-time log with a deterministic three-class sample:
-   * a shared turn header, a shared line, a human ("You", seat 0) action and
+   * a shared turn header, a shared line, a human ("Player", seat 0) action and
    * an AI ("AI 1", seat 1) action, then re-renders under the current filter.
    */
   async function seedThreeClassLog() {
@@ -138,7 +138,7 @@ describe('Filtered Activity Log rendering (MS-0MW3PFRV6003LJLD)', () => {
     let texts = handle!.renderedTexts();
     expect(texts).toContain('Turn 1'); // turn header: shared, always visible
     expect(texts).toContain('Shared world event');
-    expect(texts).toContain('You ');
+    expect(texts).toContain('Player ');
     expect(texts).toContain('Human move');
     expect(texts).toContain('AI 1 ');
     expect(texts).toContain('AI move');
@@ -150,7 +150,7 @@ describe('Filtered Activity Log rendering (MS-0MW3PFRV6003LJLD)', () => {
     texts = handle!.renderedTexts();
     expect(texts).toContain('Turn 1');
     expect(texts).toContain('Shared world event');
-    expect(texts).toContain('You ');
+    expect(texts).toContain('Player ');
     expect(texts).toContain('Human move');
     expect(texts).not.toContain('AI 1 ');
     expect(texts).not.toContain('AI move');
@@ -164,7 +164,7 @@ describe('Filtered Activity Log rendering (MS-0MW3PFRV6003LJLD)', () => {
     expect(texts).toContain('Shared world event');
     expect(texts).toContain('AI 1 ');
     expect(texts).toContain('AI move');
-    expect(texts).not.toContain('You ');
+    expect(texts).not.toContain('Player ');
     expect(texts).not.toContain('Human move');
 
     // Back to 'all': the full set is restored — no entry lost or duplicated.
@@ -446,7 +446,7 @@ describe('Activity Log filter controls (MS-0MW3PFSMB002EIY6)', () => {
     let texts = handle!.renderedTexts();
     expect(texts).toContain('Turn 1');
     expect(texts).toContain('Shared world event');
-    expect(texts).toContain('You ');
+    expect(texts).toContain('Player ');
     expect(texts).toContain('Human move');
     expect(texts).not.toContain('AI 1 ');
     expect(texts).not.toContain('AI move');
@@ -460,7 +460,7 @@ describe('Activity Log filter controls (MS-0MW3PFSMB002EIY6)', () => {
     texts = handle!.renderedTexts();
     expect(texts).toContain('AI 1 ');
     expect(texts).toContain('AI move');
-    expect(texts).not.toContain('You ');
+    expect(texts).not.toContain('Player ');
     expect(texts).not.toContain('Human move');
     expect(filterControl(scene, 'AI').bg.lineWidth).toBe(2);
     expect(filterControl(scene, 'You').bg.lineWidth).toBe(1);

@@ -328,6 +328,10 @@ describe('Main Street phased income animation', () => {
     const scene = game.scene.getScene('MainStreetScene') as Phaser.Scene & Record<string, unknown>;
     const state = scene.state as { streetGrid: Array<BusinessCard | null> };
     state.streetGrid[0] = makeBiz('cafe-biz', 'Cafe', 3);
+    // A second adjacent card is required for the synergy phase to be
+    // non-empty: the phase emptiness predicate derives flights from the
+    // placed cards (MS-0MUYT436C005B4QN), not from the phase-data bonus alone.
+    state.streetGrid[1] = makeBiz('bakery-biz', 'Bakery', 2);
     (scene as unknown as { refreshAll: () => void }).refreshAll();
 
     const card = await waitForCondition(() => slotCard(scene as never, 0) !== null).then(() => slotCard(scene as never, 0)!);
@@ -448,10 +452,15 @@ describe('Main Street phased income animation', () => {
     const msAnimator = scene.msAnimator as {
       animateIncomePhases: (d: SlotPhaseBreakdown[], o: { phaseGapMs: number }) => void;
     };
-    msAnimator.animateIncomePhases(data, { phaseGapMs: 600 });
+    // The base phase is empty here and is skipped outright
+    // (MS-0MUYT436C005B4QN), so the synergy phase starts at t=0 and its
+    // 600 ms flight lands at 600 ms. A gap of 1600 ms keeps both coins
+    // observable before the collect phase clears the grids (production uses
+    // the much larger INCOME_PHASE_GAP_MS, so this is test-only pacing).
+    msAnimator.animateIncomePhases(data, { phaseGapMs: 1600 });
 
-    // The synergy phase (600 ms after the start) lands one coin on BOTH cards
-    // via the two directional line flights.
+    // The synergy flights land one coin on BOTH cards via the two directional
+    // line flights.
     await waitForCondition(
       () => coinIconsUnder(card0).length > 0 && coinIconsUnder(card1).length > 0,
       8000,

@@ -151,7 +151,8 @@ const RESOLVE_SNIPPET = [
   'selection = changed_scope_selection(root, base_ref="origin/dev", changed_files={browser_test})',
   'print(json.dumps({',
   '  "full": resolve_type_commands(root, test_type="full"),',
-  '  "browser_group": {"commands": selection.commands, "group": selection.group,',
+  '  "browser_group": {"commands": selection.commands,',
+  '                    "group": (sorted(selection.group) if selection.group is not None else None),',
   '                    "reason": selection.reason},',
   '}))',
 ].join('\n');
@@ -160,7 +161,10 @@ interface ResolvedCommands {
   full: string[];
   browser_group: {
     commands: string[] | null;
-    group: string | null;
+    // A change set can match more than one declared group, so the skill
+    // returns the matched group names as a set (serialised as a sorted list
+    // by the probe).
+    group: string[] | null;
     reason: string;
   };
 }
@@ -327,7 +331,7 @@ describe.skipIf(RUNNER === null)(
       ]) as ResolvedCommands;
 
       const group = resolved.browser_group;
-      expect(group.group).toBe('hand-bottom-anchor-browser');
+      expect(group.group).toEqual(['hand-bottom-anchor-browser']);
       expect(group.commands).not.toBeNull();
 
       const browserCommands = (group.commands ?? []).filter((command) =>

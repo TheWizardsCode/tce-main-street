@@ -155,7 +155,7 @@ export interface TurnSummaryOwnerRow {
   ownerId: string;
   /** Numeric owner / seat index parsed from {@link ownerId}. */
   playerId: number;
-  /** Display label: `You` for the human seat, `AI <n>` for AI seats. */
+  /** Display label: `Player` in single-player, `You` for a competitive human seat, `AI <n>` for AI seats. */
   label: string;
   /** True when this seat is controlled by the human. */
   isHuman: boolean;
@@ -381,7 +381,7 @@ function closingBalances(state: MainStreetState, ledger: TurnLedger): TurnSummar
  *
  * Rows are ordered by numeric owner id (deterministic; never key insertion
  * order). Single-player states have no `players[]` roster, so the sole owner
- * row uses the human label `You` and the closing balances; competitive-shaped
+ * row uses the human label `Player` and the closing balances; competitive-shaped
  * states relabel rows from {@link buildCompetitiveScoreboard} and read each
  * seat's own `PlayerRecord` wallet.
  */
@@ -399,7 +399,7 @@ function buildOwnerRows(
     .map((ownerId) => {
       const seat = seatsById.get(ownerId);
       const isHuman = seat ? seat.isHuman : ownerId === '0';
-      const label = seat?.label ?? (ownerId === '0' ? 'You' : `Player ${ownerId}`);
+      const label = seat?.label ?? (ownerId === '0' ? getSeatDisplayLabel(0) : `Player ${ownerId}`);
       const wallet = singlePlayer
         ? closing
         : {
@@ -875,7 +875,7 @@ export interface PLSupplementaryContext {
 export interface PLProjection {
   /** Ledger owner key the statement belongs to (`String(playerId)`). */
   playerKey: string;
-  /** Tab/seat display label: `You` for the human seat, `AI n` otherwise. */
+  /** Tab/seat display label: `Player` in single-player, `You` for a competitive human seat, `AI n` otherwise. */
   label: string;
   /** True when this statement belongs to the human seat. */
   isHuman: boolean;
@@ -899,7 +899,7 @@ export interface PLProjection {
 export interface PLTab {
   /** Ledger owner key (`String(playerId)`; `'0'` in single-player). */
   id: string;
-  /** Display label: `You` for the human seat, `AI n` otherwise. */
+  /** Display label: `Player` in single-player, `You` for a competitive human seat, `AI n` otherwise. */
   label: string;
   /** Seat colour; `undefined` in single-player (there is nothing to compare). */
   colour?: string;
@@ -1022,7 +1022,7 @@ type PLResultInput = Pick<TurnResult, 'turnLedger' | 'incident' | 'playerRoundLe
  * Competitive closings (`TurnResult.playerRoundLedger`) win when present — the
  * ledger that carries the seats the panel shows, already filtered to the
  * non-eliminated seats. Otherwise the single-player `TurnLedger` yields its
- * owner rows, or a single `You` tab when the player owns no business yet (a
+ * owner rows, or a single `Player` tab when the player owns no business yet (a
  * statement is still owed: staff wages, incidents and one-offs can all move the
  * day's result with an empty street). No ledger of either shape → no tabs.
  *
@@ -1044,14 +1044,14 @@ export function buildPLTabs(
  *
  * The tabbed dialog receives the summary (not the raw result), so it needs the
  * same tab projection without re-deriving the summary — one owner row per tab,
- * or the single human `You` tab when the player owns no business yet.
+ * or the single human `Player` tab when the player owns no business yet.
  *
  * @param summary The single-player Turn Summary model.
  */
 export function buildPLTabsFromTurnSummary(summary: TurnSummary): PLTab[] {
   const seats = summary.owners.length > 0
     ? summary.owners
-    : [{ ownerId: '0', label: 'You', isHuman: true }];
+    : [{ ownerId: '0', label: getSeatDisplayLabel(0), isHuman: true }];
   return markDefaultTab(seats.map((seat) => ({
     id: seat.ownerId,
     label: seat.label,
@@ -1766,7 +1766,7 @@ export const SUMMARY_TAB_LABEL = 'Summary';
 export interface SummarySeat {
   /** Ledger owner key (`String(playerId)`; `'0'` in single-player). */
   ownerId: string;
-  /** Display label: `You` for the human seat, `AI n` for AI seats. */
+  /** Display label: `Player` in single-player, `You` for a competitive human seat, `AI n` for AI seats. */
   label: string;
   /** True when this seat is controlled by the human. */
   isHuman: boolean;

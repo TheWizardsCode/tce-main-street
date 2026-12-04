@@ -128,7 +128,7 @@ describe('game-over summary acceptance — engine-driven endings', () => {
     ]);
   });
 
-  it('single-player bankruptcy renders the plain headline and synthesised You row (AC3/AC7)', () => {
+  it('single-player bankruptcy renders the plain headline and synthesised Player row (AC3/AC7)', () => {
     const state = setupMainStreetGame({ seed: 'go-accept-single' });
     state.resourceBank.coins = -5;
     state.turn = 2;
@@ -139,7 +139,7 @@ describe('game-over summary acceptance — engine-driven endings', () => {
 
     const rows = buildGameOverPlayerRows(state);
     expect(rows).toHaveLength(1);
-    expect(rows[0].label).toBe('You');
+    expect(rows[0].label).toBe('Player');
     expect(rows[0].isHuman).toBe(true);
     expect(rows[0].coins).toBe(-5);
     expect(rows[0].badge?.kind).toBe('bankruptcy');

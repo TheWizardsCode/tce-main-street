@@ -1548,7 +1548,7 @@ export class MainStreetOverlayContent {
    * deferred closing by MS-0MVP46Q8X003419R). The panel is one **tabbed
    * profit/loss statement for the management company**: a tab strip (one tab
    * per player, the human `You` tab selected by default; a single
-   * non-interactive `You` tab in single-player) plus the selected player's
+   * non-interactive `Player` tab in single-player) plus the selected player's
    * statement — Income (base / synergy / reputation / events) with a total,
    * Less: Operating expenses (staff / community / business) with a total, the
    * Incident and One-off adjustments and an emphasised Net profit/loss bottom

@@ -83,7 +83,7 @@ export interface LogEntry {
    */
   seatId?: number;
   /**
-   * Canonical seat label rendered as the entry prefix (`You`, `AI 1`, ...).
+   * Canonical seat label rendered as the entry prefix (`Player`, `AI 1`, ...).
    * Derived from `getSeatDisplayLabel` in `MainStreetAdjacencyOwner`.
    */
   seatLabel?: string;

@@ -222,7 +222,7 @@ describe('buildSummaryTabModel — major actions', () => {
 
     const model = buildSummaryTabModel(state, plInput(makeLedger()))!;
     expect(model.actions).toHaveLength(1);
-    expect(model.actions[0].label).toBe('You');
+    expect(model.actions[0].label).toBe('Player');
     expect(model.actions[0].isHuman).toBe(true);
   });
 

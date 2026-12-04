@@ -277,14 +277,14 @@ function attachedTexts(): string[] {
 }
 
 /**
- * Selects the player's `[ You ]` tab.
+ * Selects the player's `[ Player ]` tab.
  *
  * The panel opens on the Summary tab (MS-0MWBWRITL0089GGJ), so the P&L rows
  * are only drawn after switching to the per-player tab.
  */
 function selectPlayerTab(): void {
-  const youTab = ui.buttons.find((b) => b.label === '[ You ]');
-  expect(youTab, 'no [ You ] tab').toBeDefined();
+  const youTab = ui.buttons.find((b) => b.label === '[ Player ]');
+  expect(youTab, 'no [ Player ] tab').toBeDefined();
   youTab!.emit('pointerdown');
 }
 

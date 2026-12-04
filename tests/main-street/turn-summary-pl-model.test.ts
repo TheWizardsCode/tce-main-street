@@ -417,25 +417,25 @@ describe('buildPLProjection — supplementary context', () => {
 // ── Tab model ───────────────────────────────────────────────
 
 describe('buildPLTabs', () => {
-  it('single-player: one non-interactive "You" tab, selected by default', () => {
+  it('single-player: one non-interactive "Player" tab, selected by default', () => {
     const tabs = buildPLTabs(singlePlayerState(), plInput(makeLedger()));
     expect(tabs).toHaveLength(1);
     expect(tabs[0]).toEqual({
       id: '0',
-      label: 'You',
+      label: 'Player',
       colour: undefined,
       isHuman: true,
       isDefault: true,
     });
   });
 
-  it('single-player: still offers the "You" tab when the player owns nothing', () => {
+  it('single-player: still offers the "Player" tab when the player owns nothing', () => {
     const tabs = buildPLTabs(
       singlePlayerState(),
       plInput(makeLedger({ businessesOwned: {} })),
     );
     expect(tabs).toHaveLength(1);
-    expect(tabs[0].label).toBe('You');
+    expect(tabs[0].label).toBe('Player');
     expect(tabs[0].isDefault).toBe(true);
   });
 
