@@ -169,6 +169,38 @@ interface ResolvedCommands {
   };
 }
 
+/**
+ * Ask the real skill to resolve a changed-scope selection for **every**
+ * browser test file in the repo, and report any whose command would not run
+ * through the retry runner (MS-0MX4RNW9S000AGDF).
+ *
+ * One probe call rather than one per file: `changed_scope_selection` is cheap
+ * when a declared group matches, but spawning Python 107 times is not.
+ */
+const ALL_BROWSER_SNIPPET = [
+  'import json, pathlib, sys',
+  'sys.path.insert(0, sys.argv[1])',
+  'from test.scripts.run_tests import changed_scope_selection',
+  'root = pathlib.Path(sys.argv[2])',
+  // A ``__screenshots__`` directory can itself be named
+  // ``*.browser.test.ts`` (Vitest screenshot artefacts); only real files are
+  // test files, so filter directories out.
+  'files = sorted(p.relative_to(root).as_posix() for p in root.glob("tests/**/*.browser.test.ts") if p.is_file())',
+  'violations = []',
+  'for file in files:',
+  '    selection = changed_scope_selection(root, base_ref="origin/dev", changed_files={file})',
+  '    commands = selection.commands or []',
+  '    unrouted = [c for c in commands if ".browser.test.ts" in c and "vitest-run-with-retry" not in c]',
+  '    if not commands or unrouted:',
+  '        violations.append({"file": file, "reason": selection.reason, "commands": commands})',
+  'print(json.dumps({"total": len(files), "violations": violations}))',
+].join('\n');
+
+interface BrowserSelectionReport {
+  total: number;
+  violations: { file: string; reason: string; commands: string[] | null }[];
+}
+
 /** A real browser test file that belongs to a declared group. */
 function aBrowserTestFile(): string {
   // `hand-bottom-anchor-browser` declares this file in its `paths`, so a
@@ -342,6 +374,20 @@ describe.skipIf(RUNNER === null)(
         expect(command).toContain(RUNNER_INVOCATION);
         expect(command).not.toMatch(/\bvitest run\b/);
       }
+    });
+
+    it('routes the changed-scope selection of every browser test file through the runner (MS-0MX4RNW9S000AGDF)', () => {
+      // The gap this pins: a browser test file no group covers was selected as
+      // a plain `vitest run <file>` by the changed-scope gate, bypassing the
+      // retry runner — so a transient module-fetch boot failure reddened the
+      // gate for a green tree. Every file must now resolve to a routed
+      // command, and this asserts it through the real skill, not a look-alike.
+      const report = runPython(ALL_BROWSER_SNIPPET, [
+        REPO_ROOT,
+      ]) as BrowserSelectionReport;
+
+      expect(report.total).toBeGreaterThan(50);
+      expect(report.violations).toEqual([]);
     });
   },
 );

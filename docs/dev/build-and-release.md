@@ -179,7 +179,7 @@ descendant of it.
 |---|---|---|
 | `npm run dev` | tracked branch tip when `./core` was clean (soft sync), otherwise the current checkout | `engine:dev-sync` soft guard — warns and continues on a dirty submodule |
 | `npm test` (Vitest `unit` + `unit-cli`), and a full-suite run via `/skill:test` | the checkout present in `./core` — the preflight must accept it (pin, or a descendant of the pin) | preflight fail → run aborts |
-| changed-scope gate (`npx vitest run <files>`, run by `implement.py finish`) | the checkout present in `./core` — same preflight | preflight fail → run aborts |
+| changed-scope gate (run by `implement.py finish`) — a browser selection routes through `core/scripts/vitest-run-with-retry.ts --project browser …`, any other selection is a plain `npx vitest run <files>` | the checkout present in `./core` — same preflight | preflight fail → run aborts |
 | browser-project runs (`npx tsx core/scripts/vitest-run-with-retry.ts --project browser …`, every declared browser stage) | the checkout present in `./core` — same preflight | preflight fail → run aborts |
 | `npm run build` / `build:electron` / the implement.py finish build step | engine dev head **after** `engine:sync` (the pin follows it) | `engine:sync` dirty guard |
 | `npm run build:release` / `engine:verify` | **detached at the pin** after `engine:verify` | `engine:verify` pin match + dirty guard |

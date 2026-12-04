@@ -61,6 +61,45 @@ Why it is routed:
   `tests/infra/browser-suite-retry-routing.test.ts` and
   `tests/infra/vitest-retry-runner-shape.test.ts`.
 
+### Changed-scope selections get the same runner (MS-0MX4RNW9S000AGDF)
+
+`implement.py finish` runs the test skill at `--scope changed`: it maps the
+change set to test files and emits **one** command per tooling. Declared
+`groups` win that mapping and their `commands` are used verbatim — so a
+browser test file only reaches the retry runner when a group covers it.
+
+That gap was real: 65 of the 107 browser test files sat in no group, so
+selecting one emitted a plain `node_modules/.bin/vitest run <file>` — no retry
+for the transient module-fetch boot failure and no hang bound, which is why the
+same file could be red in the finish gate and green under `npm test`.
+
+Now **every** `tests/**/*.browser.test.ts` file is listed by exactly one
+`browser-retry-*` group whose command routes through the retry runner, in
+buckets of at most nine files so the 2400 s inner bound still covers a
+contended run. `tests/tooling/browser-runner-routing.test.ts` enforces both
+halves of the invariant: a browser test file in no group's `paths`, and any
+group command that reaches a browser test file without
+`core/scripts/vitest-run-with-retry.ts --project browser --timeout-ms <n>` (or
+with an inner bound at or above `timeoutPerCommand`), fails the suite with an
+actionable message. Adding a browser test therefore means adding it to a
+`browser-retry-*` bucket — the guard catches the omission. Adding or renaming a
+*group* is still the two-file change described under
+[the timeout is per command](#the-timeout-is-per-command-and-shared-with-git-push).
+
+The same file pins the runner's masking contract on the surface the gate
+actually uses: a module-fetch-only failure is retried once and its green retry
+returned, while a genuine `AssertionError` (alone, or alongside the
+module-fetch text) is never retried and never accepted, and a module-fetch
+failure that persists on both attempts keeps its failing status.
+
+**Residual gap (tracked as a discovered-from item on MS-0MX4RNW9S000AGDF).** A
+*source* change that maps to browser tests only by convention/import graph and
+matches no group's `paths` still falls back to the selector's plain file-level
+`vitest run` command. Closing that needs the selector itself — the test skill
+in the SorraAgents framework — to accept a repo-declared runner for its
+generated command. Repo-local groups cannot express it: a group's command is
+fixed, so a `src/**`-wide group would have to run the entire browser suite.
+
 ### Sizing the inner `--timeout-ms` bound
 
 The routed stage carries its own wall-clock bound, `--timeout-ms 2400000`
@@ -959,6 +998,15 @@ that touched only `MainStreetHudTooltips.ts` (or `MainStreetFormatting.ts`,
 full suite, or was short-circuited onto an unrelated group's single suite by
 the group pick.
 
+The fifteen `browser-retry-*` groups (MS-0MX4RNW9S000AGDF) are the same
+mechanism applied to runner routing rather than suite selection: together they
+name every `tests/**/*.browser.test.ts` file in a group whose command routes
+through `core/scripts/vitest-run-with-retry.ts`, so a changed-scope browser
+selection cannot fall back to a plain `vitest run`. Adding one is still the
+two-file change above; `tests/tooling/browser-runner-routing.test.ts` fails when
+a browser test file is left out. See
+[Changed-scope selections get the same runner](#changed-scope-selections-get-the-same-runner-ms-0mx4rnw9s000agdf).
+
 ### Queue wait is separate from test time
 
 Tests run under a host-wide semaphore (`TEST_MAX_CONCURRENCY=2`, shared by
@@ -986,6 +1034,8 @@ Verified against this tree on 2026-11-13 (the installed test skill's
 | Changed files | Selection | Reported reason |
 |---|---|---|
 | `tests/tooling/test-config-timeout-guard.test.ts` | `competitive-turn-summary`'s unit + browser commands (its unit command includes `test-config-timeout-guard.test.ts` itself) | matched group `competitive-turn-summary` |
+| `tests/main-street/cash-line-two-tone.browser.test.ts` | `npx tsx core/scripts/vitest-run-with-retry.ts --project browser --timeout-ms 2400000` over the four `browser-retry-income-and-cash` files | matched group `browser-retry-income-and-cash` |
+| `tests/main-street/MainStreetScene.browser.test.ts` | the retry runner over `MainStreetScene`, `MainStreetContextMenu` and `main-street-no-console-errors` (its `browser-retry-full-suite-browser` bucket) | matched group `browser-retry-full-suite-browser` |
 | `src/scenes/MainStreetScene.ts` | `npx tsx core/scripts/vitest-run-with-retry.ts --project browser --timeout-ms 2400000 tests/main-street/webgl-renderer-clipping.browser.test.ts` | matched group `webgl-clipping-browser` |
 | `src/scenes/MainStreetRendererStaffPile.ts`, `src/scenes/MainStreetHudTooltips.ts`, `src/MainStreetFormatting.ts` or `src/MainStreetStaffBuffs.ts` (each alone) | `main-street-renderer-hud-layout`'s unit + browser commands (staff-pile, HUD-tooltip, formatting, staff-buff and layout suites) | matched group `main-street-renderer-hud-layout` |
 | `src/layouts/main-street.layout.json` + `src/scenes/MainStreetLayoutAdapter.ts` + `tests/main-street/MainStreetLayoutAnchors.browser.test.ts` + `tests/main-street/tutorial-layout-resolution.test.ts` | `main-street-renderer-hud-layout`'s commands, which include **both** changed test files | matched group `main-street-renderer-hud-layout` |
@@ -1005,7 +1055,7 @@ knowingly-wrong layout-anchor assertion once passed the gate
 once is `SA-0MVEJIHIG003WTH9` (open, medium); today the pick is still one
 group, with only the file-level selector unioned in.
 
-**Group inventory.** `.pi/test-config.json` declares 15 named `groups`
+**Group inventory.** `.pi/test-config.json` declares 30 named `groups`
 (pinned by `EXPECTED_GROUP_NAMES` in `tests/tooling/test-config-timeout-guard.ts`,
 so every one of them has a matching entry there):
 
@@ -1016,9 +1066,22 @@ so every one of them has a matching entry there):
   `help-settings-panels-browser`, `event-choice-dialogs-browser`,
   `webgl-clipping-browser`, `competitive-turn-summary`,
   `main-street-renderer-hud-layout`
+- the fifteen `browser-retry-*` buckets that give **every** browser test file a
+  runner-routed command (`MS-0MX4RNW9S000AGDF`, see
+  [Changed-scope selections get the same runner](#changed-scope-selections-get-the-same-runner-ms-0mx4rnw9s000agdf)):
+  `browser-retry-full-suite-browser`, `browser-retry-e2e`,
+  `browser-retry-boot-and-packs`, `browser-retry-scene-lifecycle`,
+  `browser-retry-scene-overlays`, `browser-retry-hud-and-log`,
+  `browser-retry-cards`, `browser-retry-hand-and-clicks`,
+  `browser-retry-income-and-cash`, `browser-retry-renderer-deferred`,
+  `browser-retry-game-over-and-turn`, `browser-retry-staff-and-market`,
+  `browser-retry-upgrade-and-undo`, `browser-retry-tutorial`,
+  `browser-retry-banner-and-events`
 
-the last added by `MS-0MWCL3W0O0016P9K` for the renderer/HUD/layout modules
-(see the config-guard section above).
+The first fifteen were added by `MS-0MWCL3W0O0016P9K` and earlier items for the
+renderer/HUD/layout modules (see the config-guard section above); the
+`browser-retry-*` buckets exist purely so a browser selection can never fall
+back to a plain `vitest run` command.
 
 The fallback states why it fell back ("no changed files", "no changed source
 or test files", "no matching group") rather than giving a generic list, so a

@@ -69,7 +69,7 @@ describe('the repository config', () => {
     );
   });
 
-  it('keeps the four-command full suite and all fifteen named groups', () => {
+  it('keeps the four-command full suite and every pinned named group', () => {
     const config = readConfig();
 
     expect(structuralProblems(config)).toEqual([]);

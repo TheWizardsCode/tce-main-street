@@ -87,6 +87,16 @@ export const EXPECTED_SUITE_COMMANDS = [
  * `MainStreetLayoutAdapter.ts`) plus both layout fixtures (`src/layouts/**`)
  * and the two layout test files, so the changed-scope gate runs their own
  * suites instead of an unrelated group or the full suite.
+ *
+ * The fifteen `browser-retry-*` groups (MS-0MX4RNW9S000AGDF) close the
+ * runner-routing gap: the changed-scope selector emits a plain
+ * `vitest run <files>` command for any selected browser test file that no
+ * group covers, which bypasses the retry runner's module-fetch retry and hang
+ * bound. Each of the 107 browser test files is now listed by exactly one of
+ * these bucket groups (<=9 files per bucket, so the 2400 s inner bound still
+ * covers a contended run), so a browser change routes through the runner.
+ * `tests/tooling/browser-runner-routing.test.ts` enforces the invariant and
+ * fails when a new browser test file lands in no group.
  */
 export const EXPECTED_GROUP_NAMES = [
   'hand-bottom-anchor-browser',
@@ -104,6 +114,22 @@ export const EXPECTED_GROUP_NAMES = [
   'webgl-clipping-browser',
   'competitive-turn-summary',
   'main-street-renderer-hud-layout',
+  // Changed-scope browser runner-routing coverage (MS-0MX4RNW9S000AGDF).
+  'browser-retry-full-suite-browser',
+  'browser-retry-e2e',
+  'browser-retry-boot-and-packs',
+  'browser-retry-scene-lifecycle',
+  'browser-retry-scene-overlays',
+  'browser-retry-hud-and-log',
+  'browser-retry-cards',
+  'browser-retry-hand-and-clicks',
+  'browser-retry-income-and-cash',
+  'browser-retry-renderer-deferred',
+  'browser-retry-game-over-and-turn',
+  'browser-retry-staff-and-market',
+  'browser-retry-upgrade-and-undo',
+  'browser-retry-tutorial',
+  'browser-retry-banner-and-events',
 ] as const;
 
 /** The shape of `.pi/test-config.json` this guard inspects. */
@@ -166,7 +192,7 @@ export function evaluateTimeoutPerCommand(config: TestConfigLike): Verdict {
 
 /**
  * Assert the config's structural invariants survive an edit to
- * `timeoutPerCommand`: the four-command full suite and all fifteen named groups.
+ * `timeoutPerCommand`: the four-command full suite and every pinned group.
  *
  * Returns an empty list when everything is present, otherwise one message per
  * problem found.

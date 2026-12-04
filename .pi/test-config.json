@@ -248,6 +248,176 @@
         "src/scenes/MainStreetTurnSummaryOverlay.ts",
         "tests/main-street/turn-summary-pl-overlay.browser.test.ts"
       ]
+    },
+    "browser-retry-full-suite-browser": {
+      "commands": [
+        "npx tsx core/scripts/vitest-run-with-retry.ts --project browser --timeout-ms 2400000 tests/main-street/MainStreetScene.browser.test.ts tests/main-street/MainStreetContextMenu.browser.test.ts tests/e2e/main-street-no-console-errors.browser.test.ts"
+      ],
+      "paths": [
+        "tests/main-street/MainStreetScene.browser.test.ts",
+        "tests/main-street/MainStreetContextMenu.browser.test.ts",
+        "tests/e2e/main-street-no-console-errors.browser.test.ts"
+      ]
+    },
+    "browser-retry-e2e": {
+      "commands": [
+        "npx tsx core/scripts/vitest-run-with-retry.ts --project browser --timeout-ms 2400000 tests/e2e/main-street-cheat-smoke.browser.test.ts tests/e2e/main-street-tutorial-e2e-part1.browser.test.ts tests/e2e/main-street-tutorial-e2e-part2.browser.test.ts tests/e2e/main-street-tutorial-e2e-part3.browser.test.ts"
+      ],
+      "paths": [
+        "tests/e2e/main-street-cheat-smoke.browser.test.ts",
+        "tests/e2e/main-street-tutorial-e2e-part1.browser.test.ts",
+        "tests/e2e/main-street-tutorial-e2e-part2.browser.test.ts",
+        "tests/e2e/main-street-tutorial-e2e-part3.browser.test.ts"
+      ]
+    },
+    "browser-retry-boot-and-packs": {
+      "commands": [
+        "npx tsx core/scripts/vitest-run-with-retry.ts --project browser --timeout-ms 2400000 tests/main-street/BrowserBootDiscoversBundledPacks.browser.test.ts tests/main-street/CardPackListing.browser.test.ts tests/main-street/ResidentialPackPurchase.browser.test.ts tests/main-street/GymCardIndexScene.browser.test.ts"
+      ],
+      "paths": [
+        "tests/main-street/BrowserBootDiscoversBundledPacks.browser.test.ts",
+        "tests/main-street/CardPackListing.browser.test.ts",
+        "tests/main-street/ResidentialPackPurchase.browser.test.ts",
+        "tests/main-street/GymCardIndexScene.browser.test.ts"
+      ]
+    },
+    "browser-retry-scene-lifecycle": {
+      "commands": [
+        "npx tsx core/scripts/vitest-run-with-retry.ts --project browser --timeout-ms 2400000 tests/main-street/MainStreetNewGame.browser.test.ts tests/main-street/MainStreetMigration.browser.test.ts tests/main-street/MainStreetAutoAdvanceTurn.browser.test.ts"
+      ],
+      "paths": [
+        "tests/main-street/MainStreetNewGame.browser.test.ts",
+        "tests/main-street/MainStreetMigration.browser.test.ts",
+        "tests/main-street/MainStreetAutoAdvanceTurn.browser.test.ts"
+      ]
+    },
+    "browser-retry-scene-overlays": {
+      "commands": [
+        "npx tsx core/scripts/vitest-run-with-retry.ts --project browser --timeout-ms 2400000 tests/main-street/MainStreetOverlay.browser.test.ts tests/main-street/SidebarOverlay.browser.test.ts tests/main-street/MainStreetCompetitiveHud.browser.test.ts tests/main-street/MainStreetZOrder.browser.test.ts tests/main-street/MainStreetSvgSmoke.browser.test.ts"
+      ],
+      "paths": [
+        "tests/main-street/MainStreetOverlay.browser.test.ts",
+        "tests/main-street/SidebarOverlay.browser.test.ts",
+        "tests/main-street/MainStreetCompetitiveHud.browser.test.ts",
+        "tests/main-street/MainStreetZOrder.browser.test.ts",
+        "tests/main-street/MainStreetSvgSmoke.browser.test.ts"
+      ]
+    },
+    "browser-retry-hud-and-log": {
+      "commands": [
+        "npx tsx core/scripts/vitest-run-with-retry.ts --project browser --timeout-ms 2400000 tests/main-street/action-counter.browser.test.ts tests/main-street/activity-log-feed.browser.test.ts tests/main-street/activity-log-filter.browser.test.ts tests/main-street/activity-log-rendering.browser.test.ts tests/main-street/camera-zoom.browser.test.ts tests/main-street/card-art.browser.test.ts"
+      ],
+      "paths": [
+        "tests/main-street/action-counter.browser.test.ts",
+        "tests/main-street/activity-log-feed.browser.test.ts",
+        "tests/main-street/activity-log-filter.browser.test.ts",
+        "tests/main-street/activity-log-rendering.browser.test.ts",
+        "tests/main-street/camera-zoom.browser.test.ts",
+        "tests/main-street/card-art.browser.test.ts"
+      ]
+    },
+    "browser-retry-cards": {
+      "commands": [
+        "npx tsx core/scripts/vitest-run-with-retry.ts --project browser --timeout-ms 2400000 tests/main-street/cards/browser/CardCombinations.browser.test.ts tests/main-street/cards/browser/CardIntegration.browser.test.ts tests/main-street/cards/browser/CardTestFramework.browser.test.ts tests/main-street/coin-grid.browser.test.ts"
+      ],
+      "paths": [
+        "tests/main-street/cards/browser/CardCombinations.browser.test.ts",
+        "tests/main-street/cards/browser/CardIntegration.browser.test.ts",
+        "tests/main-street/cards/browser/CardTestFramework.browser.test.ts",
+        "tests/main-street/coin-grid.browser.test.ts"
+      ]
+    },
+    "browser-retry-hand-and-clicks": {
+      "commands": [
+        "npx tsx core/scripts/vitest-run-with-retry.ts --project browser --timeout-ms 2400000 tests/main-street/click-place.browser.test.ts tests/main-street/drag.browser.test.ts tests/main-street/expanded-viewport.browser.test.ts tests/main-street/peek.browser.test.ts tests/main-street/owner-card-border.browser.test.ts"
+      ],
+      "paths": [
+        "tests/main-street/click-place.browser.test.ts",
+        "tests/main-street/drag.browser.test.ts",
+        "tests/main-street/expanded-viewport.browser.test.ts",
+        "tests/main-street/peek.browser.test.ts",
+        "tests/main-street/owner-card-border.browser.test.ts"
+      ]
+    },
+    "browser-retry-income-and-cash": {
+      "commands": [
+        "npx tsx core/scripts/vitest-run-with-retry.ts --project browser --timeout-ms 2400000 tests/main-street/cash-line-two-tone.browser.test.ts tests/main-street/income-collection.browser.test.ts tests/main-street/income-phase-animation.browser.test.ts tests/main-street/market-deal-in.browser.test.ts"
+      ],
+      "paths": [
+        "tests/main-street/cash-line-two-tone.browser.test.ts",
+        "tests/main-street/income-collection.browser.test.ts",
+        "tests/main-street/income-phase-animation.browser.test.ts",
+        "tests/main-street/market-deal-in.browser.test.ts"
+      ]
+    },
+    "browser-retry-renderer-deferred": {
+      "commands": [
+        "npx tsx core/scripts/vitest-run-with-retry.ts --project browser --timeout-ms 2400000 tests/main-street/main-street-animators-deferred.browser.test.ts tests/main-street/main-street-renderer-deferred.browser.test.ts tests/main-street/staff-underlay-rendering.browser.test.ts tests/main-street/synergy-formation.browser.test.ts tests/main-street/staff-applicant-cheat.browser.test.ts"
+      ],
+      "paths": [
+        "tests/main-street/main-street-animators-deferred.browser.test.ts",
+        "tests/main-street/main-street-renderer-deferred.browser.test.ts",
+        "tests/main-street/staff-underlay-rendering.browser.test.ts",
+        "tests/main-street/synergy-formation.browser.test.ts",
+        "tests/main-street/staff-applicant-cheat.browser.test.ts"
+      ]
+    },
+    "browser-retry-game-over-and-turn": {
+      "commands": [
+        "npx tsx core/scripts/vitest-run-with-retry.ts --project browser --timeout-ms 2400000 tests/main-street/game-over.browser.test.ts tests/main-street/turn-summary-tooltip.browser.test.ts tests/main-street/storyline-journal.browser.test.ts tests/main-street/challenge-progress.browser.test.ts"
+      ],
+      "paths": [
+        "tests/main-street/game-over.browser.test.ts",
+        "tests/main-street/turn-summary-tooltip.browser.test.ts",
+        "tests/main-street/storyline-journal.browser.test.ts",
+        "tests/main-street/challenge-progress.browser.test.ts"
+      ]
+    },
+    "browser-retry-staff-and-market": {
+      "commands": [
+        "npx tsx core/scripts/vitest-run-with-retry.ts --project browser --timeout-ms 2400000 tests/main-street/MainStreetApplicant.browser.test.ts tests/main-street/staff-market-row.browser.test.ts tests/main-street/staff-placement-removal.browser.test.ts tests/main-street/sell-demolition.browser.test.ts tests/main-street/community-favour-ui.browser.test.ts"
+      ],
+      "paths": [
+        "tests/main-street/MainStreetApplicant.browser.test.ts",
+        "tests/main-street/staff-market-row.browser.test.ts",
+        "tests/main-street/staff-placement-removal.browser.test.ts",
+        "tests/main-street/sell-demolition.browser.test.ts",
+        "tests/main-street/community-favour-ui.browser.test.ts"
+      ]
+    },
+    "browser-retry-upgrade-and-undo": {
+      "commands": [
+        "npx tsx core/scripts/vitest-run-with-retry.ts --project browser --timeout-ms 2400000 tests/main-street/upgrade-hand-drag-drop.browser.test.ts tests/main-street/upgrade-level-up.browser.test.ts tests/main-street/upgrade-shader-effect.browser.test.ts tests/main-street/undo-redo.browser.test.ts tests/main-street/undo-redo-button-state.browser.test.ts"
+      ],
+      "paths": [
+        "tests/main-street/upgrade-hand-drag-drop.browser.test.ts",
+        "tests/main-street/upgrade-level-up.browser.test.ts",
+        "tests/main-street/upgrade-shader-effect.browser.test.ts",
+        "tests/main-street/undo-redo.browser.test.ts",
+        "tests/main-street/undo-redo-button-state.browser.test.ts"
+      ]
+    },
+    "browser-retry-tutorial": {
+      "commands": [
+        "npx tsx core/scripts/vitest-run-with-retry.ts --project browser --timeout-ms 2400000 tests/main-street/tutorial-banking-hint-rearm.browser.test.ts tests/main-street/tutorial-offer-ordering.browser.test.ts tests/main-street/TutorialOverlayClickThrough.browser.test.ts tests/main-street/helpers/main-street-tutorial-cleanup.browser.test.ts"
+      ],
+      "paths": [
+        "tests/main-street/tutorial-banking-hint-rearm.browser.test.ts",
+        "tests/main-street/tutorial-offer-ordering.browser.test.ts",
+        "tests/main-street/TutorialOverlayClickThrough.browser.test.ts",
+        "tests/main-street/helpers/main-street-tutorial-cleanup.browser.test.ts"
+      ]
+    },
+    "browser-retry-banner-and-events": {
+      "commands": [
+        "npx tsx core/scripts/vitest-run-with-retry.ts --project browser --timeout-ms 2400000 tests/main-street/week-banner.browser.test.ts tests/main-street/event-played.browser.test.ts tests/main-street/investor-reroll-ui.browser.test.ts tests/main-street/incident-reveal.browser.test.ts"
+      ],
+      "paths": [
+        "tests/main-street/week-banner.browser.test.ts",
+        "tests/main-street/event-played.browser.test.ts",
+        "tests/main-street/investor-reroll-ui.browser.test.ts",
+        "tests/main-street/incident-reveal.browser.test.ts"
+      ]
     }
   }
 }
