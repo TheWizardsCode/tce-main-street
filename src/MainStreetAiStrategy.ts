@@ -41,6 +41,7 @@ import {
   type CommunityFavourAction,
   type CloseBusinessAction,
   type DiscardFromHandAction,
+  type InterveneThreadAction,
   canPlaceStaffCardOnBusiness,
 } from './MainStreetEngine';
 import {
@@ -63,6 +64,15 @@ import type { DifficultyName } from './MainStreetDifficulty';
 import { computeSynergyBonus, computeSynergyRepBonus, getSlotOwnerId, neighbors } from './MainStreetAdjacency';
 import { computeScore, effectiveWinThreshold } from './MainStreetEngine';
 import { projectEventCoinDelta } from './MainStreetEngineScoring';
+import { getThreadInterventionOptions } from './MainStreetStoryline';
+import {
+  hasFreeIntervention,
+  isStorylineInterventionLive,
+  selectInterventionSuccessor,
+  storylinePayoffProfile,
+  storylineThreadFor,
+} from './MainStreetStorylineThreads';
+import type { RunPayoffShape } from './MainStreetStateTypes';
 
 // ── Scoring constants ───────────────────────────────────────
 
@@ -726,6 +736,9 @@ export interface MainStreetAiStrategy extends AiStrategyBase {
  *     per-turn reputation) for a reputation boost (MS-0MURC6XO8005W57D); only
  *     enumerated when the close yields a positive reputation change, so the AI
  *     never gratuitously closes a reputation-positive card
+ *   - `intervene-thread`: one per presented option on every live storyline
+ *     thread (MS-0MWZ7C90G004G2FQ); omitted when the option's declared cost is
+ *     unaffordable, like every other priced presentation
  *   - `end-turn`: always included
  *
  * Every action returned here is guaranteed to be accepted by `executeAction`.
@@ -737,6 +750,10 @@ export function enumerateLegalActions(state: MainStreetState): PlayerAction[] {
   const actions: PlayerAction[] = [];
   const hand = state.hand ?? [];
   const emptySlots = getEmptySlots(state);
+  // Live storyline threads are run-scoped (shared in competitive play too), so
+  // the same presented intervention list serves both enumerations
+  // (MS-0MWZ7C90G004G2FQ).
+  const interventionActions = enumerateThreadInterventionActions(state);
 
   // ── Community Favour (CG-0MSTOATDQ005XDET) ────────────────
   // A FREE once-per-turn resource exchange (does not consume
@@ -772,6 +789,10 @@ export function enumerateLegalActions(state: MainStreetState): PlayerAction[] {
   if ((state.actionsRemaining ?? 1) <= 0) {
     return [
       ...actions,
+      // A free-intervention perk (MS-0MWZ7C7WH00578YD) substitutes for the
+      // action, so an intervention stays legal after the budget is spent —
+      // exactly like the free Community Favour fallback above.
+      ...(hasFreeIntervention(state.runPayoffs ?? [], state.turn) ? interventionActions : []),
       ...sameWeekCompositeUpgradeActions(state),
       ...sameWeekCompositeEventActions(state),
       { type: 'end-turn' },
@@ -938,6 +959,12 @@ export function enumerateLegalActions(state: MainStreetState): PlayerAction[] {
   if (hasPeekStaff && state.incidentDeck.length > 0 && !state.peekUsedThisTurn) {
     actions.push({ type: 'peek-incident-deck' });
   }
+
+  // ── intervene-thread (MS-0MWZ7C90G004G2FQ) ───────────────
+  // One action plus the option's declared cost steers one live thread; the
+  // greedy chain only takes it when its net value beats the alternatives, so
+  // it sits below the productive spending tiers (see chooseGreedyAction).
+  actions.push(...interventionActions);
 
   // ── end-turn ──────────────────────────────────────────────
   actions.push({ type: 'end-turn' });
@@ -1740,9 +1767,11 @@ function pickFreeCompositePlay(
  *   7. Close a nuisance street card for a reputation boost
  *      (MS-0MURC6XO8005W57D)
  *   8. Discard from a full hand
- *   9. Community Favour fallback
- *  10. Hire staff
- *  11. End turn
+ *   9. Steer a live storyline thread when the intervention's net value is
+ *      positive (MS-0MWZ7C90G004G2FQ)
+ *  10. Community Favour fallback
+ *  11. Hire staff
+ *  12. End turn
  *
  * **Placement-first ordering (`MS-0MX5VC4C10071IW9` AC1).** Business placement
  * is the chain's default intent: an affordable business is played from hand or
@@ -1902,7 +1931,24 @@ const chooseGreedyAction = (
       }
     }
 
-    // Priority 9: Community Favour fallback (CG-0MSTOATDQ005XDET).
+    // Priority 9: steer a live storyline thread (MS-0MWZ7C90G004G2FQ).
+    // A priced intervention costs the day's action, so it is only taken when
+    // its net value is positive and no productive placement/upgrade/acquisition
+    // beat it to the budget — "spend only when it beats its alternative uses
+    // of the action". `scoreThreadIntervention` returns 0 for any option that
+    // is not currently presented (unaffordable/condition-blocked), so this tier
+    // can never reach an intervention the engine would refuse.
+    const interventionActions = legalActions.filter(
+      a => a.type === 'intervene-thread',
+    ) as InterveneThreadAction[];
+    if (interventionActions.length > 0) {
+      const bestIntervention = pickBest(interventionActions, a => scoreAction(state, a), rng);
+      if (scoreAction(state, bestIntervention) > 0) {
+        return bestIntervention;
+      }
+    }
+
+    // Priority 10: Community Favour fallback (CG-0MSTOATDQ005XDET).
     // A FREE once-per-turn exchange, reached only when nothing more
     // productive is available (no purchases/plays/moves). Only fires when
     // the best favour action is genuinely value-creating (score > 1:
@@ -1921,7 +1967,7 @@ const chooseGreedyAction = (
       }
     }
 
-    // Priority 10: hire staff from the market row (CG-0MT3KZOBZ005IRYE).
+    // Priority 11: hire staff from the market row (CG-0MT3KZOBZ005IRYE).
     // Reached when no more productive purchase/play/move is available.
     // Hiring adds hand capacity and staff perks (GM actions, Accountant
     // refresh discount, ...), which beats ending the day early.
@@ -1932,7 +1978,7 @@ const chooseGreedyAction = (
       return pickBest(hireActions, a => scoreAction(state, a), rng);
     }
 
-    // Priority 11: end turn
+    // Priority 12: end turn
     return { type: 'end-turn' };
 };
 
@@ -2331,6 +2377,142 @@ function scorePlayEventFromHandAction(
   return projectEventCoinDelta(state, card) + card.reputationDelta - card.cost;
 }
 
+// ── Storyline thread policy (MS-0MWZ7C90G004G2FQ) ──────────
+//
+// Beats need no new AI path: a due beat supplies the week's incident through
+// the ordinary `pendingEventChoice` seam, so `decideEventChoice` (cost-aware,
+// RNG-free) already resolves it in headless and competitive runs. The only new
+// decision is whether to spend an action steering a live thread, which lives
+// here so the greedy chain can value it against its alternative uses.
+
+/**
+ * Coin-equivalent value of defusing a thread before its fuse expires: it earns
+ * the arc's run perk and avoids its burnout scar, and it keeps the escalated
+ * beat out of the week's incident slot.
+ */
+export const THREAD_INTERVENTION_DEFUSE_VALUE = 400;
+
+/**
+ * Value of an intervention branch that advances the fuse instead of ending the
+ * arc. Advance is a real (if small) setback — the thread is one week closer to
+ * its beat — so a branch that only advances never outranks ending the turn on
+ * its own; it can still pay when its declared `extraEffect` is generous.
+ */
+export const THREAD_INTERVENTION_ADVANCE_VALUE = -150;
+
+/** Coin-equivalent value of one free-intervention grant (one saved action). */
+export const THREAD_INTERVENTION_GRANT_VALUE = 200;
+
+/**
+ * Coin-equivalent value of one run payoff shape (`MS-0MWZ7C7WH00578YD`).
+ *
+ * Interpreted from the same declarative data the engine applies, so a new arc
+ * payoff profile needs no policy change. Reputation and coins are both worth
+ * one final-score point, so the magnitudes stay comparable to the other
+ * action scores.
+ *
+ * @param shape   The declarative payoff shape.
+ * @param horizon The AI planning horizon (weeks a per-week effect is valued over).
+ */
+export function runPayoffScoreValue(shape: RunPayoffShape, horizon: number): number {
+  switch (shape.type) {
+    case 'income-multiplier':
+      // Percentage income swing expressed in coin-equivalent units.
+      return Math.round((shape.multiplier - 1) * 1000);
+    case 'reputation-per-week':
+      return shape.amount * horizon;
+    case 'free-intervention':
+      return Math.max(0, shape.grants) * THREAD_INTERVENTION_GRANT_VALUE;
+    default:
+      return 0;
+  }
+}
+
+/**
+ * Scores steering one live storyline thread with the chosen intervention
+ * option (MS-0MWZ7C90G004G2FQ).
+ *
+ * The score is the option's **net value against letting the thread run**:
+ *
+ *   score = branch value + (extraEffect − cost)
+ *
+ * where `branch value` is {@link THREAD_INTERVENTION_DEFUSE_VALUE} plus the
+ * arc's declared perk and minus the burnout scar it avoids for a branch that
+ * ends the arc, and {@link THREAD_INTERVENTION_ADVANCE_VALUE} for a branch
+ * that only advances the fuse. The declared `cost` is what the option spends and
+ * `extraEffect` is what it grants, both in coin-equivalent units (reputation
+ * valued 1:1, matching the final score).
+ *
+ * The option must come from {@link getThreadInterventionOptions} — the same
+ * draw-time filtered list the player sees — so an unaffordable or
+ * condition-blocked option scores 0 and is never chosen; resolution can then
+ * never throw for an insufficient budget. The branch is selected by the shared
+ * declarative resolver, so the policy reads exactly the state the engine will
+ * read, and no RNG is drawn.
+ *
+ * @param state   Current game state (read-only). In competitive mode the acting
+ *                seat's wallet must be bound onto `state` (`bindCompetitiveSeat`).
+ * @param action  The intervention action to score.
+ * @param horizon Planning horizon for per-week payoff values (defaults to the
+ *                single-player horizon).
+ * @returns Numeric score (higher is better); 0 when the thread is settled or
+ *          the option is not currently presented.
+ */
+export function scoreThreadIntervention(
+  state: MainStreetState,
+  action: InterveneThreadAction,
+  horizon: number = aiPlanningHorizon(state),
+): number {
+  const thread = storylineThreadFor(state.storylineThreads ?? [], action.threadId);
+  if (!thread || !isStorylineInterventionLive(thread)) return 0;
+  const option = getThreadInterventionOptions(state, action.threadId).find(
+    (candidate) => candidate.label === action.optionLabel,
+  );
+  // Not presented (unaffordable or condition-blocked): never a legal choice.
+  if (!option) return 0;
+  const branch = selectInterventionSuccessor(state, option);
+  const profile = storylinePayoffProfile(thread.id);
+  const branchValue =
+    branch.successorId === null
+      ? THREAD_INTERVENTION_DEFUSE_VALUE +
+        runPayoffScoreValue(profile.perk, horizon) -
+        runPayoffScoreValue(profile.debuff, horizon)
+      : THREAD_INTERVENTION_ADVANCE_VALUE;
+  const cost = (option.cost?.coins ?? 0) + (option.cost?.reputation ?? 0);
+  const extra =
+    (option.extraEffect?.coins ?? 0) + (option.extraEffect?.reputation ?? 0);
+  return branchValue + extra - cost;
+}
+
+/**
+ * Every intervention the presented list offers on a live thread.
+ *
+ * Threads are **run-scoped**, including in competitive play (one shared
+ * `storylineThreads` list, never per-seat copies), so both single-player and
+ * competitive enumeration use this helper. The option list is the same
+ * draw-time compiled list the player sees, so a priced the seat cannot pay is
+ * absent rather than offered and then refused.
+ *
+ * @param state Current game state (read-only).
+ * @returns One `intervene-thread` action per presented option, thread order.
+ */
+export function enumerateThreadInterventionActions(
+  state: MainStreetState,
+): InterveneThreadAction[] {
+  const actions: InterveneThreadAction[] = [];
+  for (const thread of state.storylineThreads ?? []) {
+    if (!isStorylineInterventionLive(thread)) continue;
+    for (const option of getThreadInterventionOptions(state, thread.id)) {
+      actions.push({
+        type: 'intervene-thread',
+        threadId: thread.id,
+        optionLabel: option.label,
+      });
+    }
+  }
+  return actions;
+}
+
 // ── Public Scoring API ──────────────────────────────────────
 
 /**
@@ -2345,6 +2527,9 @@ function scorePlayEventFromHandAction(
  *   - `close-business`: the card's reputation consequence in coin-equivalent
  *                     value minus the card's lost income over the horizon
  *                     (MS-0MURC6XO8005W57D)
+ *   - `intervene-thread`: net value of steering a live storyline thread
+ *                     ({@link scoreThreadIntervention}), 0 when the
+ *                     intervention is not presented (MS-0MWZ7C90G004G2FQ)
  *   - `end-turn`:     0 (baseline / fallback)
  *
  * `horizon` is the AI planning horizon derived from the distance to the
@@ -2391,6 +2576,8 @@ export function scoreAction(state: MainStreetState, action: PlayerAction): numbe
       return 0;
     case 'close-business':
       return scoreCloseBusinessAction(state, action);
+    case 'intervene-thread':
+      return scoreThreadIntervention(state, action);
     // Action economy actions (CG-0MSTOF1N5005PK2R). Minimal scoring for now;
     // the AI strategy child (CG-0MSX41S7I009MMZN) refines budget-aware scoring.
     case 'buy-and-place':
@@ -2737,6 +2924,10 @@ export function enumerateCompetitiveLegalActions(
   const maxHandSize = state.maxHandSize ?? 3;
   const emptySlots = competitiveEmptySlots(state);
   const actions: PlayerAction[] = [];
+  // Threads are run-scoped: the acting seat sees (and may steer) the same
+  // shared thread list as every other seat, using its own bound wallet
+  // (MS-0MWZ7C90G004G2FQ).
+  const interventionActions = enumerateThreadInterventionActions(state);
 
   // ── Community Favour (FREE once-per-turn fallback) ────────
   if (state.phase === 'MarketPhase' && !state.favourUsedThisTurn) {
@@ -2752,6 +2943,9 @@ export function enumerateCompetitiveLegalActions(
   if (budget <= 0) {
     return [
       ...actions,
+      // A free-intervention perk pays for the intervention instead of the
+      // action, so it stays legal with no budget left.
+      ...(hasFreeIntervention(state.runPayoffs ?? [], state.turn) ? interventionActions : []),
       ...competitiveSameWeekUpgradeActions(state, player),
       ...competitiveSameWeekEventActions(state, player),
       { type: 'end-turn' },
@@ -2831,6 +3025,11 @@ export function enumerateCompetitiveLegalActions(
       actions.push({ type: 'discard-from-hand', handIndex });
     });
   }
+
+  // intervene-thread: the acting seat may steer a shared live thread with its
+  // own bound wallet (MS-0MWZ7C90G004G2FQ). Enumerated below the spending tiers,
+  // see the priority chain in `CompetitiveGreedyStrategy`.
+  actions.push(...interventionActions);
 
   actions.push({ type: 'end-turn' });
   return actions;
@@ -2928,6 +3127,10 @@ export function scoreCompetitiveAction(
     }
     case 'community-favour':
       return competitiveFavourScore(state, player, action.direction);
+    case 'intervene-thread':
+      // Shared run-scoped thread, acting seat's bound wallet: value it against
+      // the seat's own competitive planning horizon (MS-0MWZ7C90G004G2FQ).
+      return scoreThreadIntervention(state, action, horizon);
     case 'hire-staff':
     case 'peek-incident-deck':
       // Not enumerated for competitive play; score 0 so a stray call can
@@ -3485,7 +3688,19 @@ export const CompetitiveGreedyStrategy: MainStreetAiStrategy = {
       if (score(bestEvent) > 0) return bestEvent;
     }
 
-    // Priority 7: discard from a full hand — only when the capacity benefit
+    // Priority 7: steer a shared live storyline thread when the intervention's
+    // net value beats its alternatives (MS-0MWZ7C90G004G2FQ). Placed below the
+    // spending tiers so it never displaces a productive placement/upgrade/
+    // acquisition; a 0 score (unaffordable/not presented) is never taken.
+    const interventionActions = legalActions.filter(
+      a => a.type === 'intervene-thread',
+    ) as InterveneThreadAction[];
+    if (interventionActions.length > 0) {
+      const best = pickBest(interventionActions, score, rng);
+      if (score(best) > 0) return best;
+    }
+
+    // Priority 8: discard from a full hand — only when the capacity benefit
     // outweighs the reputation cost; prefer the lowest-cost card
     // (CG-0MTQ7KUVF009ELQK).
     const discardActions = legalActions.filter(a => a.type === 'discard-from-hand');
@@ -3494,7 +3709,7 @@ export const CompetitiveGreedyStrategy: MainStreetAiStrategy = {
       if (score(best) > 0) return best;
     }
 
-    // Priority 8: Community Favour fallback when genuinely value-creating.
+    // Priority 9: Community Favour fallback when genuinely value-creating.
     const favourActions = legalActions.filter(
       a => a.type === 'community-favour',
     ) as CommunityFavourAction[];
@@ -3504,7 +3719,7 @@ export const CompetitiveGreedyStrategy: MainStreetAiStrategy = {
     }
 
     // No staff priority: staff actions are excluded in competitive mode.
-    // Priority 9: end turn.
+    // Priority 10: end turn.
     return { type: 'end-turn' };
   },
 };

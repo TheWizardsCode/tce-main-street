@@ -580,6 +580,86 @@ staff surface; the AI is the one path that places at hire). Management-company
 staff hires are unchanged (plain hire, no destination step). The competitive
 AI remains staff-free (unchanged).
 
+## Civic Threads: beat and intervention policy (MS-0MWZ7C90G004G2FQ)
+
+Civic Threads adds two decisions to the AI's world: resolving a **due beat**
+and choosing whether to spend an action **steering a live thread**. Both are
+RNG-free and deterministic, so seeded replays and Monte-Carlo comparability
+survive.
+
+### Beat policy — inherited, never a new stall path
+
+A due storyline beat takes the week's incident slot and presents its choice
+through the same `state.pendingEventChoice` seam as a drawn choice card
+(`resolveStorylineBeat`, `MainStreetEngineTurnClosing.ts`). The AI therefore
+needs **no new beat path**: `resolvePendingEventChoice` → `decideEventChoice`
+(`MainStreetEngineScoring.ts`) resolves the frozen, cost-filtered presented
+list exactly as it does for any incident. `endTurnHeadless` loops that seam, so
+a headless full turn with a due beat always completes with
+`state.pendingEventChoice === null`, and competitive play resolves the one
+shared pending choice through `resolveCompetitivePendingChoice`.
+
+### Intervention policy — scored against the alternative uses of the action
+
+A live thread (`open` or `beat_due`) offers its priced options through
+`getThreadInterventionOptions` — the same draw-time compiled, condition- and
+cost-filtered list the player sees. `enumerateThreadInterventionActions`
+exposes one `intervene-thread` action per presented option to both the
+single-player and competitive enumerations (a free-intervention perk keeps
+them legal when the action budget is spent, mirroring the free Community
+Favour fallback).
+
+`scoreThreadIntervention` values an intervention as its **net value against
+letting the thread run**:
+
+| Term | Value |
+|------|-------|
+| Defusing branch (terminal successor) | `THREAD_INTERVENTION_DEFUSE_VALUE` + the arc's declared perk − the burnout scar it avoids |
+| Advancing branch (card successor) | `THREAD_INTERVENTION_ADVANCE_VALUE` (negative: the fuse moves one week closer) |
+| Declared `cost` / `extraEffect` | subtracted / added in coin-equivalent units (reputation 1:1) |
+
+The payoff magnitudes come from the declarative `storylinePayoffProfile`, so a
+new arc payoff needs no policy change (`runPayoffScoreValue`). The branch is
+resolved by the same shared `selectInterventionSuccessor` the engine uses
+(first `conditionalSuccessors` match, then the single `successorId`; **no RNG**),
+and an option that is not currently presented (unaffordable or
+condition-blocked) scores `0` — the AI can never select an intervention the
+engine would refuse for an insufficient budget.
+
+The action is only taken when it **beats its alternative uses of the action**,
+so it sits below the productive spending tiers:
+
+- single-player greedy chain: Priority 9, after placement/upgrade/acquisition/
+  close/discard and before Community Favour and hiring staff;
+- competitive chain: Priority 7, after business placement, upgrades, market
+  acquisition and held-event play, and before discard/favour.
+
+The score must be strictly positive, so an advancing branch never outranks
+ending the turn on its own.
+
+### Competitive: shared run-scoped threads, one shared pending choice
+
+Threads are **run-scoped**: `state.storylineThreads` is one shared list for the
+whole competitive run, exactly as in single-player — never duplicated per seat
+(`PlayerRecord` carries no thread state). A due beat takes the week's one
+shared incident slot and pauses the shared closing with the single
+`state.pendingEventChoice`, resolved by the same cost-aware policy. During its
+own MarketPhase the acting seat may steer that shared thread with its own
+bound wallet and action budget (`bindCompetitiveSeat` / `restoreCompetitiveSeat`),
+so an intervention spends the seat's own coins and action. Per-seat thread
+state would be new modelling and is deliberately out of scope; a demonstrated
+need is recorded as a `discovered-from` item rather than added here.
+
+### Determinism and parity
+
+The policy is deterministic: no new main-stream RNG consumer, ties broken by
+declaration order (the shared branch resolver), and a seeded run reproduces the
+same action sequence. Adding a live thread changes an AI's legal action set by
+exactly the `intervene-thread` entries and nothing else, so a seeded run can
+only differ from pre-thread behaviour where an intervention is actually taken.
+Balance movement from the AI playing the mechanic is owned by the thread
+balance-evidence child, not retuned here.
+
 ## Expected Output
 
 A formal GDD section covering The Build's AI design with enough detail for an engineer to implement the strategy classes using the engine's existing AI abstractions.
