@@ -132,6 +132,32 @@ export const EXPECTED_GROUP_NAMES = [
   'browser-retry-banner-and-events',
 ] as const;
 
+/**
+ * Import-graph hub modules whose changes map to a mass browser closure
+ * (MS-0MX9IMS13006ZNW9, assumption A3).
+ *
+ * Each of these modules is imported (directly or transitively) by 479 test
+ * files, 79 of them `*.browser.test.ts`. A change to one that matches no
+ * group's `paths` makes the changed-scope selector union those files into one
+ * plain `vitest run` command. Because the browser project is serial, 79
+ * browser files at the recorded 9-137 s per file cannot fit the 3600 s
+ * `timeoutPerCommand` budget, so the bulk command is un-gateable and must
+ * never be produced.
+ *
+ * The list is incident-derived: it was measured on commit `0f4b81de`'s change
+ * set (the incident behind MS-0MX9IMS13006ZNW9). A future module discovered to
+ * map to a large browser closure is added to the covering group *and* to this
+ * pin, so the guard never silently rots.
+ */
+export const EXPECTED_ENGINE_HUB_MODULES = [
+  'src/MainStreetEngine.ts',
+  'src/MainStreetEngineActions.ts',
+  'src/MainStreetStoryline.ts',
+  'src/MainStreetStorylineThreads.ts',
+  'src/MainStreetEngineTypes.ts',
+  'src/MainStreetCommands.ts',
+] as const;
+
 /** The shape of `.pi/test-config.json` this guard inspects. */
 export interface TestConfigLike {
   timeoutPerCommand?: unknown;

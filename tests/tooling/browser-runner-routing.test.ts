@@ -30,28 +30,36 @@ import { describe, expect, it } from 'vitest';
 
 import {
   MODULE_FETCH_SIGNATURE,
+  parseRunnerArgs,
   runWithRetry,
   type VitestRunner,
 } from '../../core/scripts/vitest-run-with-retry';
 import {
   BROWSER_TEST_SUFFIX,
+  commandArgs,
   evaluateBrowserRouting,
+  evaluateChangedScopeRouting,
   innerBoundMs,
   listBrowserTestFiles,
   matchesAnyPathSpec,
   type BrowserRoutingConfig,
+  type ChangedScopeRoutingConfig,
 } from './browser-runner-routing';
 import {
   BROWSER_RUNNER_INVOCATION,
+  EXPECTED_ENGINE_HUB_MODULES,
   MINIMUM_TIMEOUT_PER_COMMAND_SECONDS,
 } from './test-config-timeout-guard';
 
 const REPO_ROOT = path.resolve(__dirname, '../..');
 const CONFIG_PATH = path.join(REPO_ROOT, '.pi', 'test-config.json');
 
-function readConfig(): BrowserRoutingConfig {
-  return JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf8')) as BrowserRoutingConfig;
+function readConfig(): ChangedScopeRoutingConfig {
+  return JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf8')) as ChangedScopeRoutingConfig;
 }
+
+/** The canonical template the dependent config child declares. */
+const VALID_TEMPLATE = `npx tsx ${BROWSER_RUNNER_INVOCATION} {args} --timeout-ms 2400000`;
 
 /** The browser test files this repo actually ships. */
 const BROWSER_FILES = listBrowserTestFiles(REPO_ROOT);
@@ -100,6 +108,42 @@ describe('the repository config', () => {
       expect(bound).not.toBeNull();
       expect(bound! / 1000).toBeLessThan(budgetSeconds);
       expect(command).toContain(BROWSER_RUNNER_INVOCATION);
+    }
+  });
+
+  it.fails('declares a vitestCommandTemplate that routes changed-scope commands through the retry runner', () => {
+    // Red phase (repo test-first convention): `.pi/test-config.json` has no
+    // `vitestCommandTemplate` yet, so passing no hub modules isolates the
+    // template seam and the evaluation fails, naming the missing template.
+    // The dependent config child (MS-0MX9JARMT006P7SJ) declares it and flips
+    // this to a plain `it`; leaving it as `it.fails` afterwards fails the
+    // suite, so the guard cannot go stale.
+    expect(evaluateChangedScopeRouting(readConfig(), [])).toEqual([]);
+  });
+
+  it.fails('covers every pinned engine hub module with a declared group', () => {
+    // Red phase: `MainStreetEngine`, `MainStreetEngineActions`,
+    // `MainStreetStorylineThreads` and `MainStreetEngineTypes`'s closure
+    // currently matches no group's `paths`. The canonical template is supplied
+    // so the hub rule is isolated from the template rule; the config child
+    // adds the `main-street-engine-core` group and flips this to a plain `it`.
+    const config = readConfig();
+
+    expect(
+      evaluateChangedScopeRouting(
+        { ...config, vitestCommandTemplate: VALID_TEMPLATE },
+        EXPECTED_ENGINE_HUB_MODULES,
+      ),
+    ).toEqual([]);
+  });
+
+  it('pins all six incident-derived engine hub modules', () => {
+    // Anti-vacuity: an empty pin would make the hub-coverage assertions pass
+    // while the mass browser closure stayed un-routed.
+    expect(EXPECTED_ENGINE_HUB_MODULES).toHaveLength(6);
+    expect(new Set(EXPECTED_ENGINE_HUB_MODULES).size).toBe(6);
+    for (const module of EXPECTED_ENGINE_HUB_MODULES) {
+      expect(module).toMatch(/^src\/MainStreet.*\.ts$/);
     }
   });
 });
@@ -217,6 +261,191 @@ describe('evaluateBrowserRouting', () => {
     expect(evaluateBrowserRouting({ timeoutPerCommand: 3600 }, BROWSER_FILES)).toEqual([
       expect.stringContaining('must declare `groups`'),
     ]);
+  });
+});
+
+// ── Changed-scope runner template and engine-hub coverage ────
+
+describe('evaluateChangedScopeRouting', () => {
+  function scopeFixture(
+    overrides: Partial<ChangedScopeRoutingConfig> = {},
+    hubPaths: readonly string[] = EXPECTED_ENGINE_HUB_MODULES,
+  ): ChangedScopeRoutingConfig {
+    return {
+      timeoutPerCommand: 3600,
+      vitestCommandTemplate: VALID_TEMPLATE,
+      groups: {
+        'engine-hub': {
+          commands: ['npm --silent test'],
+          paths: [...hubPaths],
+        },
+      },
+      ...overrides,
+    };
+  }
+
+  it('accepts a fully routed config covering every hub module', () => {
+    expect(
+      evaluateChangedScopeRouting(scopeFixture(), EXPECTED_ENGINE_HUB_MODULES),
+    ).toEqual([]);
+  });
+
+  it('rejects a missing template with an actionable message', () => {
+    const problems = evaluateChangedScopeRouting(
+      scopeFixture({ vitestCommandTemplate: undefined }),
+      EXPECTED_ENGINE_HUB_MODULES,
+    );
+
+    expect(problems).toHaveLength(1);
+    expect(problems[0]).toContain('vitestCommandTemplate');
+    expect(problems[0]).toContain(BROWSER_RUNNER_INVOCATION);
+  });
+
+  it('rejects a non-string template', () => {
+    const problems = evaluateChangedScopeRouting(
+      scopeFixture({ vitestCommandTemplate: 42 }),
+      [],
+    );
+
+    expect(problems.some((problem) => problem.includes('not a string'))).toBe(true);
+  });
+
+  it('rejects a blank template', () => {
+    const problems = evaluateChangedScopeRouting(
+      scopeFixture({ vitestCommandTemplate: '   ' }),
+      [],
+    );
+
+    expect(problems.some((problem) => problem.includes('blank'))).toBe(true);
+  });
+
+  it('rejects a template without the {args} placeholder', () => {
+    const problems = evaluateChangedScopeRouting(
+      scopeFixture({
+        vitestCommandTemplate: `npx tsx ${BROWSER_RUNNER_INVOCATION} --timeout-ms 2400000`,
+      }),
+      [],
+    );
+
+    expect(problems.some((problem) => problem.includes('{args}'))).toBe(true);
+  });
+
+  it('rejects a template that does not name the retry runner', () => {
+    const problems = evaluateChangedScopeRouting(
+      scopeFixture({
+        vitestCommandTemplate:
+          'node_modules/.bin/vitest run {args} --timeout-ms 2400000',
+      }),
+      [],
+    );
+
+    expect(
+      problems.some(
+        (problem) =>
+          problem.includes('retry runner') &&
+          problem.includes(BROWSER_RUNNER_INVOCATION),
+      ),
+    ).toBe(true);
+  });
+
+  it('rejects a template that embeds --project (the selector injects it)', () => {
+    const problems = evaluateChangedScopeRouting(
+      scopeFixture({
+        vitestCommandTemplate: `npx tsx ${BROWSER_RUNNER_INVOCATION} --project browser {args} --timeout-ms 2400000`,
+      }),
+      [],
+    );
+
+    expect(problems.some((problem) => problem.includes('must not embed `--project`'))).toBe(
+      true,
+    );
+  });
+
+  it('rejects a template with no inner hang bound', () => {
+    const problems = evaluateChangedScopeRouting(
+      scopeFixture({
+        vitestCommandTemplate: `npx tsx ${BROWSER_RUNNER_INVOCATION} {args}`,
+      }),
+      [],
+    );
+
+    expect(problems.some((problem) => problem.includes('hang bound'))).toBe(true);
+  });
+
+  it('rejects a non-positive inner hang bound', () => {
+    const problems = evaluateChangedScopeRouting(
+      scopeFixture({
+        vitestCommandTemplate: `npx tsx ${BROWSER_RUNNER_INVOCATION} {args} --timeout-ms 0`,
+      }),
+      [],
+    );
+
+    expect(problems.some((problem) => problem.includes('not positive'))).toBe(true);
+  });
+
+  it('rejects an inner bound at or above timeoutPerCommand', () => {
+    const problems = evaluateChangedScopeRouting(
+      scopeFixture({ timeoutPerCommand: 600 }),
+      [],
+    );
+
+    expect(problems.some((problem) => problem.includes('not below timeoutPerCommand'))).toBe(
+      true,
+    );
+  });
+
+  it('rejects a pinned hub module no group covers', () => {
+    const problems = evaluateChangedScopeRouting(scopeFixture(), [
+      ...EXPECTED_ENGINE_HUB_MODULES,
+      'src/MainStreetNewHub.ts',
+    ]);
+
+    expect(problems).toHaveLength(1);
+    expect(problems[0]).toContain('src/MainStreetNewHub.ts');
+    expect(problems[0]).toContain('no group');
+  });
+
+  it('rejects each hub module that drops out of every group paths', () => {
+    for (const module of EXPECTED_ENGINE_HUB_MODULES) {
+      const covered = EXPECTED_ENGINE_HUB_MODULES.filter((m) => m !== module);
+      const problems = evaluateChangedScopeRouting(
+        scopeFixture({}, covered),
+        EXPECTED_ENGINE_HUB_MODULES,
+      );
+
+      expect(problems).toHaveLength(1);
+      expect(problems[0]).toContain(module);
+    }
+  });
+});
+
+// ── The template-produced argv reaches parseRunnerArgs intact ─
+
+describe('the changed-scope template seam', () => {
+  it('forwards --project browser and every file, and consumes the inner bound', () => {
+    const files = [
+      'tests/a.browser.test.ts',
+      'tests/main-street/cash-line-two-tone.browser.test.ts',
+    ];
+    // Replay exactly what the changed-scope selector does: substitute
+    // `{args}` with the bucket project flag plus the sorted file list.
+    const command = VALID_TEMPLATE.replace(
+      '{args}',
+      `--project browser ${files.join(' ')}`,
+    );
+    // The runner receives the argv after `npx tsx <runner>`.
+    const [launcher, tail] = command.split(BROWSER_RUNNER_INVOCATION);
+
+    expect(launcher.trim()).toBe('npx tsx');
+
+    const parsed = parseRunnerArgs(commandArgs(tail));
+
+    // The bound is consumed by the runner, not forwarded to vitest…
+    expect(parsed.timeoutMs).toBe(2400000);
+    // …while the injected project and every selected file reach vitest.
+    expect(parsed.forwarded).toEqual(['--project', 'browser', ...files]);
+    expect(parsed.expectedFiles).toEqual([]);
+    expect(parsed.expectProjectCoverage).toBe(false);
   });
 });
 

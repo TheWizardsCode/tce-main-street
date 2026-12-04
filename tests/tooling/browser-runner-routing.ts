@@ -262,3 +262,160 @@ export function evaluateBrowserRouting(
 
   return problems;
 }
+
+// ── Changed-scope runner template (MS-0MX94D6YF0090Z3A) ──────
+
+/**
+ * The placeholder a repo-declared `vitestCommandTemplate` replaces with the
+ * per-bucket `--project <project> <files>` argument string. Kept in sync with
+ * the test skill's `VITEST_ARGS_PLACEHOLDER` (`run_tests.py`).
+ */
+export const VITEST_ARGS_PLACEHOLDER = '{args}';
+
+/** The shape of `.pi/test-config.json` this guard inspects. */
+export interface ChangedScopeRoutingConfig extends BrowserRoutingConfig {
+  /** Repo-declared changed-scope runner template (MS-0MX94D6YF0090Z3A). */
+  vitestCommandTemplate?: unknown;
+}
+
+/**
+ * The inner `--timeout-ms` value in a command template, or `null` when it is
+ * absent or not a finite number.
+ *
+ * Distinct from `innerBoundMs` (which treats a non-positive value as absent)
+ * so the caller can report "absent" and "non-positive" separately.
+ */
+export function templateBoundMs(template: string): number | null {
+  const match = /--timeout-ms(?:=|\s+)(-?\d+(?:\.\d+)?)/.exec(template);
+  if (!match) return null;
+  const value = Number(match[1]);
+  return Number.isFinite(value) ? value : null;
+}
+
+/**
+ * Judge a repo-declared `vitestCommandTemplate` against the changed-scope
+ * routing contract.
+ *
+ * Returns an empty list when the template is present and well formed, or one
+ * actionable message per problem. Each reject path names a distinct fix: the
+ * seam exists so a config edit cannot silently re-introduce a plain
+ * `vitest run` command, an embedded `--project` (the selector injects it per
+ * bucket) or an inner bound that cannot fit the outer `timeoutPerCommand`.
+ */
+export function evaluateCommandTemplate(
+  template: unknown,
+  timeoutPerCommand: unknown,
+): string[] {
+  const label = '`.pi/test-config.json` `vitestCommandTemplate`';
+
+  if (typeof template !== 'string') {
+    return [
+      `${label} is missing or not a string (got ${JSON.stringify(template)}). ` +
+        `Declare a template such as \`npx tsx ${BROWSER_RUNNER_INVOCATION} ` +
+        `${VITEST_ARGS_PLACEHOLDER} --timeout-ms 2400000\` so every changed-scope ` +
+        'vitest command routes through the retry runner.',
+    ];
+  }
+  if (template.trim() === '') {
+    return [
+      `${label} is blank. Declare a template naming ${BROWSER_RUNNER_INVOCATION} ` +
+        `and carrying the \`${VITEST_ARGS_PLACEHOLDER}\` placeholder.`,
+    ];
+  }
+
+  const problems: string[] = [];
+
+  if (!template.includes(VITEST_ARGS_PLACEHOLDER)) {
+    problems.push(
+      `${label} must contain the \`${VITEST_ARGS_PLACEHOLDER}\` placeholder for the ` +
+        `selected files (got: ${template}).`,
+    );
+  }
+  if (!template.includes(BROWSER_RUNNER_INVOCATION)) {
+    problems.push(
+      `${label} must invoke the retry runner (${BROWSER_RUNNER_INVOCATION}); a plain ` +
+        `\`vitest run\` command bypasses the transient retry and the hang bound ` +
+        `(got: ${template}).`,
+    );
+  }
+  if (/--project\b/.test(template)) {
+    problems.push(
+      `${label} must not embed \`--project\`; the changed-scope selector injects ` +
+        `\`--project browser|unit\` per bucket (got: ${template}).`,
+    );
+  }
+
+  const bound = templateBoundMs(template);
+  if (bound === null) {
+    problems.push(
+      `${label} must carry a positive inner \`--timeout-ms\` hang bound so a stalled ` +
+        `run cannot hang the gate (got: ${template}).`,
+    );
+  } else if (bound <= 0) {
+    problems.push(
+      `${label} inner \`--timeout-ms\` ${bound} ms is not positive (got: ${template}).`,
+    );
+  } else {
+    const budgetSeconds =
+      typeof timeoutPerCommand === 'number' && Number.isFinite(timeoutPerCommand)
+        ? timeoutPerCommand
+        : null;
+    if (budgetSeconds === null) {
+      problems.push(
+        '`timeoutPerCommand` must be a number of seconds so the template\'s inner bound ' +
+          `can be checked (got ${JSON.stringify(timeoutPerCommand)}).`,
+      );
+    } else if (bound / 1000 >= budgetSeconds) {
+      problems.push(
+        `${label} inner bound ${bound / 1000} s is not below timeoutPerCommand ` +
+          `${budgetSeconds} s (got: ${template}).`,
+      );
+    }
+  }
+
+  return problems;
+}
+
+/**
+ * Judge the changed-scope gate's routing contract (MS-0MX9IMS13006ZNW9).
+ *
+ * Two independent gaps produced the incident's un-routed 479-file bulk command:
+ *
+ * 1. **The template seam** — without a `vitestCommandTemplate`, the selector's
+ *    file-level fallback emits a plain `vitest run <files>` command that
+ *    bypasses the retry runner. `evaluateCommandTemplate` pins the template.
+ * 2. **Engine-hub coverage** — an import-graph hub that no group's `paths`
+ *    covers makes the selector union its whole browser closure into that plain
+ *    command. Each pinned hub module must match some group's `paths`, so a hub
+ *    change runs a bounded declared group instead.
+ *
+ * *hubModules* is injected so the guard can be exercised against fixtures (and
+ * so the template rule can be tested in isolation with an empty list).
+ *
+ * Returns an empty list when the config routes every changed-scope command, or
+ * one actionable message per problem found.
+ */
+export function evaluateChangedScopeRouting(
+  config: ChangedScopeRoutingConfig,
+  hubModules: readonly string[],
+): string[] {
+  const problems = evaluateCommandTemplate(
+    config.vitestCommandTemplate,
+    config.timeoutPerCommand,
+  );
+
+  const groups = resolveGroups(config);
+  for (const module of hubModules) {
+    const covering = groups.filter((group) => matchesAnyPathSpec(module, group.paths));
+    if (covering.length === 0) {
+      problems.push(
+        `${module} is an import-graph hub that maps to a mass browser closure but matches ` +
+          "no group's `paths`, so the changed-scope gate emits an un-routed plain " +
+          '`vitest run` command. Add it to a group whose commands route through ' +
+          `${BROWSER_RUNNER_INVOCATION}.`,
+      );
+    }
+  }
+
+  return problems;
+}
