@@ -46,6 +46,11 @@ export interface MainStreetRendererContext {
   /** Re-render the HUD totals in place from the display-only running totals (MS-0MUYAESVU007X2U8). */
   syncHudTotals(): void;
   refreshChallengeTracker(): void;
+  /**
+   * Rebuild the Civic Ledger HUD panel (`MS-0MWZ7C5KG003EKSD`): one compact
+   * row per live storyline thread, hidden entirely when no thread is live.
+   */
+  refreshCivicLedger(): void;
   refreshStreetGrid(): void;
   drawStreetRoads(): void;
   drawMapSlot(node: MapSlotNode): void;

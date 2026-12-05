@@ -17,7 +17,7 @@ import { canRefreshMarket } from '../MainStreetMarket';
 import { buildMarketCardTooltipInfo, buildMarketRerollControl } from './MainStreetHudTooltips';
 import type { SpecializationSkill } from '../MainStreetStaffSkills';
 import { STAFF_SKILL_CHIP_COLORS, getSkill } from '../MainStreetStaffSkills';
-import { BOX_RADIUS, BOX_STROKE, CARD_BACK_TEMPLATE, PANEL_FILL, PANEL_FILL_ALPHA, PANEL_STROKE_ALPHA } from './MainStreetConstants';
+import { BOX_RADIUS, BOX_STROKE, CARD_BACK_TEMPLATE, PANEL_FILL, PANEL_FILL_ALPHA, PANEL_STROKE_ALPHA, QUEUE_DECK_CARD_GAP, QUEUE_DECK_COUNT_H, QUEUE_EFFECT_LINE_H, QUEUE_PANEL_PAD, QUEUE_PANEL_TITLE_H, upcomingIncidentPanelHeight } from './MainStreetConstants';
 import type { MainStreetRendererContext } from './MainStreetRendererContext';
 import { buildUpgradeOverlaySpec } from './UpgradeOverlaySpec';
 import type { UpgradeOverlaySpec } from './UpgradeOverlaySpec';
@@ -611,19 +611,19 @@ export function refreshIncidentQueue(renderer: MainStreetRendererContext): void 
     // Same panel width and left-edge as the activity log
     const panelX = logX;
     const panelW = logW;
-    const pad = 8;
-    const titleH = 22;
+    const pad = QUEUE_PANEL_PAD;
+    const titleH = QUEUE_PANEL_TITLE_H;
     const contentX = panelX + pad;
 
-    // Calculate dynamic height. The panel now shows a single face-down
-    // incident-deck card back (CG-0MSXOWLHU0099QF6) plus the remaining-deck
-    // count — incident content is never visible before its turn.
+    // Dynamic height. The panel shows a single face-down incident-deck card
+    // back (CG-0MSXOWLHU0099QF6) plus the remaining-deck count — incident
+    // content is never visible before its turn. The formula is shared with the
+    // Civic Ledger geometry so the two panels stacked in this column cannot
+    // disagree (`upcomingIncidentPanelHeight`).
     const activeEffectLines = activeEffects.length;
-    const extraH = activeEffectLines > 0 ? 16 + activeEffectLines * 16 : 0;
     const cardRenderW = s.layout.queueCardW;
     const cardRenderH = s.layout.queueCardH;
-    const cardAreaH = cardRenderH + 6 + 12; // one face-down card + deck count
-    const panelH = titleH + pad + cardAreaH + extraH + pad;
+    const panelH = upcomingIncidentPanelHeight(activeEffectLines, cardRenderH);
 
     // Panel background — same warm-dark style as activity log
     const bg = s.add.graphics();
@@ -680,14 +680,14 @@ export function refreshIncidentQueue(renderer: MainStreetRendererContext): void 
       s.incidentQueueContainer.add(deckHit);
     }
 
-    cardY += cardRenderH + 6;
+    cardY += cardRenderH + QUEUE_DECK_CARD_GAP;
 
     // Deck count below the stack
     const deckText = s.add.text(contentX, cardY, 'Deck: ' + deckRemaining, {
       fontSize: '11px', color: '#776655', fontFamily: FONT_FAMILY,
     }).setOrigin(0, 0);
     s.incidentQueueContainer.add(deckText);
-    cardY += 18;
+    cardY += QUEUE_DECK_COUNT_H + QUEUE_DECK_CARD_GAP;
 
     // Active Effects indicator
     if (activeEffectLines > 0) {
@@ -713,7 +713,7 @@ export function refreshIncidentQueue(renderer: MainStreetRendererContext): void 
           hitArea.on('pointerout', () => s.tooltipManager?.hide());
           s.incidentQueueContainer.add(hitArea);
         }
-        cardY += 16;
+        cardY += QUEUE_EFFECT_LINE_H;
       }
     }
   

@@ -509,9 +509,20 @@ export const STORYLINE_INTERVENTION_LIVE_STATUSES: readonly StorylineThreadStatu
   'beat_due',
 ];
 
+/**
+ * True when a thread is still live for the run (`open` or `beat_due`).
+ *
+ * The single liveness predicate: the Civic Ledger HUD (`MS-0MWZ7C5KG003EKSD`)
+ * and the priced-intervention gate below both read it, so a row can never be
+ * shown for a thread that accepts no intervention (or vice versa).
+ */
+export function isStorylineThreadLive(thread: StorylineThread): boolean {
+  return STORYLINE_INTERVENTION_LIVE_STATUSES.includes(thread.status);
+}
+
 /** True when a priced intervention may target the thread. */
 export function isStorylineInterventionLive(thread: StorylineThread): boolean {
-  return STORYLINE_INTERVENTION_LIVE_STATUSES.includes(thread.status);
+  return isStorylineThreadLive(thread);
 }
 
 /**

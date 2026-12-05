@@ -68,6 +68,7 @@ import {
   AI_SEAT_STRATEGIES,
 } from './MainStreetStateTypes';
 import { addLogShared } from './MainStreetStateLog';
+import { logStorylineStageChanges } from './MainStreetStorylineNarration';
 import { assignSeatColours } from './MainStreetSeatColours';
 
 // ── Seed Helpers ────────────────────────────────────────────
@@ -116,7 +117,12 @@ export function advanceWeek(state: MainStreetState): void {
   // and competitive all funnel through here), so a thread can never advance
   // twice in one week. No RNG: `state.rng` is untouched.
   if (Array.isArray(state.storylineThreads) && state.storylineThreads.length > 0) {
-    state.storylineThreads = advanceStorylineThreads(state.storylineThreads);
+    const before = state.storylineThreads;
+    state.storylineThreads = advanceStorylineThreads(before);
+    // Stage-change narration (MS-0MWZ7C5KG003EKSD AC3): exactly one activity-log
+    // line per thread whose stage changed on this tick. Shares the story-update
+    // prefix, so the escalation also lands in the storyline journal.
+    logStorylineStageChanges(state, before, state.storylineThreads);
   }
 }
 

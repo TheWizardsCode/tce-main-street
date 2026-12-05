@@ -24,7 +24,20 @@ import { filterLogEntries, shouldShowLogFilterControls } from '../MainStreetLogF
 import { resolveLogSeatColour } from '../MainStreetStateLog';
 import { BOX_STROKE, CHALLENGE_LINE_H, CHALLENGE_PAD, CHALLENGE_TITLE_H, HUD_BAR_HEIGHT_PX, LOG_COLORS, LOG_EMPTY_FILTER_MESSAGE, LOG_FILTER_ROW_H, LOG_FONT_SIZE, LOG_LINE_H, LOG_PAD, LOG_TITLE_H, PANEL_FILL, PANEL_FILL_ALPHA, PANEL_STROKE_ALPHA } from './MainStreetConstants';
 import { refreshLogFilterRow } from './MainStreetRendererStreet';
-import { HUD_ARIA_LABELS, buildActionTooltip, buildCoinsToRepTooltip, buildCoinsTooltip, buildHudScoreLine, buildRepToCoinsTooltip, buildReputationTooltip, buildScoreTooltip } from './MainStreetHudTooltips';
+import { HUD_ARIA_LABELS, buildActionTooltip, buildCivicLedgerTooltip, buildCoinsToRepTooltip, buildCoinsTooltip, buildHudScoreLine, buildRepToCoinsTooltip, buildReputationTooltip, buildScoreTooltip } from './MainStreetHudTooltips';
+import {
+  CIVIC_LEDGER_PAD,
+  CIVIC_LEDGER_ROW_H,
+  CIVIC_LEDGER_TITLE,
+  CIVIC_LEDGER_TITLE_H,
+  buildCivicLedgerRows,
+  civicLedgerPanelRect,
+  civicLedgerRowMeta,
+  type CivicLedgerZone,
+} from '../MainStreetCivicLedger';
+import { isStorylineThreadLive, STORYLINE_STAGE_CRISIS, storylinePoolTitles } from '../MainStreetStorylineThreads';
+import type { StorylineThread } from '../MainStreetStateTypes';
+import { getEventTemplates } from '../MainStreetCards';
 import type { MainStreetRendererContext } from './MainStreetRendererContext';
 import { buildUpgradeOverlaySpec } from './UpgradeOverlaySpec';
 import type { UpgradeOverlaySpec } from './UpgradeOverlaySpec';
@@ -108,6 +121,7 @@ export function refreshAll(renderer: MainStreetRendererContext): void {
     renderer.refreshPlayerHand();
     renderer.refreshActionButtons();
     renderer.refreshChallengeTracker();
+    renderer.refreshCivicLedger();
     renderer.refreshLog();
     renderer.refreshApplicant();
     s.updateSvgDebugOverlay();
@@ -125,6 +139,7 @@ export function refreshAllExceptStreet(renderer: MainStreetRendererContext): voi
     renderer.refreshPlayerHand();
     renderer.refreshActionButtons();
     renderer.refreshChallengeTracker();
+    renderer.refreshCivicLedger();
     renderer.refreshLog();
     s.updateSvgDebugOverlay();
   
@@ -499,6 +514,146 @@ export function refreshChallengeTracker(renderer: MainStreetRendererContext): vo
       s.challengeContainer.add(descText);
 
       yOff += CHALLENGE_LINE_H;
+    }
+  
+}
+
+/**
+ * Civic Ledger panel (`MS-0MWZ7C5KG003EKSD`): one compact row per **live**
+ * storyline thread showing the arc name, its stage (Warning / Crisis) and the
+ * weeks left on its fuse.
+ *
+ * Placement — the panel is bottom-anchored to the incident-queue column
+ * (`queueTop` .. `queueTop + eventsHeight`), in the free space below the
+ * dynamic-height `Upcoming` panel and above the Staff Pile. The column is the
+ * only contested-real-estate slot with room for a title plus three rows, and
+ * bottom-anchoring means no row count can ever push the panel into the Staff
+ * Pile / action row. Geometry lives in `MainStreetCivicLedger` (pure, unit
+ * tested) and the `Upcoming` height comes from the same constants the queue
+ * renderer uses, so the two panels cannot disagree.
+ *
+ * Hidden entirely when no thread is live — no empty panel, no idle chrome
+ * (the earlier always-on storyline indicator was removed for exactly this
+ * pressure, `MS-0MUYAF2AD0066XO9`).
+ *
+ * **Competitive decision (recorded):** the panel renders in single-player
+ * only. In competitive play the right-hand column already carries the
+ * per-seat scoreboard and every seat's wallet above the shared HUD strip, and
+ * threads are shared run state — a seat-scoped ledger row would need a new
+ * per-seat model the epic deliberately avoided. Competitive players still get
+ * the stage/beat narration in the shared Activity Log.
+ */
+export function refreshCivicLedger(renderer: MainStreetRendererContext): void {
+
+    const s = renderer.scene;
+    const container = s.civicLedgerContainer;
+    if (!container) return;
+
+    container.removeAll(true);
+
+    // Single-player only (see the decision note above).
+    const competitive = (s.state.players?.length ?? 0) > 1;
+    const threads: readonly StorylineThread[] = competitive
+      ? []
+      : (s.state.storylineThreads ?? []);
+    const liveThreads = threads.filter((thread) => isStorylineThreadLive(thread));
+    if (liveThreads.length === 0) {
+      container.setVisible(false);
+      return;
+    }
+
+    // Arc titles come from content (the thread record stores ids only), with
+    // the arc id as the fallback for a save whose content has since gone.
+    const titles = storylinePoolTitles(
+      getEventTemplates(),
+      liveThreads.map((thread) => thread.id),
+    );
+    const titlesById: ReadonlyMap<string, string> = new Map(
+      liveThreads.map(
+        (thread, index) => [thread.id, titles[index] ?? thread.id] as const,
+      ),
+    );
+    const rows = buildCivicLedgerRows(liveThreads, titlesById);
+    if (rows.length === 0) {
+      container.setVisible(false);
+      return;
+    }
+
+    const zone: CivicLedgerZone = {
+      queueTop: s.layout.queueTop,
+      eventsHeight: s.layout.eventsHeight,
+      logX: s.layout.logX,
+      logW: s.layout.logW,
+    };
+    const rect = civicLedgerPanelRect(zone, rows.length);
+    container.setPosition(rect.x, rect.y);
+    container.setVisible(true);
+
+    // Panel background — the shared opaque play-panel treatment.
+    const bg = s.add.graphics();
+    bg.fillStyle(PANEL_FILL, PANEL_FILL_ALPHA);
+    bg.fillRoundedRect(0, 0, rect.w, rect.h, 4);
+    bg.lineStyle(1, BOX_STROKE, PANEL_STROKE_ALPHA);
+    bg.strokeRoundedRect(0, 0, rect.w, rect.h, 4);
+    container.add(bg);
+
+    // Title bar, mirroring the Activity Log / Challenges / Upcoming panels.
+    const titleBg = s.add.graphics();
+    titleBg.fillStyle(0x332816, 0.9);
+    titleBg.fillRoundedRect(0, 0, rect.w, CIVIC_LEDGER_TITLE_H, { tl: 4, tr: 4, bl: 0, br: 0 });
+    container.add(titleBg);
+
+    const titleText = s.add.text(
+      rect.w / 2, CIVIC_LEDGER_TITLE_H / 2,
+      `${CIVIC_LEDGER_TITLE} (${rows.length})`,
+      { fontSize: '9px', fontStyle: 'bold', color: '#aa9977', fontFamily: FONT_FAMILY },
+    ).setOrigin(0.5);
+    titleText.setName('civic-ledger-title');
+    container.add(titleText);
+
+    let yOff = CIVIC_LEDGER_TITLE_H + CIVIC_LEDGER_PAD;
+    for (const row of rows) {
+      const nameText = s.add.text(CIVIC_LEDGER_PAD + 2, yOff, row.arcTitle, {
+        fontSize: '10px',
+        color: row.stage === STORYLINE_STAGE_CRISIS ? '#ff8866' : '#ddccbb',
+        fontFamily: FONT_FAMILY,
+      }).setOrigin(0, 0);
+      nameText.setName('civic-ledger-row');
+      nameText.setData('arcId', row.arcId);
+      nameText.setData('stage', row.stage);
+      nameText.setData('weeksRemaining', row.weeksRemaining);
+      container.add(nameText);
+
+      // Stage + remaining weeks, right-aligned in the row.
+      const metaText = s.add.text(rect.w - CIVIC_LEDGER_PAD - 2, yOff, civicLedgerRowMeta(row), {
+        fontSize: '10px',
+        fontStyle: 'bold',
+        color: row.stage === STORYLINE_STAGE_CRISIS ? '#ff6644' : '#ccbbaa',
+        fontFamily: FONT_FAMILY,
+      }).setOrigin(1, 0);
+      metaText.setName('civic-ledger-row-meta');
+      metaText.setData('arcId', row.arcId);
+      container.add(metaText);
+
+      // Row tooltip: the stage and what the fuse expiring does. A transparent
+      // hit area spans the row so the whole line is hoverable / tap-togglable.
+      if (!s.replayMode) {
+        const hit = s.add.rectangle(
+          rect.w / 2, yOff + CIVIC_LEDGER_ROW_H / 2, rect.w - 4, CIVIC_LEDGER_ROW_H,
+          0x000000, 0.001,
+        );
+        hit.setName('civic-ledger-row-hit');
+        hit.setData('arcId', row.arcId);
+        container.add(hit);
+        attachHudTooltipZone(
+          s,
+          hit,
+          HUD_ARIA_LABELS.civicLedgerRow,
+          () => buildCivicLedgerTooltip(row),
+        );
+      }
+
+      yOff += CIVIC_LEDGER_ROW_H;
     }
   
 }

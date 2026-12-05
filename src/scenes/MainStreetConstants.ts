@@ -61,6 +61,48 @@ export const BASE_QUEUE_CARD_W = 120;
 export const BASE_QUEUE_CARD_H = 69;
 export const BASE_QUEUE_CARD_GAP = 10;
 
+// ── Upcoming (incident queue) panel metrics ──────────────────
+//
+// Shared authority for the dynamic-height `Upcoming` panel, used by the
+// renderer AND by the Civic Ledger geometry (MS-0MWZ7C5KG003EKSD): the ledger
+// is stacked under this panel inside the same column, so the two must never
+// disagree about where the panel ends.
+
+/** Title-bar height (px) of the Upcoming panel. */
+export const QUEUE_PANEL_TITLE_H = 22;
+
+/** Inner padding (px) of the Upcoming panel. */
+export const QUEUE_PANEL_PAD = 8;
+
+/** Gap (px) between the face-down deck card and the deck count line. */
+export const QUEUE_DECK_CARD_GAP = 6;
+
+/** Height (px) of the deck-count line under the face-down deck card. */
+export const QUEUE_DECK_COUNT_H = 12;
+
+/** Height (px) of one active-effect line in the Upcoming panel. */
+export const QUEUE_EFFECT_LINE_H = 16;
+
+/** Height (px) of the active-effects section header, when any effect is shown. */
+export const QUEUE_EFFECT_HEADER_H = 16;
+
+/**
+ * Height (px) of the Upcoming panel for `activeEffectCount` active effects.
+ *
+ * Detail listed here (not inline in the renderer) so the Civic Ledger's
+ * geometry and the panel itself are derived from one formula.
+ */
+export function upcomingIncidentPanelHeight(
+  activeEffectCount: number,
+  cardH: number = BASE_QUEUE_CARD_H,
+): number {
+  const effects = Math.max(0, Math.floor(activeEffectCount));
+  const cardAreaH = cardH + QUEUE_DECK_CARD_GAP + QUEUE_DECK_COUNT_H;
+  const extraH =
+    effects > 0 ? QUEUE_EFFECT_HEADER_H + effects * QUEUE_EFFECT_LINE_H : 0;
+  return QUEUE_PANEL_TITLE_H + QUEUE_PANEL_PAD + cardAreaH + extraH + QUEUE_PANEL_PAD;
+}
+
 /**
  * Template id of the face-down incident-deck card back (CG-0MSXOWLHU0099QF6).
  * A static SVG asset (`svg/cards/card-back.svg`) fetched by the texture

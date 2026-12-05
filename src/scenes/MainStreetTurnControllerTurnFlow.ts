@@ -17,6 +17,7 @@ import { acceptLoanOffer, applyEndOfTurnDeltas, canAffordPiggybackJoinFully, dec
 import type { TurnResult } from '../MainStreetEngine';
 import { canPlayEvent } from '../MainStreetMarket';
 import { addLog, addLogShared } from '../MainStreetState';
+import { appendStorylineEpilogue } from '../MainStreetStorylineNarration';
 import { finalizeMainStreetTranscript, recordMainStreetEvent } from '../MainStreetTranscript';
 import type { TutorialActionType } from '../TutorialFlow';
 import { ensureTutorialMarketForUpcomingSteps } from '../TutorialScenario';
@@ -913,6 +914,11 @@ export function handleGameOver(tcCtx: MainStreetTurnControllerContext, result: T
     if (hasOpenBailoutOffer(s.state) && presentLoanOfferDialog(tcCtx, result)) {
       return;
     }
+    // Run-end story epilogue (MS-0MWZ7C5KG003EKSD AC4): one journal line per
+    // storyline thread the run ends with still open, so an unfinished arc reads
+    // as a story ending. Idempotent — re-presenting the game over never
+    // duplicates a row, and a run whose threads all settled writes nothing.
+    appendStorylineEpilogue(s.state);
     // Snapshot tiers before the campaign update mutates them
     const tiersBefore = s.campaign
       ? [...s.campaign.unlockedTiers]

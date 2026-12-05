@@ -54,6 +54,11 @@ import {
   storylineBeatCardFor,
   storylineThreadFor,
 } from './MainStreetStorylineThreads';
+import {
+  logStorylineStageChanges,
+  storylineArcTitle,
+  storylineResolvedLine,
+} from './MainStreetStorylineNarration';
 
 /**
  * Pushes a chain successor card onto the incident deck.
@@ -493,19 +498,29 @@ export function applyThreadIntervention(
   state.storylineThreads = threads.map((candidate) =>
     candidate.id === threadId ? updated : candidate,
   );
+  const arcTitle = storylineArcTitle(threadId);
+  // Resolution narration (MS-0MWZ7C5KG003EKSD AC3): the clean-resolution line is
+  // written BEFORE the payoff so the perk row stays the most recent journal row
+  // (the shipped payoff ordering).
+  addLogShared(
+    state,
+    outcome === 'resolved'
+      ? storylineResolvedLine(arcTitle, option.label)
+      : `Intervention: ${option.label} — the ${arcTitle} arc advances.`,
+    outcome === 'resolved' ? 'gain' : 'neutral',
+  );
   // Clean resolution payoff (MS-0MWZ7C7WH00578YD AC1): exactly one run perk,
   // granted from the following week, recorded in the journal with the arc name
   // and ending. Idempotent per arc, so a second resolution cannot stack it.
   if (outcome === 'resolved') {
     applyStorylinePayoff(state, threadId, 'perk', option.label);
   }
-  addLogShared(
-    state,
-    outcome === 'resolved'
-      ? `Intervention: ${option.label} — the ${threadId} thread is defused.`
-      : `Intervention: ${option.label} — the ${threadId} arc advances.`,
-    'neutral',
-  );
+  // Stage-change narration (MS-0MWZ7C5KG003EKSD AC3): an intervention that
+  // advances the fuse onto the crisis week writes exactly one stage line, from
+  // the same helper the weekly tick uses.
+  if (outcome === 'advanced') {
+    logStorylineStageChanges(state, [thread], [updated]);
+  }
 
   return {
     thread: updated,

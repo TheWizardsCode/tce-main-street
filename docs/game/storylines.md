@@ -336,6 +336,42 @@ the declarative `cost` affordability gate apply exactly as for a drawn choice
   `resourceBank`, `storylineThreads`, `incidentDeck` and activity log, so undo
   restores them exactly and redo re-applies the intervention.
 
+### 3.3 Civic Ledger HUD and narration (`MS-0MWZ7C5KG003EKSD`)
+
+The Ledger makes the live threads readable while they are still steerable.
+
+- **The panel.** `refreshCivicLedger` (`MainStreetRendererHud.ts`) draws one
+  compact row per **live** thread (`open` or `beat_due`) with the arc title, the
+  stage label (`Warning` / `Crisis`) and the weeks left on the fuse. With no
+  live thread the panel is not rendered at all, so an idle run is pixel-identical
+  to the pre-ledger HUD. The row model, the geometry and the tooltip copy are
+  pure (`MainStreetCivicLedger.ts`): remaining weeks come from
+  `storylineWeeksRemaining` and the stage from `storylineThreadStage`, so the HUD
+  can never disagree with the state that drives the beat.
+- **Where it sits.** HUD real estate is contested (the always-on storyline
+  indicator was removed for exactly this pressure, `MS-0MUYAF2AD0066XO9`), so the
+  panel borrows the free space at the **bottom of the incident-queue column**,
+  below the dynamic-height `Upcoming` panel and above the Staff Pile. It is
+  bottom-anchored to that zone, so it grows *upward* and no row count can push it
+  into the Staff Pile or the action row. `upcomingIncidentPanelHeight` is shared
+  with the queue renderer, so the two stacked panels cannot drift.
+- **Single-player only (decision).** Competitive play keeps the panel hidden: the
+  right column already carries the per-seat scoreboard and the shared HUD strip,
+  and threads are shared run state, so a seat-scoped ledger row would need a new
+  per-seat model the epic deliberately avoided. Competitive players still read
+  every stage change and beat in the shared Activity Log.
+- **Narration.** Thread narration lives in `MainStreetStorylineNarration.ts` and
+  always reuses the story-update prefix, so no new log channel is introduced and
+  `buildJournal` surfaces the lines as ordinary journal rows:
+  - every **stage change** writes exactly one line (`Crisis — 1 week left on the
+    fuse.`), from the week tick and from an intervention that advances the fuse;
+  - a clean resolution writes a settled-arc line, and a fuse expiry writes a
+    burned-out line naming the beat that landed;
+  - the **run-end epilogue** writes one line per thread the run ended with still
+    open (`the run ended with this arc at the Crisis stage (1 week left on the
+    fuse)`), so an unfinished arc reads as a story ending. It is idempotent, so a
+    re-presented game over never duplicates a row.
+
 ---
 
 ## 4. AI policy

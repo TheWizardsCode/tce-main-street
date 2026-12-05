@@ -383,6 +383,12 @@ export class MainStreetScene extends CardGameScene {
   // Challenge Tracker panel
   public challengeContainer!: Phaser.GameObjects.Container;
 
+  /**
+   * Civic Ledger panel (`MS-0MWZ7C5KG003EKSD`): one row per live storyline
+   * thread. Hidden entirely when no thread is live.
+   */
+  public civicLedgerContainer!: Phaser.GameObjects.Container;
+
 
   // Overlay objects
   public overlayObjects: Phaser.GameObjects.GameObject[] = [];
@@ -742,6 +748,11 @@ export class MainStreetScene extends CardGameScene {
   // ── Challenge Tracker ───────────────────────────────────
   public refreshChallengeTracker(...args: any[]): any {
     return (this.msRenderer as any).refreshChallengeTracker.apply(this.msRenderer, args);
+  }
+
+  // ── Civic Ledger (MS-0MWZ7C5KG003EKSD) ──────────────────
+  public refreshCivicLedger(...args: any[]): any {
+    return (this.msRenderer as any).refreshCivicLedger.apply(this.msRenderer, args);
   }
 
   // ── Street Grid ─────────────────────────────────────────

@@ -323,6 +323,19 @@ export function createContainers(renderer: MainStreetRendererContext): void {
       'challengeContainer',
     );
 
+    // Civic Ledger panel (MS-0MWZ7C5KG003EKSD). Screen-sized zone container so
+    // its children can use the absolute incident-queue-column coordinates the
+    // pure geometry derives; `refreshCivicLedger` repositions it on every draw
+    // and hides it entirely when no thread is live.
+    s.civicLedgerContainer = createGameZone(
+      s,
+      0,
+      0,
+      s.layout.gameW,
+      s.layout.gameH,
+      'civicLedgerContainer',
+    );
+
     // Activity Log panel (persistent, not rebuilt each refresh)
     s.logContainer = createGameZone(
       s,

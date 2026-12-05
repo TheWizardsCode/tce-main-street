@@ -201,8 +201,8 @@
     },
     "main-street-renderer-hud-layout": {
       "commands": [
-        "npx vitest run --project unit tests/main-street/staff-pile-renderer.test.ts tests/main-street/staff-pile.test.ts tests/main-street/hud-tooltips.test.ts tests/main-street/ongoing-cost-tooltips.test.ts tests/main-street/staff-skill-tooltip.test.ts tests/main-street/sold-card-tooltip.test.ts tests/main-street/card-currency-formatting.test.ts tests/main-street/staff-underlay-formatting.test.ts tests/main-street/staff-skill-buffs.test.ts tests/main-street/staff-skill-buff-wiring.test.ts tests/main-street/staff-skill-scope-gate.test.ts tests/main-street/tutorial-layout-resolution.test.ts tests/main-street/layout-adapter.test.ts tests/main-street/hud-anchor-source-contract.test.ts tests/main-street/screen-layout-mapping.test.ts",
-        "npx tsx core/scripts/vitest-run-with-retry.ts --project browser --timeout-ms 2400000 tests/main-street/staff-underlay-rendering.browser.test.ts tests/main-street/MainStreetLayoutAnchors.browser.test.ts"
+        "npx vitest run --project unit tests/main-street/staff-pile-renderer.test.ts tests/main-street/staff-pile.test.ts tests/main-street/hud-tooltips.test.ts tests/main-street/civic-ledger.test.ts tests/main-street/storyline-narration.test.ts tests/main-street/ongoing-cost-tooltips.test.ts tests/main-street/staff-skill-tooltip.test.ts tests/main-street/sold-card-tooltip.test.ts tests/main-street/card-currency-formatting.test.ts tests/main-street/staff-underlay-formatting.test.ts tests/main-street/staff-skill-buffs.test.ts tests/main-street/staff-skill-buff-wiring.test.ts tests/main-street/staff-skill-scope-gate.test.ts tests/main-street/tutorial-layout-resolution.test.ts tests/main-street/layout-adapter.test.ts tests/main-street/hud-anchor-source-contract.test.ts tests/main-street/screen-layout-mapping.test.ts",
+        "npx tsx core/scripts/vitest-run-with-retry.ts --project browser --timeout-ms 2400000 tests/main-street/staff-underlay-rendering.browser.test.ts tests/main-street/MainStreetLayoutAnchors.browser.test.ts tests/main-street/civic-ledger.browser.test.ts"
       ],
       "paths": [
         "src/scenes/MainStreetRendererStaffPile.ts",
@@ -214,7 +214,14 @@
         "src/layouts/main-street-tutorial.layout.json",
         "src/layouts/**",
         "tests/main-street/MainStreetLayoutAnchors.browser.test.ts",
-        "tests/main-street/tutorial-layout-resolution.test.ts"
+        "tests/main-street/tutorial-layout-resolution.test.ts",
+        "src/MainStreetCivicLedger.ts",
+        "src/MainStreetStorylineNarration.ts",
+        "src/scenes/MainStreetRendererHud.ts",
+        "src/scenes/MainStreetConstants.ts",
+        "tests/main-street/civic-ledger.test.ts",
+        "tests/main-street/civic-ledger.browser.test.ts",
+        "tests/main-street/storyline-narration.test.ts"
       ]
     },
     "competitive-turn-summary": {

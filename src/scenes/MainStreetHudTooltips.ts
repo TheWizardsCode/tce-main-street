@@ -44,6 +44,8 @@ import {
 } from '../MainStreetFormatting';
 import { computeEffectiveCardValues, duplicateIncomeFactor } from '../MainStreetAdjacencyScoring';
 import type { EventCard, StaffCard } from '../MainStreetCards';
+import { type CivicLedgerRow } from '../MainStreetCivicLedger';
+import { STORYLINE_STAGE_CRISIS } from '../MainStreetStorylineThreads';
 import { t, registerLocale } from '@core-engine/I18n';
 
 // ── i18n Keys ───────────────────────────────────────────────
@@ -126,6 +128,16 @@ export const HUD_TOOLTIP_I18N_KEYS = {
   incidentDeckRemaining: 'hud.tooltip.incidentDeck.remaining',
   incidentDeckRemainingOne: 'hud.tooltip.incidentDeck.remainingOne',
   incidentDeckExplanation: 'hud.tooltip.incidentDeck.explanation',
+  // Civic Ledger HUD panel (MS-0MWZ7C5KG003EKSD): stage/fuse explanation per
+  // live storyline thread row.
+  civicLedgerRowTitle: 'hud.tooltip.civicLedger.rowTitle',
+  civicLedgerStageLabel: 'hud.tooltip.civicLedger.stageLabel',
+  civicLedgerWeeksRemaining: 'hud.tooltip.civicLedger.weeksRemaining',
+  civicLedgerWeeksRemainingOne: 'hud.tooltip.civicLedger.weeksRemainingOne',
+  civicLedgerFuseExpired: 'hud.tooltip.civicLedger.fuseExpired',
+  civicLedgerWarningExplain: 'hud.tooltip.civicLedger.warningExplain',
+  civicLedgerCrisisExplain: 'hud.tooltip.civicLedger.crisisExplain',
+  civicLedgerFuseExplain: 'hud.tooltip.civicLedger.fuseExplain',
 } as const;
 
 /** ARIA label i18n keys (for screen-reader accessibility). */
@@ -136,6 +148,7 @@ export const HUD_ARIA_I18N_KEYS = {
   action: 'hud.aria.action',
   favourCoinsToRep: 'hud.aria.favour.coinsToRep',
   favourRepToCoins: 'hud.aria.favour.repToCoins',
+  civicLedgerRow: 'hud.aria.civicLedgerRow',
 } as const;
 
 // ── ARIA label lookup via i18n ──────────────────────────────
@@ -148,6 +161,7 @@ export const HUD_ARIA_LABELS = {
   get action() { return t(HUD_ARIA_I18N_KEYS.action); },
   get favourCoinsToRep() { return t(HUD_ARIA_I18N_KEYS.favourCoinsToRep); },
   get favourRepToCoins() { return t(HUD_ARIA_I18N_KEYS.favourRepToCoins); },
+  get civicLedgerRow() { return t(HUD_ARIA_I18N_KEYS.civicLedgerRow); },
 };
 
 // ── Default English strings (registered as the 'en' locale bundle) ────
@@ -227,6 +241,18 @@ export const HUD_TOOLTIP_STRINGS = {
   incidentDeckRemainingOne: 'Remaining: {count} card',
   incidentDeckExplanation:
     'Incidents stay hidden until they resolve — nothing about them is shown here.',
+  // Civic Ledger HUD panel (MS-0MWZ7C5KG003EKSD).
+  civicLedgerRowTitle: 'Civic Ledger — {arc}',
+  civicLedgerStageLabel: 'Stage: {stage}',
+  civicLedgerWeeksRemaining: '{weeks} weeks left on the fuse',
+  civicLedgerWeeksRemainingOne: '{weeks} week left on the fuse',
+  civicLedgerFuseExpired: 'The fuse has run out — this arc\u2019s beat is due this week.',
+  civicLedgerWarningExplain:
+    'Warning: the fuse is still running. Leave it alone and the arc escalates to Crisis.',
+  civicLedgerCrisisExplain:
+    'Crisis: the deadline is in reach. Steer it with an intervention, or the fuse expires.',
+  civicLedgerFuseExplain:
+    'If the fuse expires, the week\u2019s incident becomes the arc\u2019s beat: you ride it out or pay for help, reputation suffers and the arc burns out, leaving a run scar.',
 } as const;
 
 /** ARIA label default English strings. Registered as the `en` locale bundle. */
@@ -237,6 +263,8 @@ export const HUD_ARIA_STRINGS = {
   action: 'Actions remaining this week — buying/placing/hiring spends one',
   favourCoinsToRep: 'Community Favour: exchange coins for reputation (once per turn)',
   favourRepToCoins: 'Community Favour: exchange reputation for coins (once per turn)',
+  civicLedgerRow:
+    'Civic Ledger thread — hover for the arc stage, remaining fuse and what expiry does',
 } as const;
 
 // ── Register the English locale bundle ────────────────────────────────
@@ -984,6 +1012,43 @@ export function buildStaffPileMemberTooltipInfo(
 }
 
 // ── Helpers ───────────────────────────────────────────────────
+
+/**
+ * Tooltip body for one Civic Ledger row (`MS-0MWZ7C5KG003EKSD`).
+ *
+ * Explains the stage the arc is in and what the fuse expiring does, so the row
+ * is legible without the player having to learn the beat rule first. Pure and
+ * `state`-free: the row already carries everything the copy needs.
+ *
+ * @param row A row from `buildCivicLedgerRows`.
+ */
+export function buildCivicLedgerTooltip(row: CivicLedgerRow): string {
+  const lines = [
+    t(HUD_TOOLTIP_I18N_KEYS.civicLedgerRowTitle, { arc: row.arcTitle }),
+    t(HUD_TOOLTIP_I18N_KEYS.civicLedgerStageLabel, { stage: row.stageLabel }),
+  ];
+  if (row.weeksRemaining > 0) {
+    lines.push(
+      t(
+        row.weeksRemaining === 1
+          ? HUD_TOOLTIP_I18N_KEYS.civicLedgerWeeksRemainingOne
+          : HUD_TOOLTIP_I18N_KEYS.civicLedgerWeeksRemaining,
+        { weeks: row.weeksRemaining },
+      ),
+    );
+  } else {
+    lines.push(t(HUD_TOOLTIP_I18N_KEYS.civicLedgerFuseExpired));
+  }
+  lines.push(
+    t(
+      row.stage === STORYLINE_STAGE_CRISIS
+        ? HUD_TOOLTIP_I18N_KEYS.civicLedgerCrisisExplain
+        : HUD_TOOLTIP_I18N_KEYS.civicLedgerWarningExplain,
+    ),
+  );
+  lines.push(t(HUD_TOOLTIP_I18N_KEYS.civicLedgerFuseExplain));
+  return lines.join('\n');
+}
 
 /**
  * Finds the next tier that is NOT yet unlocked.

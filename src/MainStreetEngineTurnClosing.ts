@@ -46,6 +46,7 @@ import {
   applyStorylinePayoff,
 } from './MainStreetStoryline';
 import { storyUpdateLine } from './MainStreetStorylineUi';
+import { storylineArcTitle, storylineBurnoutLine } from './MainStreetStorylineNarration';
 import {
   burnedOutStorylineThread,
   nextDueBeatThread,
@@ -174,11 +175,11 @@ function resolveStorylineBeat(
   state.storylineThreads = (state.storylineThreads ?? []).map((candidate) =>
     candidate.id === thread.id ? settled : candidate,
   );
-  addLogShared(
-    state,
-    `Storyline beat: ${beat.name} — the ${thread.id} fuse has run out.`,
-    'loss',
-  );
+  // Burnout narration (MS-0MWZ7C5KG003EKSD AC3): one distinctive story-update
+  // line naming the arc and the beat that landed, so the expiry is journalled
+  // as a story ending rather than only as a resource change.
+  const arcTitle = storylineArcTitle(thread.id);
+  addLogShared(state, storylineBurnoutLine(arcTitle, beat.name), 'loss');
   // Burnout debuff (MS-0MWZ7C7WH00578YD AC2): the fuse expiry without a
   // resolution applies exactly one lasting, run-scoped scar, journalled with
   // the arc name and ending. No new loss path: the scar is felt through
