@@ -27,6 +27,14 @@ import type { DurationEventCard, EventCard, StorylineOption } from '../MainStree
 import { getBaseTypeId, getEventTemplates } from '../MainStreetCards';
 import { CARD_TIER_MAP } from '../MainStreetCardsTemplates';
 import { getStorylineOptions, registerStorylineOptions } from '../MainStreetStoryline';
+import type { StorylineResourcesDelta } from '@story-line';
+import { parseStorylineOptionsEncoding } from '@story-line';
+import {
+  STORYLINE_FUSE_LENGTH,
+  collectStorylineArcs,
+  describeRunPayoffShape,
+  storylinePayoffProfile,
+} from '../MainStreetStorylineThreads';
 import { findCycles } from './validate-storylines';
 
 // ── Manifest types ──────────────────────────────────────────
@@ -583,6 +591,7 @@ export function describeChoiceRouting(
 export function renderStorylineDetailsMarkdown(
   manifest: StorylineManifest,
   storylineId: string,
+  cards: readonly EventCard[] = getEventTemplates(),
 ): string {
   const nameById = new Map(manifest.nodes.map((node) => [node.id, node.name]));
   const nodes = manifest.nodes.filter((node) => node.storylineId === storylineId);
@@ -597,7 +606,193 @@ export function renderStorylineDetailsMarkdown(
       `| ${tableCell(`${node.name} (\`${node.id}\`)`)} | ${tableCell(node.effect)} | ${tableCell(meta)} | ${tableCell(describeEventImpact(node))} | ${tableCell(routing)} |`,
     );
   }
+  lines.push('');
+  lines.push(renderStorylineThreadMarkdown(storylineId, cards, nameById));
   return `${lines.join('\n')}\n`;
+}
+
+// ── Per-storyline thread section (MS-0MWZ7CB2O004D8CC) ──────
+
+/** Formats one declarative resource delta as readable prose (`120 coins, +5 reputation`). */
+function describeDelta(delta: StorylineResourcesDelta | undefined): string {
+  if (!delta) return '';
+  return Object.entries(delta)
+    .filter((entry): entry is [string, number] => entry[1] !== undefined)
+    .map(([key, value]) => `${value >= 0 ? '+' : ''}${value} ${key}`)
+    .join(', ');
+}
+
+/** Formats a declarative condition as prose (`reputation ≥ 120`). */
+function describeCondition(when: { field: string; op: string; value: number }): string {
+  const op =
+    when.op === '>=' ? '≥' : when.op === '<=' ? '≤' : when.op === '==' ? '=' : when.op;
+  return `${when.field} ${op} ${when.value}`;
+}
+
+/**
+ * Describes one option's outcome for the interventions table: its cost, extra
+ * effect, conditional branch and fallback successor, all read from the parsed
+ * CSV option (never invented).
+ */
+function describeInterventionOutcome(
+  option: StorylineOption,
+  nameById: ReadonlyMap<string, string>,
+): string {
+  const parts: string[] = [];
+  if (option.cost && Object.keys(option.cost).length > 0) {
+    parts.push(`pay ${describeDelta(option.cost).replace(/\+/g, '')}`);
+  }
+  if (option.extraEffect && Object.keys(option.extraEffect).length > 0) {
+    parts.push(`gain ${describeDelta(option.extraEffect)}`);
+  }
+  const fallback =
+    option.successorIds && option.successorIds.length > 0
+      ? option.successorIds.length === 1
+        ? `opens ${nameById.get(option.successorIds[0]!) ?? option.successorIds[0]} (\`${option.successorIds[0]}\`)`
+        : `randomly opens ${option.successorIds
+            .map((id) => `${nameById.get(id) ?? id} (\`${id}\`)`)
+            .join(' or ')}`
+      : option.successorId
+        ? `opens ${nameById.get(option.successorId) ?? option.successorId} (\`${option.successorId}\`)`
+        : 'ends the arc';
+  for (const rule of option.conditionalSuccessors ?? []) {
+    const outcome =
+      rule.successorId === null
+        ? 'defuses the thread'
+        : `opens ${nameById.get(rule.successorId) ?? rule.successorId} (\`${rule.successorId}\`)`;
+    parts.push(`${outcome} when ${describeCondition(rule.when)}`);
+  }
+  // The conditional branch(es) override the fallback only when they match, so
+  // the fallback outcome is always the otherwise branch.
+  const conditional = parts.length > 0 && (option.conditionalSuccessors ?? []).length > 0;
+  parts.push(conditional ? `otherwise ${fallback}` : fallback);
+  return parts.join('; ');
+}
+
+/** One stage row (opening, warning or crisis) for the thread section. */
+interface ThreadStageRow {
+  readonly label: string;
+  readonly card: EventCard;
+  /** Escalated beats carry the arc's interventions; the opening card does not. */
+  readonly isBeat: boolean;
+}
+
+/**
+ * Renders the per-storyline thread section: its stages, interventions and
+ * payoff, derived from the shipped content and the declarative payoff profile.
+ *
+ * Deterministic and content-derived: the warning/crisis beats follow the same
+ * content-order rule as `storylineBeatCardFor` (first escalated card = warning,
+ * last escalated card = crisis), and the interventions are the parsed beat
+ * `options` cells. The section is committed and drift-guarded with the rest of
+ * the per-storyline document (`storyline-graph-svg.test.ts`).
+ *
+ * @param storylineId The storyline to describe.
+ * @param cards       Content cards (defaults to the shipped templates).
+ * @param nameById    Display names for successor ids (defaults to the nodes).
+ * @returns A Markdown `### Storyline thread` section (no trailing newline).
+ */
+export function renderStorylineThreadMarkdown(
+  storylineId: string,
+  cards: readonly EventCard[] = getEventTemplates(),
+  nameById: ReadonlyMap<string, string> = new Map(
+    buildStorylineManifest(cards)
+      .nodes.filter((node) => node.storylineId === storylineId)
+      .map((node) => [node.id, node.name] as const),
+  ),
+): string {
+  const arc = collectStorylineArcs(cards).find((candidate) => candidate.id === storylineId);
+  if (!arc || arc.openingCardId === null) {
+    return `### Storyline thread\n\nThis arc has no opening card in the current content set, so it cannot be selected or opened.`;
+  }
+  const nodeById = new Map(
+    buildStorylineManifest(cards)
+      .nodes.filter((node) => node.storylineId === storylineId)
+      .map((node) => [node.id, node] as const),
+  );
+  const byBase = new Map<string, EventCard>();
+  for (const card of arc.cards) {
+    const base = getBaseTypeId(card.id);
+    if (!byBase.has(base)) byBase.set(base, card);
+  }
+  const opening = byBase.get(arc.openingCardId)!;
+  const escalated = arc.cards
+    .map((card) => byBase.get(getBaseTypeId(card.id))!)
+    .filter((card, i, all) => all.indexOf(card) === i)
+    .filter((card) => getBaseTypeId(card.id) !== arc.openingCardId);
+  const warningBeat = escalated[0] ?? null;
+  const crisisBeat = escalated.length > 1 ? escalated[escalated.length - 1]! : null;
+
+  const stages: ThreadStageRow[] = [
+    { label: 'Opening (draw-determined)', card: opening, isBeat: false },
+  ];
+  if (warningBeat) {
+    stages.push({ label: 'Warning (before the final fuse week)', card: warningBeat, isBeat: true });
+  }
+  if (crisisBeat) {
+    stages.push({ label: 'Crisis (final fuse week)', card: crisisBeat, isBeat: true });
+  }
+
+  const lines: string[] = [];
+  lines.push('### Storyline thread');
+  lines.push('');
+  lines.push(
+    'Generated from `src/card-data.csv` and the declarative payoff profile — regenerate with `npm run storylines:graph:svg`.',
+  );
+  lines.push('');
+  lines.push('#### Stages');
+  lines.push('');
+  lines.push(
+    `The fuse lasts ${STORYLINE_FUSE_LENGTH} weeks by default; the stage is \`warning\` until the final fuse week and \`crisis\` from then on.`,
+  );
+  lines.push('');
+  lines.push('| Stage | Beat card | Game-state impact |');
+  lines.push('|-------|-----------|-------------------|');
+  for (const stage of stages) {
+    const node = nodeById.get(getBaseTypeId(stage.card.id));
+    lines.push(
+      `| ${tableCell(stage.label)} | ${tableCell(`${stage.card.name} (\`${getBaseTypeId(stage.card.id)}\`)`)} | ${tableCell(node ? describeEventImpact(node) : '—')} |`,
+    );
+  }
+  lines.push('');
+  lines.push('#### Interventions');
+  lines.push('');
+  const beats = stages.filter((stage) => stage.isBeat);
+  if (beats.length === 0) {
+    lines.push('This arc has no escalated beat, so it offers no interventions.');
+  } else {
+    lines.push(
+      "A live thread can be steered during MarketPhase with the `intervene-thread` action: one action plus the chosen option's declared `cost` buys the current beat option early. Affordable options are presented; the branch is arithmetic over live `coins`/`reputation` (no draw).",
+    );
+    lines.push('');
+    lines.push('| Beat | Option | Outcome |');
+    lines.push('|------|--------|---------|');
+    beats.forEach((beat, index) => {
+      const beatLabel = index === 0 ? 'Warning' : 'Crisis';
+      let options: StorylineOption[];
+      try {
+        options = parseStorylineOptionsEncoding<unknown>(beat.card.options ?? '');
+      } catch {
+        options = [];
+      }
+      for (const option of options) {
+        lines.push(
+          `| ${beatLabel} | ${tableCell(option.label)} | ${tableCell(describeInterventionOutcome(option, nameById))} |`,
+        );
+      }
+    });
+  }
+  lines.push('');
+  lines.push('#### Payoff');
+  lines.push('');
+  const profile = storylinePayoffProfile(storylineId);
+  lines.push(
+    'A clean resolution grants one run perk; a fuse expiry applies one burnout scar. Both are declarative shapes (never a new loss path or score term) and are effective from the turn after they are granted.',
+  );
+  lines.push('');
+  lines.push(`- **Run perk (clean resolution):** ${describeRunPayoffShape(profile.perk)}.`);
+  lines.push(`- **Burnout scar (fuse expiry):** ${describeRunPayoffShape(profile.debuff)}.`);
+  return lines.join('\n');
 }
 
 // ── CLI ─────────────────────────────────────────────────────

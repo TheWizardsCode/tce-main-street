@@ -348,7 +348,11 @@ Monte Carlo harness adds to each `MonteCarloRunSummary`:
 `storylinePool` (selected arc ids), `storylineThreads` (persisted thread
 records at run end) and `runPayoffs` (perks and burnout debuffs active at run
 end). Each function returns `null` when no run summary carries the field it
-needs, matching the S1–S4 graceful-degradation pattern.
+needs, matching the S1–S4 graceful-degradation pattern. The mechanic each field
+captures is documented in
+[storylines.md §3](../game/storylines.md#3-resolution-lifecycle); the payoff
+shapes are described in
+[§3.5](../game/storylines.md#35-run-payoff-perks-and-burnout-scars-ms-0mwz7c7wh00578yd).
 
 ### Exports
 

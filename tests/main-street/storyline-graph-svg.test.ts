@@ -249,6 +249,35 @@ describe('AC11/AC12 — detail tables and generated docs are drift-guarded', () 
   });
 });
 
+describe('AC11b — the per-arc thread section is content-derived and drift-guarded', () => {
+  it('renders the arc stages, interventions and payoff from the shipped content', () => {
+    const tax = renderStorylineDetailsMarkdown(manifest(), 'storyline-tax');
+    expect(tax).toContain('### Storyline thread');
+    expect(tax).toContain('#### Stages');
+    expect(tax).toContain('| Opening (draw-determined) | Tax Audit (`evt-tax`) |');
+    expect(tax).toContain(
+      '| Warning (before the final fuse week) | Error in Tax Return (`evt-tax-error`) |',
+    );
+    expect(tax).toContain(
+      '| Crisis (final fuse week) | Inquiry Commission (`evt-tax-inquiry`) |',
+    );
+    // The intervention costs are parsed from the CSV beat options, not typed.
+    expect(tax).toContain('pay 120 coins');
+    expect(tax).toContain('pay 250 coins');
+    // The payoff comes from the declarative arc profile.
+    expect(tax).toContain('+10% street income for the rest of the run');
+    expect(tax).toContain('-10% street income for the rest of the run');
+  });
+
+  it('every committed per-arc document carries its generated thread section', () => {
+    for (const page of buildStorylinePages()) {
+      const doc = readFileSync(STORYLINE_DOC_PATH(page.slug), 'utf-8');
+      expect(doc, `${page.slug}.md missing thread section`).toContain('### Storyline thread');
+      expect(doc, `${page.slug}.md missing payoff`).toContain('#### Payoff');
+    }
+  });
+});
+
 describe('AC2/AC4 — committed assets match a re-render and the render is deterministic', () => {
   it('re-rendering reproduces every committed SVG byte-for-byte, deterministically', async () => {
     const pages = buildStorylinePages();

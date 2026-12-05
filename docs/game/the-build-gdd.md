@@ -355,6 +355,14 @@ Main Street features both **in‑run progression** and **meta‑progression** ac
 - After each run, players unlock new Business types from a larger pool, expanding the strategic palette for subsequent runs.
 - Reputation carries over as a **persistent unlock tier**; reaching certain reputation milestones unlocks special Upgrade cards.
 - A **Roguelike run structure** (one street per run) encourages repeated play to discover new combinations and improve the final score.
+- **Seeded storyline threads give each run a story.** Setup draws a small pool of
+  town arcs (`STORYLINE_POOL_SIZE` = 3, seeded from a dedicated stream), so a
+  run tells a varied handful of stories rather than a fixed script. Drawing an
+  arc's opening card opens its thread; a 3‑week fuse advances it from `warning`
+  to `crisis`, and an ignored fuse fires the arc's escalated beat as the turn's
+  incident. A clean resolution leaves a run‑long **perk** and a burnout leaves a
+  run‑long **scar** — felt through income and reputation, never a new loss path
+  or score term. Full model: [storylines.md](./storylines.md#3-resolution-lifecycle).
 
 ---
 
@@ -363,6 +371,7 @@ Main Street features both **in‑run progression** and **meta‑progression** ac
 To encourage multiple play‑throughs, Main Street incorporates:
 - **Themed Street Challenges** (e.g., *Foodie Row*, *Cultural District*) that vary each run.
 - **Event Cards with Meaningful Choices** (e.g., choose between a Festival that boosts Culture or a Market Fair that boosts Food).
+- **Seeded storyline threads.** A run selects a seeded pool of arcs; an opened arc runs on a 3‑week fuse through `warning` and `crisis` stages, its due beat takes the week's incident slot, and priced MarketPhase interventions let the player defuse it early. Endings leave a run‑scoped perk or burnout scar, so the story changes how the remaining weeks play. See [storylines.md §3](./storylines.md#3-resolution-lifecycle).
 - **Randomized Market** each turn, ensuring different acquisition opportunities.
 - **Meta‑progression Unlocks** that gradually increase the card pool and upgrade options.
 These hooks create emergent strategies while keeping the core loop short and satisfying.

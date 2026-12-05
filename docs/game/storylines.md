@@ -25,6 +25,11 @@ Key terms:
 | **Successor / chain card** | The card pushed onto the incident deck when an option is chosen. |
 | **Cycle** | A chain that returns to an earlier card. Cycles are a **first-class shape** (see §6). |
 | **Pending choice** | `state.pendingEventChoice` — the drawn choice card awaiting a decision; the end-of-turn sequence is deferred until it resolves. |
+| **Thread** | `state.storylineThreads` — the live record of an arc that has opened (`{ id, stage, openedWeek, fuseLength, weeksElapsed, status, outcome? }`). One per arc per run; terminal once resolved or burned out. |
+| **Fuse** | The number of weeks a thread stays live before its beat fires. `STORYLINE_FUSE_LENGTH` (3) by default; the stage is `warning` until the final fuse week and `crisis` from then on. |
+| **Beat** | The arc's escalated card, supplied as the turn's incident when the fuse expires. Due beats pre-empt the avert rolls and the draw without touching `state.incidentDeck`. |
+| **Intervention** | A priced, state-aware MarketPhase action (`intervene-thread`) that buys a live thread's beat option early. One action plus the option's declarative `cost`. |
+| **Perk / scar** | Run-scoped payoff records (`state.runPayoffs`): a clean resolution grants one **perk**, a fuse expiry applies one **debuff** (scar). Declarative shapes (`income-multiplier`, `reputation-per-week`, `free-intervention`) only — never a new loss path or score term. |
 
 The shipped game defines five storylines:
 
@@ -263,7 +268,37 @@ removed in `MS-0MV8KQL820077BOS`).
 option's label is the only recorded resolution token. The shape is identical
 for player and AI.
 
-### 3.1 Storyline threads: fuse and beat precedence (`MS-0MWZ7C4HQ001STL4`)
+### 3.1 Arc supply and pool selection (`MS-0MWZ7C3I7005JYQO`)
+
+A run does not tell every shipped arc; it selects a small, seeded **pool** of
+town arcs at setup and composes the incident deck from that pool.
+
+- **Derived opening card.** An arc's opening card is the card the arc is drawn
+  from; escalated beats arrive later through the runtime successor push. It is
+  derived from content, never declared per arc: the candidates are the arc's
+  non-terminal cards that no other card of the arc names as a successor; a
+  cyclic arc (`storyline-tax`) has no root, so its first non-terminal card in
+  content order opens it; an arc with no non-terminal card cannot be selected.
+- **Pool size.** `STORYLINE_POOL_SIZE` (3) arcs are selected by default (the
+  parent epic's 2–3 band, capped by the number of selectable arcs). Fewer than
+  three selectable arcs selects all of them.
+- **A dedicated stream, never the main one.** Pool selection derives its own
+  seeded stream,
+  `poolSeed = (numericSeed ^ STORYLINE_POOL_MIXER) >>> 0`, and draws only from
+  it, so selection cannot perturb the main gameplay `state.rng()` sequence
+  (seed parity is preserved; only the deck composition deliberately changes).
+  The mixer `0x85ebca6b` differs from the start-week mixer, so the streams are
+  independent.
+- **Deck composition.** Every non-storyline incident is kept; for each selected
+  arc exactly one copy of its opening card is kept; an unselected arc
+  contributes nothing and escalated beats never enter the initial deck.
+  Selection therefore decides **which** arcs a run can tell, never **when** one
+  opens — the opening week stays draw-determined by the shuffled deck.
+- **Degenerate content.** A malformed or absent `options` encoding is treated as
+  terminal (rather than thrown) during selection, so setup can never crash;
+  content errors remain the validator's to report.
+
+### 3.2 Storyline threads: fuse and beat precedence (`MS-0MWZ7C4HQ001STL4`)
 
 An arc that has opened is a **thread** (`state.storylineThreads`, one record
 per arc, persisted as plain data):
@@ -296,11 +331,11 @@ per arc, persisted as plain data):
   unchanged. A beat card without options applies its effect immediately.
 - **Burnout.** The fuse expiring closes the thread as `burned_out`; the chosen
   beat option refines its `outcome` label. Defusing a thread before the fuse
-  expires (`resolved`) is a priced intervention (see §3.2).
+  expires (`resolved`) is a priced intervention (see §3.3).
 - **Legacy saves.** The field is additive: a payload without
   `storylineThreads` loads with no live threads and the shipped behaviour.
 
-### 3.2 Priced, state-aware interventions (`MS-0MWZ7C6RJ0013M43`)
+### 3.3 Priced, state-aware interventions (`MS-0MWZ7C6RJ0013M43`)
 
 A live thread (`open` or `beat_due`) can be steered during the **MarketPhase**
 with the `intervene-thread` player action. One action plus the chosen option's
@@ -337,7 +372,7 @@ the declarative `cost` affordability gate apply exactly as for a drawn choice
   `resourceBank`, `storylineThreads`, `incidentDeck` and activity log, so undo
   restores them exactly and redo re-applies the intervention.
 
-### 3.3 Civic Ledger HUD and narration (`MS-0MWZ7C5KG003EKSD`)
+### 3.4 Civic Ledger HUD and narration (`MS-0MWZ7C5KG003EKSD`)
 
 The Ledger makes the live threads readable while they are still steerable.
 
@@ -372,6 +407,65 @@ The Ledger makes the live threads readable while they are still steerable.
     open (`the run ended with this arc at the Crisis stage (1 week left on the
     fuse)`), so an unfinished arc reads as a story ending. It is idempotent, so a
     re-presented game over never duplicates a row.
+
+### 3.5 Run payoff: perks and burnout scars (`MS-0MWZ7C7WH00578YD`)
+
+An arc's ending leaves a durable, run-scoped mark, so the story changes how the
+next weeks play rather than only what the player reads. Both payoffs are
+**declarative data** interpreted by pure helpers
+([`src/MainStreetStorylineThreads.ts`](../../src/MainStreetStorylineThreads.ts)),
+never a per-arc engine branch.
+
+- **Perk on clean resolution** — defusing the thread before the fuse expires
+  grants exactly one perk. **Scar on burnout** — the fuse expiring applies
+  exactly one lasting debuff. Records are keyed `${arcId}:${kind}`, so
+  resolving an arc twice can never stack the same payoff, and a payoff is
+  effective from the **turn after** it is granted (never retroactively).
+- **Three declarative shapes** cover all shipped content:
+  `income-multiplier` (`row: null` = the whole street, otherwise one street row;
+  `1.1` for a perk, `0.9` for a scar), `reputation-per-week` (a flat signed
+  reputation change each week tick) and `free-intervention` (a number of
+  interventions that spend no action). A new arc gets a payoff by adding an
+  entry to `STORYLINE_PAYOFF_PROFILES` (or inheriting
+  `STORYLINE_DEFAULT_PAYOFF_PROFILE`), never by adding an engine branch.
+- **Every magnitude is a named, tunable constant** —
+  `STORYLINE_PERK_INCOME_MULTIPLIER`, `STORYLINE_DEBUFF_INCOME_MULTIPLIER`,
+  `STORYLINE_PERK_REPUTATION_PER_WEEK`, `STORYLINE_DEBUFF_REPUTATION_PER_WEEK`
+  and `STORYLINE_PERK_FREE_INTERVENTION_GRANTS` — because reputation is score
+  and a debuff's severity moves the win rate directly.
+- **No new loss path and no new score term** — a payoff is felt only through
+  income and reputation (the shipped score is `coins + reputation + 10 ·
+  challenges`, with the loss surface unchanged at `coins < 0` or
+  `reputation <= 0` after turn 1).
+- **Visible and journalled.** Payoffs appear in the turn summary and the Civic
+  Ledger, and each grant writes one story-update row
+  (`Story update — <arc>: resolved. Run perk: <description>.`), so perks and
+  scars are readable in the journal exactly like choice outcomes.
+
+### 3.6 Saved state and determinism
+
+The thread mechanic is plain, additive run data: a save that predates it loads
+with no live threads and no payoffs and behaves exactly as shipped.
+
+| Saved field | Shape | Notes |
+|-------------|-------|-------|
+| `storylinePool` | `string[]` | The run's selected arc ids, in draw order. A save without it re-derives the pool from the saved `numericSeed` via the dedicated pool stream. |
+| `storylineThreads` | `StorylineThread[]` | `{ id, stage, openedWeek, fuseLength, weeksElapsed, status, outcome? }`. Absent in a legacy save → `[]`. |
+| `runPayoffs` | `RunPayoffRecord[]` | `{ id, arcId, arcTitle, kind, shape, appliedWeek, appliedTurn, effectiveFromTurn, usesRemaining? }`. Only written when non-empty; absent in a legacy save → no active payoff. |
+| `pendingEventChoice` | `{ event, chosenOption, resolved }` | Unresolved choice; unchanged by the thread mechanic (see §3). |
+
+**Determinism rules.** Every part of the thread mechanic is RNG-free or draws
+from a dedicated stream, so seeded replays and Monte Carlo runs stay
+byte-identical:
+
+- pool selection draws only from the derived pool stream (§3.1), never
+  `state.rng()`;
+- opening a thread records the draw and consumes no RNG;
+- the fuse tick is arithmetic (`weeksElapsed + 1`), and a due beat takes the
+  incident slot without a draw or a deck read;
+- interventions resolve by first-match arithmetic over live `coins` /
+  `reputation`, never a candidate draw;
+- payoffs are applied from persisted records, not re-drawn.
 
 ---
 

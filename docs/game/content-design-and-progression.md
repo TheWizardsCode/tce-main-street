@@ -90,6 +90,16 @@ The shipped storylines are:
 
 Authoring and validation: `npm run storylines:author` (safe add/link), `npm run validate:storylines` (static validator), `npm run storylines:graph` (graph/manifest export), `npm run storylines:graph:svg` (render the graph to a portable SVG).
 
+**Threads are how arcs reach the street.** Setup draws a seeded pool of arcs
+(`STORYLINE_POOL_SIZE` = 3) and composes the incident deck from their opening
+cards. Drawing an opening card opens a **thread** with a 3‑week fuse; the stage
+moves from `warning` to `crisis`, an expired fuse fires the arc's escalated beat
+as that week's incident, and a live thread can be defused early with a priced
+MarketPhase intervention. A clean resolution leaves a run‑long **perk** and a
+burnout leaves a run‑long **scar**. The full thread model — supply, fuse, beats,
+interventions, payoff, determinism and save format — is in
+[storylines.md §3](./storylines.md#3-resolution-lifecycle).
+
 ### 1.2b Community Space Cards
 
 Community-space cards are placed on the street grid like businesses but generate **reputation per turn** instead of income (some carry a small ongoing coin cost). They appear in the Development market row alongside businesses. *(Group B, CG-0MSQJ210I00491ZZ, grew this family from 2 to 8 cards.)*

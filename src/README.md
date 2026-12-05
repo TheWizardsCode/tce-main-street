@@ -346,6 +346,11 @@ Tests: `tests/main-street/hand-panel.browser.test.ts`,
 > `storylineId`, `storylineTitle`) is documented in full — model, lifecycle,
 > AI policy, tooling and an authoring walkthrough — in
 > [docs/game/storylines.md](../docs/game/storylines.md).
+> The shipped arcs also run as **storyline threads**: a seeded arc pool
+> (`storylinePool`), a fuse that advances into `warning`/`crisis` stages, due
+> beats that take the incident slot (`storylineThreads`), priced MarketPhase
+> interventions, and run perks/burnout scars (`runPayoffs`) — see
+> [storylines.md §3](../docs/game/storylines.md#3-resolution-lifecycle).
 > Tooling: `npm run validate:storylines` (static validator),
 > `npm run storylines:graph` (graph/manifest export),
 > `npm run storylines:graph:svg` (render the graph to SVG),
@@ -434,7 +439,7 @@ The first row is the header. Columns common to all card families:
 | `reputationDelta` | number | Reputation change when the event resolves |
 | `effect` | string | Human-readable effect description |
 | `options` | string | The **only** choice encoding: `label|cardA,cardB;label2|cardC` (`;`/`|`/`,` separators). A blank cell is a non-choice card; `label|` is a terminal option. Every CSV-authored option applies the event effect (`effectPolicy: 'apply'`, Q4=B); one seeded `state.rng()` draw picks the successor uniformly at resolution time. Choice-ness is derived from a non-empty list (the manifest's `isChoice` flag). Full grammar: [storylines.md §2](../docs/game/storylines.md#the-options-csv-column-arbitrary-multi-outcome-encoding). |
-| `storylineId` | string | Storyline grouping key (e.g. `storyline-tax`). Descriptive metadata. |
+| `storylineId` | string | Storyline grouping key (e.g. `storyline-tax`). Descriptive metadata; also keys a run's thread record, its payoff profile and the arc pool. |
 | `storylineTitle` | string | Storyline display name (e.g. `Tax Troubles`). |
 
 Duration events (e.g. Flu Outbreak) also use:

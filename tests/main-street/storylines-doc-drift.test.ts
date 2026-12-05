@@ -33,6 +33,11 @@ import * as path from 'node:path';
 
 import { getEventTemplates, resetTemplatesToDefault } from '../../src/MainStreetCards';
 import { compileStorylineFromEvent, getStorylineOptions } from '../../src/MainStreetStoryline';
+import {
+  collectStorylineArcs,
+  describeRunPayoffShape,
+  storylinePayoffProfile,
+} from '../../src/MainStreetStorylineThreads';
 
 const PROJECT_ROOT = path.resolve(__dirname, '../..');
 const DOC_PATH = path.join(PROJECT_ROOT, 'docs/game/storylines.md');
@@ -41,6 +46,16 @@ const CONTENT_DOC_PATH = path.join(PROJECT_ROOT, 'docs/game/content-design-and-p
 const CSV_PATH = path.join(PROJECT_ROOT, 'src/card-data.csv');
 const SCHEMA_PATH = path.join(PROJECT_ROOT, 'schemas/main-street-storyline.schema.json');
 const MANIFEST_PATH = path.join(PROJECT_ROOT, 'docs/dev/assets/storyline-manifest.json');
+const STORYLINES_DIR = path.join(PROJECT_ROOT, 'docs/game/storylines');
+
+/** The five shipped arcs and their per-arc document slugs. */
+const SHIPPED_ARCS = [
+  { slug: 'tax', id: 'storyline-tax' },
+  { slug: 'health', id: 'storyline-health' },
+  { slug: 'economy', id: 'storyline-economy' },
+  { slug: 'labor', id: 'storyline-labor' },
+  { slug: 'restaurant', id: 'storyline-restaurant' },
+] as const;
 
 function read(file: string): string {
   return fs.readFileSync(file, 'utf-8');
@@ -466,5 +481,75 @@ describe('AC7 — drift guard fails on drift', () => {
     const compiled = compileStorylineFromEvent(byId.get('evt-tax')!);
     const reject = compiled.compiledOptions.find((o) => o.label === 'Reject')?.successorIds ?? [];
     expect(reject).not.toEqual(tax.rejectNext);
+  });
+});
+
+describe('AC8 — the thread model is documented end to end', () => {
+  it('documents arc supply, fuse, beats, interventions, payoff, determinism and save fields', () => {
+    const doc = DOC();
+    for (const heading of [
+      '### 3.1 Arc supply and pool selection',
+      '### 3.2 Storyline threads: fuse and beat precedence',
+      '### 3.3 Priced, state-aware interventions',
+      '### 3.4 Civic Ledger HUD and narration',
+      '### 3.5 Run payoff: perks and burnout scars',
+      '### 3.6 Saved state and determinism',
+    ]) {
+      expect(doc, `missing thread section ${heading}`).toContain(heading);
+    }
+    // The durable mechanic identifiers: the pool constant and stream, the fuse,
+    // the persisted save fields and the three payoff shapes.
+    for (const token of [
+      'STORYLINE_POOL_SIZE',
+      'STORYLINE_POOL_MIXER',
+      'STORYLINE_FUSE_LENGTH',
+      'storylinePool',
+      'storylineThreads',
+      'runPayoffs',
+      'warning',
+      'crisis',
+      'income-multiplier',
+      'reputation-per-week',
+      'free-intervention',
+    ]) {
+      expect(doc, `thread doc missing \`${token}\``).toContain(token);
+    }
+    // The payoff rules the producer fixed: no new loss path, no new score term.
+    expect(doc).toMatch(/No new loss path and no new score term/i);
+    expect(doc).toMatch(/never a new loss path or\s+score term/i);
+  });
+
+  it('each per-arc page documents its stages, interventions and payoff from the shipped CSV', () => {
+    const cards = getEventTemplates();
+    const arcs = collectStorylineArcs(cards);
+    for (const { slug, id } of SHIPPED_ARCS) {
+      const arc = arcs.find((candidate) => candidate.id === id);
+      expect(arc, `no shipped arc ${id}`).toBeDefined();
+      expect(arc!.openingCardId, `${id} has no opening card`).not.toBeNull();
+      const doc = read(path.join(STORYLINES_DIR, `${slug}.md`));
+      expect(doc, `${slug}.md missing thread section`).toContain('### Storyline thread');
+      expect(doc, `${slug}.md missing stages`).toContain('#### Stages');
+      expect(doc, `${slug}.md missing interventions`).toContain('#### Interventions');
+      expect(doc, `${slug}.md missing payoff`).toContain('#### Payoff');
+      // Every card of the arc (opening + escalated beats) is documented.
+      for (const card of arc!.cards) {
+        expect(doc, `${slug}.md missing arc card \`${card.id}\``).toContain(`\`${card.id}\``);
+      }
+      // The declarative payoff profile is reproduced verbatim, so the page can
+      // never describe a payoff the engine does not grant.
+      const profile = storylinePayoffProfile(id);
+      expect(doc, `${slug}.md perk drift`).toContain(describeRunPayoffShape(profile.perk));
+      expect(doc, `${slug}.md scar drift`).toContain(describeRunPayoffShape(profile.debuff));
+    }
+  });
+
+  it('reproduces the beat intervention costs from the CSV (row-for-row)', () => {
+    // The tax warning beat's priced Accept branch costs 120 coins; the crisis
+    // beat's Reject branch costs 250 coins (src/card-data.csv).
+    const taxDoc = read(path.join(STORYLINES_DIR, 'tax.md'));
+    expect(taxDoc).toContain('pay 120 coins');
+    expect(taxDoc).toContain('pay 250 coins');
+    // The state-conditional branch is documented as a reputation threshold.
+    expect(taxDoc).toContain('reputation ≥ 120');
   });
 });
