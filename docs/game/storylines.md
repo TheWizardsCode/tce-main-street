@@ -135,6 +135,25 @@ Q4=B): the incident's own effect applies whichever option the player picks.
 `registerStorylineOptions` seam. Choice-ness is **derived** from a non-empty
 option list, so an `options`-authored row always intercepts resolution.
 
+#### Declarative cost, extra effect and conditional branches
+
+An option may also declare, in its own `options` segment, a price, a bonus and
+an ordered list of state-conditional targets. These are plain data (no
+callbacks) and are carried into the manifest, the Mermaid/SVG diagrams and the
+per-storyline detail tables:
+
+| Attribute | Compiles to | Manifest field |
+|-----------|-------------|----------------|
+| `#cost=coins:120` | a required payment, checked for affordability and paid at resolution | `cost` (`{ coins: 120 }` or `null`) |
+| `#extra=reputation:+5` | a resource gain applied after the cost, independently of `effectPolicy` | `extraEffect` (`{ reputation: 5 }` or `null`) |
+| `#when=reputation>=120>` (repeatable) | an ordered successor rule; the first matching rule wins and consumes no draw | `conditionalSuccessors` (`[{ when, successorId }]`, empty when none) |
+
+The generated manifest carries all three on every option (`null` / `[]` when
+the option declares none); `renderMermaid` annotates each edge with its
+`pay …` / `gain …` / `when … → …` summary, and the same annotation appears in
+the detail table's **Choice routing** cell. A `#when` rule with an empty
+successor (`…>`) ends the chain. See [the `options` CSV column](#the-options-csv-column-arbitrary-multi-outcome-encoding) above for the full encoding.
+
 ```ts
 // `options` cell: "Negotiate|evt-nat-a,evt-nat-b;Walk away|;Escalate|evt-nat-c"
 compileStorylineFromEvent(card).compiledOptions;

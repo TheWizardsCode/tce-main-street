@@ -85,6 +85,31 @@ export interface StorylineGraphNode {
   readonly multiplier: number | null;
 }
 
+/**
+ * One declarative threshold condition on a resource, as exported in the
+ * manifest. Pure data (field / operator / value) so it round-trips through
+ * JSON without executable callbacks.
+ */
+export interface StorylineGraphCondition {
+  /** Declared resource the condition tests. */
+  readonly field: string;
+  /** Comparison applied between the current resource and `value`. */
+  readonly op: '>=' | '<=' | '>' | '<' | '==';
+  /** Numeric threshold the current resource is compared against. */
+  readonly value: number;
+}
+
+/**
+ * One ordered declarative successor rule, as exported in the manifest.
+ * `successorId: null` ends the chain when the rule matches.
+ */
+export interface StorylineGraphConditionalSuccessor {
+  /** Condition evaluated against the current resources at resolution time. */
+  readonly when: StorylineGraphCondition;
+  /** Successor card id pushed when the rule matches; `null` ends the chain. */
+  readonly successorId: string | null;
+}
+
 export interface StorylineGraphOption {
   /** Option label, e.g. "Negotiate". */
   readonly label: string;
@@ -96,6 +121,21 @@ export interface StorylineGraphOption {
   readonly successorIds: readonly string[];
   /** Whether the event's own effect applies. */
   readonly effectPolicy: 'apply' | 'skip';
+  /**
+   * Declared affordability cost, keyed by resource (keys sorted for
+   * determinism), or `null` when the option declares none.
+   */
+  readonly cost: Readonly<Record<string, number>> | null;
+  /**
+   * Declared resource gain applied on resolution, keyed by resource (keys
+   * sorted for determinism), or `null` when the option declares none.
+   */
+  readonly extraEffect: Readonly<Record<string, number>> | null;
+  /**
+   * Ordered declarative successor rules (first match wins at resolution time;
+   * they consume no RNG draw). Empty when the option declares none.
+   */
+  readonly conditionalSuccessors: readonly StorylineGraphConditionalSuccessor[];
 }
 
 export interface StorylineGraphEdge {
@@ -164,6 +204,36 @@ function cardTier(baseId: string): number | null {
 }
 
 /**
+ * Normalises a sparse declarative resource delta into a key-sorted record.
+ *
+ * Keys are sorted so the manifest is deterministic regardless of the order the
+ * CSV cell happened to name them, and a delta with no entries becomes `null`
+ * (an authored-but-empty attribute is the same as none).
+ */
+function manifestResourceDelta(
+  delta: StorylineResourcesDelta | undefined,
+): Record<string, number> | null {
+  if (!delta) return null;
+  const keys = Object.keys(delta)
+    .filter((key) => delta[key] !== undefined)
+    .sort(byString);
+  if (keys.length === 0) return null;
+  const out: Record<string, number> = {};
+  for (const key of keys) out[key] = delta[key] as number;
+  return out;
+}
+
+/** Copies an option's ordered conditional-successor rules into manifest form. */
+function manifestConditionalRules(
+  option: StorylineOption,
+): StorylineGraphConditionalSuccessor[] {
+  return (option.conditionalSuccessors ?? []).map((rule) => ({
+    when: { field: rule.when.field, op: rule.when.op, value: rule.when.value },
+    successorId: rule.successorId,
+  }));
+}
+
+/**
  * Builds the storyline manifest from a list of event cards.
  *
  * @param cards Event templates (shipped CSV or a fixture).
@@ -214,6 +284,9 @@ export function buildStorylineManifest(
         label: option.label,
         successorIds: candidateTargets(option),
         effectPolicy: option.effectPolicy,
+        cost: manifestResourceDelta(option.cost),
+        extraEffect: manifestResourceDelta(option.extraEffect),
+        conditionalSuccessors: manifestConditionalRules(option),
       })),
       coinDelta: card.coinDelta,
       reputationDelta: card.reputationDelta,
@@ -314,6 +387,60 @@ function mermaidId(base: string): string {
   return base.replace(/[^A-Za-z0-9_]/g, '_');
 }
 
+/** Formats a key-sorted resource delta as readable prose (`+5 reputation, 120 coins`). */
+function describeDeltaValue(delta: Readonly<Record<string, number>>): string {
+  return Object.entries(delta)
+    .map(([key, value]) => `${value >= 0 ? '+' : ''}${value} ${key}`)
+    .join(', ');
+}
+
+/** Formats one declarative condition as prose (`reputation ≥ 120`). */
+function describeManifestCondition(when: StorylineGraphCondition): string {
+  const op =
+    when.op === '>=' ? '≥' : when.op === '<=' ? '≤' : when.op === '==' ? '=' : when.op;
+  return `${when.field} ${op} ${when.value}`;
+}
+
+/**
+ * Describes an option's declared cost, extra effect and conditional branches
+ * as one concise annotation (`pay 120 coins · gain +5 reputation · when
+ * reputation ≥ 120 → chain ends`), or `''` when it declares none.
+ *
+ * @param option   The option from a manifest node.
+ * @param nameById Display names for conditional-branch targets.
+ * @returns The annotation, or `''`.
+ */
+export function describeOptionBranch(
+  option: StorylineGraphOption,
+  nameById: ReadonlyMap<string, string>,
+): string {
+  const parts: string[] = [];
+  if (option.cost) {
+    parts.push(`pay ${describeDeltaValue(option.cost).replace(/\+/g, '')}`);
+  }
+  if (option.extraEffect) {
+    parts.push(`gain ${describeDeltaValue(option.extraEffect)}`);
+  }
+  for (const rule of option.conditionalSuccessors) {
+    const target =
+      rule.successorId === null
+        ? 'chain ends'
+        : (nameById.get(rule.successorId) ?? rule.successorId);
+    parts.push(`when ${describeManifestCondition(rule.when)} → ${target}`);
+  }
+  return parts.join(' · ');
+}
+
+/**
+ * Escapes the characters that break a Mermaid edge-label grammar.
+ *
+ * Only the generated annotation is escaped: the hand-authored option label is
+ * carried verbatim (it never contains a comparison operator).
+ */
+function mermaidAnnotation(annotation: string): string {
+  return annotation.replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
 /**
  * Renders the storyline graph as a Mermaid flowchart.
  *
@@ -341,6 +468,13 @@ export function renderMermaid(manifest: StorylineManifest): string {
   lines.push('');
 
   // Edges
+  const nameById = new Map(manifest.nodes.map((node) => [node.id, node.name]));
+  const optionByNodeAndLabel = new Map<string, StorylineGraphOption>();
+  for (const node of manifest.nodes) {
+    for (const option of node.options) {
+      optionByNodeAndLabel.set(`${node.id}\u0000${option.label}`, option);
+    }
+  }
   for (const edge of manifest.edges) {
     // Random-branch edges (multiple candidates of the same option) render as
     // dotted arrows so the viewer sees they are draw-time random choices;
@@ -348,14 +482,22 @@ export function renderMermaid(manifest: StorylineManifest): string {
     // thickened arrow and take precedence for visibility.
     const arrow = edge.cycle ? '==>' : edge.random ? '-.->' : '-->';
     const from = mermaidId(edge.from);
+    // Surface the option's declarative cost / extra effect / conditional
+    // branch next to its label so priced and state-gated paths are visible
+    // in the diagram, not only in the CSV cell.
+    const option = optionByNodeAndLabel.get(`${edge.from}\u0000${edge.label}`);
+    const annotation = option ? describeOptionBranch(option, nameById) : '';
+    const label = annotation
+      ? `${edge.label} · ${mermaidAnnotation(annotation)}`
+      : edge.label;
     if (edge.to) {
       const to = mermaidId(edge.to);
-      lines.push(`  ${from} ${arrow}|${edge.label}| ${to}`);
+      lines.push(`  ${from} ${arrow}|${label}| ${to}`);
     } else {
       // Terminal option — render an explicit end node so the shape is visible.
       const endId = `${from}_${edge.label.replace(/[^A-Za-z0-9_]/g, '_')}_end`;
       lines.push(`  ${endId}(["end"])`);
-      lines.push(`  ${from} ${arrow}|${edge.label}| ${endId}`);
+      lines.push(`  ${from} ${arrow}|${label}| ${endId}`);
     }
   }
 
@@ -556,8 +698,9 @@ export function describeEventImpact(node: StorylineGraphNode): string {
 }
 
 /**
- * Describes how an event routes through its options (apply vs skip and the
- * successor), or that it resolves immediately when it has no choice.
+ * Describes how an event routes through its options (apply vs skip, the
+ * successor, and any declarative cost / extra effect / conditional branch),
+ * or that it resolves immediately when it has no choice.
  *
  * @param node     The event node.
  * @param edges    All manifest edges (filtered to this node's outgoing edges).
@@ -575,7 +718,10 @@ export function describeChoiceRouting(
     .map((edge) => {
       const action = edge.effectPolicy === 'apply' ? 'effect applies' : 'effect skipped';
       const target = edge.to ? (nameById.get(edge.to) ?? edge.to) : 'chain ends';
-      return `${edge.label}: ${action} → ${target}`;
+      const option = node.options.find((candidate) => candidate.label === edge.label);
+      const annotation = option ? describeOptionBranch(option, nameById) : '';
+      const detail = annotation ? ` (${annotation})` : '';
+      return `${edge.label}${detail}: ${action} → ${target}`;
     })
     .join(' · ');
 }
@@ -623,10 +769,8 @@ function describeDelta(delta: StorylineResourcesDelta | undefined): string {
 }
 
 /** Formats a declarative condition as prose (`reputation ≥ 120`). */
-function describeCondition(when: { field: string; op: string; value: number }): string {
-  const op =
-    when.op === '>=' ? '≥' : when.op === '<=' ? '≤' : when.op === '==' ? '=' : when.op;
-  return `${when.field} ${op} ${when.value}`;
+function describeCondition(when: StorylineGraphCondition): string {
+  return describeManifestCondition(when);
 }
 
 /**

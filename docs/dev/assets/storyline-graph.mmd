@@ -77,32 +77,32 @@ flowchart TD
   evt_wellness_fair("Wellness Fair<br/>evt-wellness-fair<br/>+200 coins per Health business and +150 reputation.<br/>+200 coins · +150 rep · target: Health")
 
   evt_citywalkout_Accept_end(["end"])
-  evt_citywalkout -->|Accept| evt_citywalkout_Accept_end
-  evt_citywalkout ==>|Reject| evt_strike_service
+  evt_citywalkout -->|Accept · pay 350 coins · gain +10 reputation| evt_citywalkout_Accept_end
+  evt_citywalkout ==>|Reject · when reputation ≥ 120 → chain ends| evt_strike_service
   evt_credit_crunch_Accept_end(["end"])
-  evt_credit_crunch -->|Accept| evt_credit_crunch_Accept_end
-  evt_credit_crunch ==>|Reject| evt_recession
+  evt_credit_crunch -->|Accept · pay 300 coins · gain +10 reputation| evt_credit_crunch_Accept_end
+  evt_credit_crunch ==>|Reject · when reputation ≥ 120 → chain ends| evt_recession
   evt_depression_Accept_end(["end"])
-  evt_depression -->|Accept| evt_depression_Accept_end
-  evt_depression ==>|Reject| evt_credit_crunch
+  evt_depression -->|Accept · pay 150 coins · gain +10 reputation| evt_depression_Accept_end
+  evt_depression ==>|Reject · when reputation ≥ 120 → chain ends| evt_credit_crunch
   evt_farm_table_Accept_end(["end"])
-  evt_farm_table -->|Accept| evt_farm_table_Accept_end
-  evt_farm_table ==>|Reject| evt_food_scandal
+  evt_farm_table -->|Accept · pay 120 coins · gain +10 reputation| evt_farm_table_Accept_end
+  evt_farm_table ==>|Reject · when reputation ≥ 120 → chain ends| evt_food_scandal
   evt_flu_outbreak_Accept_end(["end"])
   evt_flu_outbreak -->|Accept| evt_flu_outbreak_Accept_end
   evt_flu_outbreak ==>|Reject| evt_pandemic
   evt_food_scandal_Accept_end(["end"])
-  evt_food_scandal -->|Accept| evt_food_scandal_Accept_end
-  evt_food_scandal ==>|Reject| evt_popular_menu
+  evt_food_scandal -->|Accept · pay 200 coins · gain +10 reputation| evt_food_scandal_Accept_end
+  evt_food_scandal ==>|Reject · when reputation ≥ 120 → chain ends| evt_popular_menu
   evt_general_strike_Accept_end(["end"])
-  evt_general_strike -->|Accept| evt_general_strike_Accept_end
-  evt_general_strike ==>|Reject| evt_citywalkout
+  evt_general_strike -->|Accept · pay 180 coins · gain +10 reputation| evt_general_strike_Accept_end
+  evt_general_strike ==>|Reject · when reputation ≥ 120 → chain ends| evt_citywalkout
   evt_hospital_overflow_Accept_end(["end"])
-  evt_hospital_overflow -->|Accept| evt_hospital_overflow_Accept_end
-  evt_hospital_overflow ==>|Reject| evt_flu_outbreak
+  evt_hospital_overflow -->|Accept · pay 250 coins · gain +10 reputation| evt_hospital_overflow_Accept_end
+  evt_hospital_overflow ==>|Reject · when reputation ≥ 120 → chain ends| evt_flu_outbreak
   evt_pandemic_Accept_end(["end"])
-  evt_pandemic -->|Accept| evt_pandemic_Accept_end
-  evt_pandemic ==>|Reject| evt_hospital_overflow
+  evt_pandemic -->|Accept · pay 150 coins · gain +10 reputation| evt_pandemic_Accept_end
+  evt_pandemic ==>|Reject · when reputation ≥ 120 → chain ends| evt_hospital_overflow
   evt_popular_menu_Accept_end(["end"])
   evt_popular_menu -->|Accept| evt_popular_menu_Accept_end
   evt_popular_menu ==>|Reject| evt_farm_table
@@ -117,11 +117,11 @@ flowchart TD
   evt_tax -->|Accept| evt_tax_Accept_end
   evt_tax ==>|Reject| evt_tax_inquiry
   evt_tax_error_Accept_end(["end"])
-  evt_tax_error -->|Accept| evt_tax_error_Accept_end
-  evt_tax_error ==>|Reject| evt_tax
-  evt_tax_inquiry ==>|Accept| evt_tax_error
+  evt_tax_error -->|Accept · pay 120 coins · gain +5 reputation| evt_tax_error_Accept_end
+  evt_tax_error ==>|Reject · when reputation ≥ 120 → chain ends| evt_tax
+  evt_tax_inquiry ==>|Accept · when coins ≥ 800 → chain ends| evt_tax_error
   evt_tax_inquiry_Reject_end(["end"])
-  evt_tax_inquiry -->|Reject| evt_tax_inquiry_Reject_end
+  evt_tax_inquiry -->|Reject · pay 250 coins · gain +10 reputation| evt_tax_inquiry_Reject_end
 
   %% Intentional cycle(s):
   %% evt-citywalkout -> evt-general-strike -> evt-strike-service -> evt-citywalkout

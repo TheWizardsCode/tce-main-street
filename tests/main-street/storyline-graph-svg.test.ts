@@ -231,6 +231,10 @@ describe('AC11/AC12 — detail tables and generated docs are drift-guarded', () 
     expect(table).toContain('−45% of banked coins (nominal −300 coins)');
     // F6 (Q4=B): migrated CSV options always apply the event effect.
     expect(table).toContain('Reject: effect applies → Inquiry Commission');
+    // Declarative cost/branch data is annotated in the routing cell.
+    expect(table).toContain(
+      'Reject (when reputation ≥ 120 → chain ends): effect applies → Tax Audit',
+    );
   });
 
   it('the committed storyline documents match the regenerated documents', () => {

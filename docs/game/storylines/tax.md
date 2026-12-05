@@ -9,8 +9,8 @@
 | Event | Description | Trigger / tier / cost | Game-state impact | Choice routing |
 |-------|-------------|-----------------------|-------------------|----------------|
 | Tax Audit (`evt-tax`) | Lose 45% of your banked coins. | Incident · tier 1 · cost 0 | −45% of banked coins (nominal −300 coins) | Accept: effect applies → chain ends · Reject: effect applies → Inquiry Commission |
-| Error in Tax Return (`evt-tax-error`) | Lose 200 coins to paperwork errors. | Incident · tier 1 · cost 0 | −200 coins | Accept: effect applies → chain ends · Reject: effect applies → Tax Audit |
-| Inquiry Commission (`evt-tax-inquiry`) | Lose 600 coins and 100 reputation to the inquiry. | Incident · tier 2 · cost 0 | −600 coins; −100 reputation | Accept: effect applies → Error in Tax Return · Reject: effect applies → chain ends |
+| Error in Tax Return (`evt-tax-error`) | Lose 200 coins to paperwork errors. | Incident · tier 1 · cost 0 | −200 coins | Accept (pay 120 coins · gain +5 reputation): effect applies → chain ends · Reject (when reputation ≥ 120 → chain ends): effect applies → Tax Audit |
+| Inquiry Commission (`evt-tax-inquiry`) | Lose 600 coins and 100 reputation to the inquiry. | Incident · tier 2 · cost 0 | −600 coins; −100 reputation | Accept (when coins ≥ 800 → chain ends): effect applies → Error in Tax Return · Reject (pay 250 coins · gain +10 reputation): effect applies → chain ends |
 
 ### Storyline thread
 

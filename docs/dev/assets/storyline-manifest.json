@@ -167,14 +167,33 @@
         {
           "label": "Accept",
           "successorIds": [],
-          "effectPolicy": "apply"
+          "effectPolicy": "apply",
+          "cost": {
+            "coins": 350
+          },
+          "extraEffect": {
+            "reputation": 10
+          },
+          "conditionalSuccessors": []
         },
         {
           "label": "Reject",
           "successorIds": [
             "evt-strike-service"
           ],
-          "effectPolicy": "apply"
+          "effectPolicy": "apply",
+          "cost": null,
+          "extraEffect": null,
+          "conditionalSuccessors": [
+            {
+              "when": {
+                "field": "reputation",
+                "op": ">=",
+                "value": 120
+              },
+              "successorId": null
+            }
+          ]
         }
       ],
       "coinDelta": -700,
@@ -264,14 +283,33 @@
         {
           "label": "Accept",
           "successorIds": [],
-          "effectPolicy": "apply"
+          "effectPolicy": "apply",
+          "cost": {
+            "coins": 300
+          },
+          "extraEffect": {
+            "reputation": 10
+          },
+          "conditionalSuccessors": []
         },
         {
           "label": "Reject",
           "successorIds": [
             "evt-recession"
           ],
-          "effectPolicy": "apply"
+          "effectPolicy": "apply",
+          "cost": null,
+          "extraEffect": null,
+          "conditionalSuccessors": [
+            {
+              "when": {
+                "field": "reputation",
+                "op": ">=",
+                "value": 120
+              },
+              "successorId": null
+            }
+          ]
         }
       ],
       "coinDelta": -400,
@@ -319,14 +357,33 @@
         {
           "label": "Accept",
           "successorIds": [],
-          "effectPolicy": "apply"
+          "effectPolicy": "apply",
+          "cost": {
+            "coins": 150
+          },
+          "extraEffect": {
+            "reputation": 10
+          },
+          "conditionalSuccessors": []
         },
         {
           "label": "Reject",
           "successorIds": [
             "evt-credit-crunch"
           ],
-          "effectPolicy": "apply"
+          "effectPolicy": "apply",
+          "cost": null,
+          "extraEffect": null,
+          "conditionalSuccessors": [
+            {
+              "when": {
+                "field": "reputation",
+                "op": ">=",
+                "value": 120
+              },
+              "successorId": null
+            }
+          ]
         }
       ],
       "coinDelta": 0,
@@ -374,14 +431,33 @@
         {
           "label": "Accept",
           "successorIds": [],
-          "effectPolicy": "apply"
+          "effectPolicy": "apply",
+          "cost": {
+            "coins": 120
+          },
+          "extraEffect": {
+            "reputation": 10
+          },
+          "conditionalSuccessors": []
         },
         {
           "label": "Reject",
           "successorIds": [
             "evt-food-scandal"
           ],
-          "effectPolicy": "apply"
+          "effectPolicy": "apply",
+          "cost": null,
+          "extraEffect": null,
+          "conditionalSuccessors": [
+            {
+              "when": {
+                "field": "reputation",
+                "op": ">=",
+                "value": 120
+              },
+              "successorId": null
+            }
+          ]
         }
       ],
       "coinDelta": 400,
@@ -471,14 +547,20 @@
         {
           "label": "Accept",
           "successorIds": [],
-          "effectPolicy": "apply"
+          "effectPolicy": "apply",
+          "cost": null,
+          "extraEffect": null,
+          "conditionalSuccessors": []
         },
         {
           "label": "Reject",
           "successorIds": [
             "evt-pandemic"
           ],
-          "effectPolicy": "apply"
+          "effectPolicy": "apply",
+          "cost": null,
+          "extraEffect": null,
+          "conditionalSuccessors": []
         }
       ],
       "coinDelta": 0,
@@ -526,14 +608,33 @@
         {
           "label": "Accept",
           "successorIds": [],
-          "effectPolicy": "apply"
+          "effectPolicy": "apply",
+          "cost": {
+            "coins": 200
+          },
+          "extraEffect": {
+            "reputation": 10
+          },
+          "conditionalSuccessors": []
         },
         {
           "label": "Reject",
           "successorIds": [
             "evt-popular-menu"
           ],
-          "effectPolicy": "apply"
+          "effectPolicy": "apply",
+          "cost": null,
+          "extraEffect": null,
+          "conditionalSuccessors": [
+            {
+              "when": {
+                "field": "reputation",
+                "op": ">=",
+                "value": 120
+              },
+              "successorId": null
+            }
+          ]
         }
       ],
       "coinDelta": -400,
@@ -581,14 +682,33 @@
         {
           "label": "Accept",
           "successorIds": [],
-          "effectPolicy": "apply"
+          "effectPolicy": "apply",
+          "cost": {
+            "coins": 180
+          },
+          "extraEffect": {
+            "reputation": 10
+          },
+          "conditionalSuccessors": []
         },
         {
           "label": "Reject",
           "successorIds": [
             "evt-citywalkout"
           ],
-          "effectPolicy": "apply"
+          "effectPolicy": "apply",
+          "cost": null,
+          "extraEffect": null,
+          "conditionalSuccessors": [
+            {
+              "when": {
+                "field": "reputation",
+                "op": ">=",
+                "value": 120
+              },
+              "successorId": null
+            }
+          ]
         }
       ],
       "coinDelta": -500,
@@ -804,14 +924,33 @@
         {
           "label": "Accept",
           "successorIds": [],
-          "effectPolicy": "apply"
+          "effectPolicy": "apply",
+          "cost": {
+            "coins": 250
+          },
+          "extraEffect": {
+            "reputation": 10
+          },
+          "conditionalSuccessors": []
         },
         {
           "label": "Reject",
           "successorIds": [
             "evt-flu-outbreak"
           ],
-          "effectPolicy": "apply"
+          "effectPolicy": "apply",
+          "cost": null,
+          "extraEffect": null,
+          "conditionalSuccessors": [
+            {
+              "when": {
+                "field": "reputation",
+                "op": ">=",
+                "value": 120
+              },
+              "successorId": null
+            }
+          ]
         }
       ],
       "coinDelta": -350,
@@ -1006,14 +1145,33 @@
         {
           "label": "Accept",
           "successorIds": [],
-          "effectPolicy": "apply"
+          "effectPolicy": "apply",
+          "cost": {
+            "coins": 150
+          },
+          "extraEffect": {
+            "reputation": 10
+          },
+          "conditionalSuccessors": []
         },
         {
           "label": "Reject",
           "successorIds": [
             "evt-hospital-overflow"
           ],
-          "effectPolicy": "apply"
+          "effectPolicy": "apply",
+          "cost": null,
+          "extraEffect": null,
+          "conditionalSuccessors": [
+            {
+              "when": {
+                "field": "reputation",
+                "op": ">=",
+                "value": 120
+              },
+              "successorId": null
+            }
+          ]
         }
       ],
       "coinDelta": 0,
@@ -1103,14 +1261,20 @@
         {
           "label": "Accept",
           "successorIds": [],
-          "effectPolicy": "apply"
+          "effectPolicy": "apply",
+          "cost": null,
+          "extraEffect": null,
+          "conditionalSuccessors": []
         },
         {
           "label": "Reject",
           "successorIds": [
             "evt-farm-table"
           ],
-          "effectPolicy": "apply"
+          "effectPolicy": "apply",
+          "cost": null,
+          "extraEffect": null,
+          "conditionalSuccessors": []
         }
       ],
       "coinDelta": 300,
@@ -1221,7 +1385,10 @@
         {
           "label": "Accept",
           "successorIds": [],
-          "effectPolicy": "apply"
+          "effectPolicy": "apply",
+          "cost": null,
+          "extraEffect": null,
+          "conditionalSuccessors": []
         },
         {
           "label": "Reject",
@@ -1229,7 +1396,10 @@
             "evt-depression",
             "evt-general-strike"
           ],
-          "effectPolicy": "apply"
+          "effectPolicy": "apply",
+          "cost": null,
+          "extraEffect": null,
+          "conditionalSuccessors": []
         }
       ],
       "coinDelta": 0,
@@ -1466,14 +1636,20 @@
         {
           "label": "Accept",
           "successorIds": [],
-          "effectPolicy": "apply"
+          "effectPolicy": "apply",
+          "cost": null,
+          "extraEffect": null,
+          "conditionalSuccessors": []
         },
         {
           "label": "Reject",
           "successorIds": [
             "evt-general-strike"
           ],
-          "effectPolicy": "apply"
+          "effectPolicy": "apply",
+          "cost": null,
+          "extraEffect": null,
+          "conditionalSuccessors": []
         }
       ],
       "coinDelta": -200,
@@ -1542,14 +1718,20 @@
         {
           "label": "Accept",
           "successorIds": [],
-          "effectPolicy": "apply"
+          "effectPolicy": "apply",
+          "cost": null,
+          "extraEffect": null,
+          "conditionalSuccessors": []
         },
         {
           "label": "Reject",
           "successorIds": [
             "evt-tax-inquiry"
           ],
-          "effectPolicy": "apply"
+          "effectPolicy": "apply",
+          "cost": null,
+          "extraEffect": null,
+          "conditionalSuccessors": []
         }
       ],
       "coinDelta": -300,
@@ -1576,14 +1758,33 @@
         {
           "label": "Accept",
           "successorIds": [],
-          "effectPolicy": "apply"
+          "effectPolicy": "apply",
+          "cost": {
+            "coins": 120
+          },
+          "extraEffect": {
+            "reputation": 5
+          },
+          "conditionalSuccessors": []
         },
         {
           "label": "Reject",
           "successorIds": [
             "evt-tax"
           ],
-          "effectPolicy": "apply"
+          "effectPolicy": "apply",
+          "cost": null,
+          "extraEffect": null,
+          "conditionalSuccessors": [
+            {
+              "when": {
+                "field": "reputation",
+                "op": ">=",
+                "value": 120
+              },
+              "successorId": null
+            }
+          ]
         }
       ],
       "coinDelta": -200,
@@ -1612,12 +1813,31 @@
           "successorIds": [
             "evt-tax-error"
           ],
-          "effectPolicy": "apply"
+          "effectPolicy": "apply",
+          "cost": null,
+          "extraEffect": null,
+          "conditionalSuccessors": [
+            {
+              "when": {
+                "field": "coins",
+                "op": ">=",
+                "value": 800
+              },
+              "successorId": null
+            }
+          ]
         },
         {
           "label": "Reject",
           "successorIds": [],
-          "effectPolicy": "apply"
+          "effectPolicy": "apply",
+          "cost": {
+            "coins": 250
+          },
+          "extraEffect": {
+            "reputation": 10
+          },
+          "conditionalSuccessors": []
         }
       ],
       "coinDelta": -600,

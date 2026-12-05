@@ -24,6 +24,7 @@ import Ajv from 'ajv';
 import {
   buildStorylineManifest,
   renderMermaid,
+  renderStorylineDetailsMarkdown,
   serializeManifest,
   parseGraphArgs,
   type StorylineManifest,
@@ -173,9 +174,30 @@ describe('F5 — arbitrary option/successor-set graph export', () => {
     const node = multiManifest().nodes.find((n) => n.id === 'evt-talk')!;
     expect(node.optionCount).toBe(3);
     expect(node.options).toEqual([
-      { label: 'Negotiate', successorIds: ['evt-yes', 'evt-settle'], effectPolicy: 'apply' },
-      { label: 'Walk away', successorIds: [], effectPolicy: 'apply' },
-      { label: 'Escalate', successorIds: ['evt-bad'], effectPolicy: 'apply' },
+      {
+        label: 'Negotiate',
+        successorIds: ['evt-yes', 'evt-settle'],
+        effectPolicy: 'apply',
+        cost: null,
+        extraEffect: null,
+        conditionalSuccessors: [],
+      },
+      {
+        label: 'Walk away',
+        successorIds: [],
+        effectPolicy: 'apply',
+        cost: null,
+        extraEffect: null,
+        conditionalSuccessors: [],
+      },
+      {
+        label: 'Escalate',
+        successorIds: ['evt-bad'],
+        effectPolicy: 'apply',
+        cost: null,
+        extraEffect: null,
+        conditionalSuccessors: [],
+      },
     ]);
   });
 
@@ -217,6 +239,94 @@ describe('F5 — arbitrary option/successor-set graph export', () => {
     const edges = manifest.edges.filter((e) => e.from === 'evt-talk');
     expect(edges).toHaveLength(1);
     expect(edges[0].to).toBeNull();
+  });
+});
+
+// ── Declarative option attributes (MS-0MX9ZA71U003OWJZ) ─────
+
+describe('declarative option cost, extraEffect and conditionalSuccessors are exported', () => {
+  it('carries the shipped cost, extra effect and ordered conditional rule', () => {
+    const node = buildStorylineManifest(getEventTemplates()).nodes.find((n) => n.id === 'evt-tax-error')!;
+    const accept = node.options.find((o) => o.label === 'Accept')!;
+    expect(accept.cost).toEqual({ coins: 120 });
+    expect(accept.extraEffect).toEqual({ reputation: 5 });
+    expect(accept.conditionalSuccessors).toEqual([]);
+
+    const reject = node.options.find((o) => o.label === 'Reject')!;
+    expect(reject.cost).toBeNull();
+    expect(reject.extraEffect).toBeNull();
+    expect(reject.conditionalSuccessors).toEqual([
+      { when: { field: 'reputation', op: '>=', value: 120 }, successorId: null },
+    ]);
+  });
+
+  it('keeps cost/extraEffect keys sorted for deterministic output', () => {
+    const columns = [
+      'family', 'id', 'name', 'cost', 'trigger', 'effect', 'target', 'coinDelta',
+      'reputationDelta', 'options', 'storylineId', 'storylineTitle',
+    ];
+    const quote = (value: string): string =>
+      /[",\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
+    const cells: Record<string, string> = {
+      family: 'event',
+      id: 'evt-buy',
+      name: 'Buy',
+      cost: '0',
+      trigger: 'Incident',
+      effect: 'Test',
+      target: 'All',
+      coinDelta: '0',
+      reputationDelta: '0',
+      options: 'Pay|#cost=reputation:5,coins:10#extra=reputation:+2,coins:3',
+      storylineId: 'storyline-x',
+      storylineTitle: 'X',
+    };
+    const csv = [
+      columns.join(','),
+      columns.map((column) => quote(cells[column] ?? '')).join(','),
+    ].join('\n');
+    loadTemplatesFromCsv(csv);
+    const option = buildStorylineManifest(getEventTemplates()).nodes[0]!.options[0]!;
+    expect(Object.keys(option.cost!)).toEqual(['coins', 'reputation']);
+    expect(Object.keys(option.extraEffect!)).toEqual(['coins', 'reputation']);
+  });
+
+  it('an option without declarative attributes exports nulls and an empty rule list', () => {
+    const node = buildStorylineManifest(getEventTemplates()).nodes.find((n) => n.id === 'evt-tax')!;
+    for (const option of node.options) {
+      expect(option.cost).toBeNull();
+      expect(option.extraEffect).toBeNull();
+      expect(option.conditionalSuccessors).toEqual([]);
+    }
+  });
+
+  it('annotates priced and state-conditional branches in the mermaid render', () => {
+    const mermaid = renderMermaid(buildStorylineManifest(getEventTemplates()));
+    expect(mermaid).toContain('evt_tax_error -->|Accept · pay 120 coins · gain +5 reputation|');
+    expect(mermaid).toMatch(
+      /evt_tax_error ==>\|Reject · when reputation ≥ 120 → chain ends\| evt_tax/,
+    );
+    // An unconditional, unpriced option is left unannotated.
+    expect(mermaid).toMatch(/evt_tax -->\|Accept\|/);
+  });
+
+  it('annotates the per-event choice-routing detail cell', () => {
+    const table = renderStorylineDetailsMarkdown(
+      buildStorylineManifest(getEventTemplates()),
+      'storyline-tax',
+    );
+    expect(table).toContain('Accept (pay 120 coins · gain +5 reputation): effect applies → chain ends');
+    expect(table).toContain('Reject (when reputation ≥ 120 → chain ends): effect applies → Tax Audit');
+  });
+
+  it('the committed manifest carries the declarative attributes and validates against the schema', () => {
+    const schema = JSON.parse(fs.readFileSync(SCHEMA_PATH, 'utf-8'));
+    const ajv = new Ajv({ allErrors: true, strict: false });
+    const validate = ajv.compile(schema);
+    const committed = JSON.parse(fs.readFileSync(JSON_ARTEFACT, 'utf-8'));
+    expect(validate(committed), JSON.stringify(validate.errors, null, 2)).toBe(true);
+    const node = (committed as StorylineManifest).nodes.find((n) => n.id === 'evt-tax-error')!;
+    expect(node.options.find((o) => o.label === 'Accept')!.cost).toEqual({ coins: 120 });
   });
 });
 
@@ -266,8 +376,12 @@ describe('AC4 — every shipped arc loop is a marked cycle edge', () => {
     const mermaid = renderMermaid(buildStorylineManifest(getEventTemplates()));
     // Cycle edges use `==>`.
     expect(mermaid).toMatch(/evt_tax ==>\|Reject\| evt_tax_inquiry/);
-    expect(mermaid).toMatch(/evt_tax_inquiry ==>\|Accept\| evt_tax_error/);
-    expect(mermaid).toMatch(/evt_tax_error ==>\|Reject\| evt_tax/);
+    expect(mermaid).toMatch(
+      /evt_tax_inquiry ==>\|Accept · when coins ≥ 800 → chain ends\| evt_tax_error/,
+    );
+    expect(mermaid).toMatch(
+      /evt_tax_error ==>\|Reject · when reputation ≥ 120 → chain ends\| evt_tax/,
+    );
     // Non-cycle edges remain `-->` (the cross-arc fan-out is a plain link).
     expect(mermaid).toMatch(/evt_recession -\.->\|Reject\| evt_general_strike/);
   });
