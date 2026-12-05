@@ -762,6 +762,24 @@ copies carry hand-picked literals that no signature can validate, so forcing a
 big-bang migration would red-line the unit suite. Shrinking the ledger file by
 file is the intended path.
 
+### Confirmation windows must be frame-driven, not wall-clock
+
+A "stable" reading that only re-samples on a timer is load-sensitive for the
+same reason a wall-clock poll is: the timer keeps firing while
+`requestAnimationFrame` starves, so three identical wall-clock samples can
+confirm a value the deferred rebuild is about to replace. The click-select drag
+suite (`tests/main-street/hand-drag-post-refresh.browser.test.ts`) hit this on a
+host at ~1× oversubscription (load average 10-17 on 16 cores): its hand-container
+stability check slept 250 ms between samples, returned a container the SVG
+prewarm then destroyed, and the drag engaged on a destroyed object while the
+file was green in isolation (MS-0MXADA5FI0079PO8). It now pumps one frame before
+each sample and routes every wait through `./helpers/browserWait`, with the
+post-drop waits deriving their budget from `DRAG_TRANSFER_DURATION_MAX_MS`.
+
+So when a helper confirms stability, pump the loop between samples; when it
+waits for an outcome, derive the budget and pump (see
+[above](#the-browser-local-helper-derive-then-follow-frames-ms-0mx3k45n7003mw7o)).
+
 
 ## Proving browser-wait reliability: the soak profiles
 

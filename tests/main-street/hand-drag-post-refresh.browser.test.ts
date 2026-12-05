@@ -26,6 +26,18 @@
  * state it mutates (`state.hand`, `state.streetGrid`, action/coin budget,
  * `renderer.dragDropRegistered`) — never source greps.
  *
+ * ## Load tolerance (MS-0MXADA5FI0079PO8)
+ *
+ * Every wait below routes through `./helpers/browserWait`: the budget is
+ * derived from the production cap the wait races
+ * (`DRAG_TRANSFER_DURATION_MAX_MS` for hand and street transfers) and the poll
+ * steps the Phaser loop, because this suite was observed red on a CPU-loaded
+ * host (load average ~10-17 on 16 cores) while green in isolation — a
+ * wall-clock poll outruns starved frames. `waitForHandStable` confirms
+ * stability across *pumped frames* for the same reason: a wall-clock-only
+ * "stable" reading can hand back a container the deferred rebuild is about to
+ * destroy.
+ *
  * @module tests/main-street/hand-drag-post-refresh.browser
  */
 
@@ -35,7 +47,9 @@ import Phaser from 'phaser';
 import { waitForScene } from '@core-tests/helpers/waitForScene';
 import { destroyPhaserGame } from '@core-tests/helpers/phaserCanvasPool';
 import { dismissBootModals } from './helpers/bootModals';
+import { pumpFrames, waitForCondition } from './helpers/browserWait';
 import { TUTORIAL_STATE_STORAGE_KEY } from '../../src/TutorialState';
+import { DRAG_TRANSFER_DURATION_MAX_MS } from '../../src/scenes/MainStreetConstants';
 import {
   getBusinessTemplates,
   getUpgradeTemplates,
@@ -110,21 +124,6 @@ function stepGame(scene: Scene, deltaMs = 16): void {
   } catch { /* game loop already torn down */ }
 }
 
-async function waitForCondition(
-  predicate: () => boolean,
-  label: string,
-  timeoutMs = 10_000,
-  scene?: Scene,
-): Promise<void> {
-  const start = Date.now();
-  while (Date.now() - start < timeoutMs) {
-    if (predicate()) return;
-    if (scene) stepGame(scene);
-    await wait(0);
-  }
-  throw new Error(`Timed out waiting for ${label}`);
-}
-
 function getScene(game: Phaser.Game): Scene {
   return game.scene.getScene('MainStreetScene') as Scene;
 }
@@ -158,18 +157,25 @@ function findHandCardContainer(scene: Scene, cardId: string): any | undefined {
 
 /**
  * Wait for the hand container to stabilise (SVG prewarm can rebuild it).
+ *
+ * Stability is confirmed across *pumped frames*, not wall-clock sleeps: a
+ * CPU-starved host starves `requestAnimationFrame` while `setTimeout` keeps
+ * advancing, so a wall-clock-only "stable" reading can hand back a container
+ * that the deferred rebuild then destroys mid-gesture (MS-0MXADA5FI0079PO8).
  */
 async function waitForHandStable(scene: Scene, cardId: string): Promise<any> {
   try {
     await Promise.race([scene.cardSvgLoadPromise, wait(5000)]);
   } catch { /* ignore */ }
-  await wait(250);
 
   let previous: any;
   let stablePolls = 0;
   const deadline = Date.now() + 30_000;
   while (Date.now() < deadline) {
-    await wait(250);
+    // Pump a real frame before sampling: the container identity only settles
+    // once the deferred rebuild has actually run.
+    await pumpFrames(scene.game, 1);
+    await wait(50);
     const now = findHandCardContainer(scene, cardId);
     if (now && now === previous) {
       stablePolls += 1;
@@ -179,7 +185,9 @@ async function waitForHandStable(scene: Scene, cardId: string): Promise<any> {
     }
     previous = now;
   }
-  throw new Error('Timed out waiting for the hand container to stabilise');
+  throw new Error(
+    `Timed out waiting for the hand container ${cardId} to stabilise after 30000ms`,
+  );
 }
 
 /**
@@ -239,8 +247,10 @@ async function beginDrag(
     // click-selected card's selection off and masking the very veto the
     // regression tests must observe.
     dispatchMouse('mouseup', originX + 60, originY + 20);
-    stepGame(scene);
-    await wait(2);
+    // Pump a frame between attempts so a starved host still processes the
+    // queued pointer events instead of only waiting longer for them.
+    await pumpFrames(scene.game, 1);
+    await wait(0);
   }
 }
 
@@ -443,9 +453,10 @@ describe('Main Street hand drag after a refresh cycle (browser)', () => {
     scene.onHandBusinessCardClick(0);
     await waitForCondition(
       () => scene.uiPhase === 'placing-from-hand' && scene.pendingHandIndex === 0,
-      'hand card click-selected (placing-from-hand)',
-      10_000,
-      scene,
+      {
+        label: 'hand card click-selected (placing-from-hand)',
+        pump: () => stepGame(scene),
+      },
     );
 
     // The click handler refreshed the hand; re-resolve the fresh container.
@@ -458,9 +469,11 @@ describe('Main Street hand drag after a refresh cycle (browser)', () => {
 
     await waitForCondition(
       () => scene.state.streetGrid[0]?.id === card.id,
-      'business placed after click-select then drag',
-      5_000,
-      scene,
+      {
+        label: 'business placed after click-select then drag',
+        capMs: DRAG_TRANSFER_DURATION_MAX_MS,
+        pump: () => stepGame(scene),
+      },
     );
 
     // Held business: listed cost + one action, through the undoable click flow.
@@ -484,9 +497,10 @@ describe('Main Street hand drag after a refresh cycle (browser)', () => {
     scene.onHandBusinessCardClick(0);
     await waitForCondition(
       () => scene.uiPhase === 'placing-from-hand' && scene.pendingHandIndex === 0,
-      'hand community-space click-selected (placing-from-hand)',
-      10_000,
-      scene,
+      {
+        label: 'hand community-space click-selected (placing-from-hand)',
+        pump: () => stepGame(scene),
+      },
     );
     const container = await waitForHandStable(scene, card.id);
 
@@ -498,9 +512,11 @@ describe('Main Street hand drag after a refresh cycle (browser)', () => {
 
     await waitForCondition(
       () => scene.state.streetGrid[0]?.id === card.id,
-      'community-space placed after click-select then drag',
-      5_000,
-      scene,
+      {
+        label: 'community-space placed after click-select then drag',
+        capMs: DRAG_TRANSFER_DURATION_MAX_MS,
+        pump: () => stepGame(scene),
+      },
     );
     expect(scene.state.actionsRemaining).toBe(0);
     expect(scene.state.resourceBank.coins).toBe(2000 - card.cost);
@@ -525,9 +541,10 @@ describe('Main Street hand drag after a refresh cycle (browser)', () => {
     scene.onHandUpgradeCardClick(0);
     await waitForCondition(
       () => scene.uiPhase === 'placing-from-hand' && scene.pendingHandIndex === 0,
-      'hand upgrade click-selected (placing-from-hand)',
-      10_000,
-      scene,
+      {
+        label: 'hand upgrade click-selected (placing-from-hand)',
+        pump: () => stepGame(scene),
+      },
     );
     const container = await waitForHandStable(scene, upgrade.id);
 
@@ -539,9 +556,11 @@ describe('Main Street hand drag after a refresh cycle (browser)', () => {
 
     await waitForCondition(
       () => scene.state.streetGrid[0]?.level === 1,
-      'upgrade applied after click-select then drag',
-      5_000,
-      scene,
+      {
+        label: 'upgrade applied after click-select then drag',
+        capMs: DRAG_TRANSFER_DURATION_MAX_MS,
+        pump: () => stepGame(scene),
+      },
     );
 
     // Held upgrade: one action + upgrade cost, through the undoable from-hand apply.
@@ -571,9 +590,11 @@ describe('Main Street hand drag after a refresh cycle (browser)', () => {
 
     await waitForCondition(
       () => scene.state.streetGrid[0]?.id === card.id,
-      'business placed after the partial refresh sequence',
-      10_000,
-      scene,
+      {
+        label: 'business placed after the partial refresh sequence',
+        capMs: DRAG_TRANSFER_DURATION_MAX_MS,
+        pump: () => stepGame(scene),
+      },
     );
     expect(scene.state.actionsRemaining).toBe(0);
     expect(scene.state.resourceBank.coins).toBe(2000 - card.cost);
@@ -602,9 +623,11 @@ describe('Main Street hand drag after a refresh cycle (browser)', () => {
     scene.onBusinessCardClick(marketCard);
     await waitForCondition(
       () => (scene.state.hand ?? []).some((c: any) => c.id === marketCard.id),
-      'market card moved to hand by the buy action',
-      10_000,
-      scene,
+      {
+        label: 'market card moved to hand by the buy action',
+        capMs: DRAG_TRANSFER_DURATION_MAX_MS,
+        pump: () => stepGame(scene),
+      },
     );
 
     // The landed card is draggable directly (no click-select needed).
@@ -617,9 +640,11 @@ describe('Main Street hand drag after a refresh cycle (browser)', () => {
 
     await waitForCondition(
       () => scene.state.streetGrid[0]?.id === marketCard.id,
-      'hand-landed card placed after drag',
-      10_000,
-      scene,
+      {
+        label: 'hand-landed card placed after drag',
+        capMs: DRAG_TRANSFER_DURATION_MAX_MS,
+        pump: () => stepGame(scene),
+      },
     );
     // Buy consumed 1 action; the same-week placement is free at the +50%
     // premium (the exact click-path rule).
@@ -643,9 +668,10 @@ describe('Main Street hand drag after a refresh cycle (browser)', () => {
     pureClick(scene, container);
     await waitForCondition(
       () => scene.uiPhase === 'placing-from-hand' && scene.pendingHandIndex === 0,
-      'upgrade click reached onHandUpgradeCardClick',
-      10_000,
-      scene,
+      {
+        label: 'upgrade click reached onHandUpgradeCardClick',
+        pump: () => stepGame(scene),
+      },
     );
 
     // Toggle the selection back off (Cancel parity), then a business click
@@ -654,18 +680,20 @@ describe('Main Street hand drag after a refresh cycle (browser)', () => {
     pureClick(scene, container);
     await waitForCondition(
       () => scene.uiPhase === 'market' && scene.pendingHandIndex === null,
-      'upgrade re-click cancelled the selection',
-      10_000,
-      scene,
+      {
+        label: 'upgrade re-click cancelled the selection',
+        pump: () => stepGame(scene),
+      },
     );
 
     container = await waitForHandStable(scene, business.id);
     pureClick(scene, container);
     await waitForCondition(
       () => scene.uiPhase === 'placing-from-hand' && scene.pendingHandIndex === 1,
-      'business click reached onHandBusinessCardClick',
-      10_000,
-      scene,
+      {
+        label: 'business click reached onHandBusinessCardClick',
+        pump: () => stepGame(scene),
+      },
     );
     expect(scene.state.hand.some((c: any) => c.id === business.id)).toBe(true);
   }, 60_000);
@@ -708,9 +736,10 @@ describe('Main Street hand drag after a refresh cycle (browser)', () => {
     scene.refreshActionButtons();
     await waitForCondition(
       () => scene.uiPhase === 'event-selected' && scene.pendingHandIndex === 0,
-      'event click selected the held event',
-      10_000,
-      scene,
+      {
+        label: 'event click selected the held event',
+        pump: () => stepGame(scene),
+      },
     );
     expect(findActionButton(scene, (t) => t === 'Play')).not.toBeNull();
     expect(findActionButton(scene, (t) => t.startsWith('Discard'))).not.toBeNull();
@@ -727,18 +756,20 @@ describe('Main Street hand drag after a refresh cycle (browser)', () => {
     pureClick(scene, container);
     await waitForCondition(
       () => scene.uiPhase === 'placing-from-hand' && scene.pendingHandIndex === 0,
-      'click reached onHandBusinessCardClick',
-      10_000,
-      scene,
+      {
+        label: 'click reached onHandBusinessCardClick',
+        pump: () => stepGame(scene),
+      },
     );
     // …and deselect (click again). The drag must engage afterwards.
     container = await waitForHandStable(scene, card.id);
     pureClick(scene, container);
     await waitForCondition(
       () => scene.uiPhase === 'market' && scene.pendingHandIndex === null,
-      'second click cancelled the selection',
-      10_000,
-      scene,
+      {
+        label: 'second click cancelled the selection',
+        pump: () => stepGame(scene),
+      },
     );
 
     container = await waitForHandStable(scene, card.id);
@@ -750,9 +781,11 @@ describe('Main Street hand drag after a refresh cycle (browser)', () => {
 
     await waitForCondition(
       () => scene.state.streetGrid[0]?.id === card.id,
-      'business placed after deselect-then-drag',
-      10_000,
-      scene,
+      {
+        label: 'business placed after deselect-then-drag',
+        capMs: DRAG_TRANSFER_DURATION_MAX_MS,
+        pump: () => stepGame(scene),
+      },
     );
     expect(scene.state.actionsRemaining).toBe(0);
     expect(scene.undoManager.canUndo()).toBe(true);

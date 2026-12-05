@@ -638,7 +638,6 @@ describe('browser-test wait-budget migration ratchet', () => {
   'tests/main-street/expanded-viewport.browser.test.ts',
   'tests/main-street/game-over-stats-column.browser.test.ts',
   'tests/main-street/game-over.browser.test.ts',
-  'tests/main-street/hand-drag-post-refresh.browser.test.ts',
   'tests/main-street/hand-panel.browser.test.ts',
   'tests/main-street/hint-removal.browser.test.ts',
   'tests/main-street/incident-reveal.browser.test.ts',
