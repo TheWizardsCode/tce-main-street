@@ -75,7 +75,10 @@ test-results/
 # Temporary runtime artifacts used by tests and local runs - do not commit
 tmp/
 data/
-results/
+# Runtime results are ignored, except the committed storyline thread balance
+# evidence (MS-0MWZ7CC4O001MW60 AC2), which is a reviewed balance artefact.
+results/*
+!results/storyline-threads-baseline.json
 
 # Per-test visual regression / Playwright screenshot artifacts
 # These are generated during tests and should not be committed.

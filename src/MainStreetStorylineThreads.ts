@@ -85,9 +85,9 @@ export const STORYLINE_POOL_MIXER = 0x85ebca6b;
 /**
  * Number of arcs a run features by default.
  *
- * The parent epic's band is 2–3; three keeps the run's story varied while
- * still leaving room for unfetched arcs to surprise the player. Capped by the
- * number of selectable arcs in the content.
+ * Tunable balance constant: the parent epic's band is 2–3; three keeps the
+ * run's story varied while still leaving room for unfetched arcs to surprise
+ * the player. Capped by the number of selectable arcs in the content.
  */
 export const STORYLINE_POOL_SIZE = 3;
 
@@ -291,9 +291,9 @@ export function storylinePoolTitles(
 /**
  * Default fuse length in weeks.
  *
- * The parent epic's band is 2–3 weeks; three keeps a drawn arc inside a
- * ~10–11 turn winning run while leaving the player two decision weeks before
- * the deadline. A documented default, threaded through
+ * Tunable balance constant: the parent epic's band is 2–3 weeks; three keeps a
+ * drawn arc inside a ~10–11 turn winning run while leaving the player two
+ * decision weeks before the deadline. Threaded through
  * {@link openStorylineThread} so a per-arc length can be added without
  * changing any caller.
  */
@@ -438,6 +438,16 @@ export function burnedOutStorylineThread(
 export const STORYLINE_FALLBACK_BEAT_ID = 'storyline-beat';
 
 /**
+ * Reputation lost when the generic fallback beat lands.
+ *
+ * Tunable balance constant: the escalation severity applied when an arc's own
+ * beat content is unavailable (a removed content pack or a legacy save). The
+ * fallback is deliberately modest — reputation only, no loss path and no
+ * score term. Shipped arcs carry their own beat severities in content.
+ */
+export const STORYLINE_FALLBACK_BEAT_REPUTATION = -50;
+
+/**
  * Builds the generic crisis beat for a thread whose arc content is gone.
  *
  * A save can outlive the content it was written with, but a due beat must
@@ -453,9 +463,9 @@ export function storylineFallbackBeatCard(thread: StorylineThread): EventCard {
     name: 'Civic Crisis',
     trigger: 'Incident',
     cost: 0,
-    effect: 'Lose 50 reputation as the neglected crisis lands.',
+    effect: `Lose ${Math.abs(STORYLINE_FALLBACK_BEAT_REPUTATION)} reputation as the neglected crisis lands.`,
     coinDelta: 0,
-    reputationDelta: -50,
+    reputationDelta: STORYLINE_FALLBACK_BEAT_REPUTATION,
     target: 'All',
     storylineId: thread.id,
     storylineTitle: thread.id,
@@ -605,16 +615,16 @@ export function selectInterventionSuccessor(
  */
 export const STORYLINE_PERK_INCOME_MULTIPLIER = 1.1;
 
-/** Street-wide income penalty applied by a burnout debuff. */
+/** Street-wide income penalty applied by a burnout debuff. Tunable balance constant. */
 export const STORYLINE_DEBUFF_INCOME_MULTIPLIER = 0.9;
 
-/** Reputation granted each week by a reputation perk (per week tick). */
+/** Reputation granted each week by a reputation perk (per week tick). Tunable balance constant. */
 export const STORYLINE_PERK_REPUTATION_PER_WEEK = 3;
 
-/** Reputation drained each week by a burnout debuff. */
+/** Reputation drained each week by a burnout debuff. Tunable balance constant. */
 export const STORYLINE_DEBUFF_REPUTATION_PER_WEEK = -5;
 
-/** Free interventions a clean resolution can grant (one action saved each). */
+/** Free interventions a clean resolution can grant (one action saved each). Tunable balance constant. */
 export const STORYLINE_PERK_FREE_INTERVENTION_GRANTS = 1;
 
 /** The perk and debuff an arc can grant, declared as data. */

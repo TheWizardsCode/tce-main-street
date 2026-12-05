@@ -40,9 +40,16 @@ const WIN_RATE_BANDS: Record<'Easy' | 'Medium' | 'Hard', { min: number; max: num
   // incidents from the initial deck and lifts the measured greedy Medium win
   // rate to ~0.89. The thread fuse and beat precedence (MS-0MWZ7C4HQ001STL4)
   // then fire each opened arc's escalated beat, bringing the measured Medium
-  // rate back to ~0.80 (Easy ~0.87, Hard ~0.44); the ladder is preserved. The
-  // arc-pool balance evidence child (MS-0MWZ7CC4O001MW60) re-tunes this band
-  // back to design intent — the headroom is documented, not silently accepted.
+  // rate back to ~0.80 (Easy ~0.87, Hard ~0.44); the ladder is preserved.
+  //
+  // Balance evidence (MS-0MWZ7CC4O001MW60) measured the canonical 200-seed /
+  // 60-turn greedy profile at Easy 0.835 / Medium 0.63 / Hard 0.33, all within
+  // ±0.25 absolute of the pre-change baseline (Easy 0.715 / Medium 0.605 /
+  // Hard 0.27). The headroom is therefore retained rather than re-tuned: the
+  // arc-open rate is draw-limited by the ~117-card incident deck, not by thread
+  // severity, so narrowing these bands would gate on a structural draw
+  // horizon. The win-rate band and its rationale are recorded in
+  // docs/dev/balance-analysis-api.md (storyline thread metrics).
   Easy: { min: 0.45, max: 0.95 },
   Medium: { min: 0.20, max: 0.90 },
   Hard: { min: 0.05, max: 0.60 },

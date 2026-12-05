@@ -8,6 +8,7 @@ import type { DifficultyName } from './MainStreetDifficulty';
 import { getBaseTypeId, getEventTemplates } from './MainStreetCards';
 import { getStorylineOptions } from './MainStreetStoryline';
 import type { BusinessCard, CommunitySpaceCard, EventCard } from './MainStreetCardsTypes';
+import type { RunPayoffRecord, StorylineThread } from './MainStreetStateTypes';
 import { computeSynergyBonus } from './MainStreetAdjacencyScoring';
 import { getSlotOwnerId } from './MainStreetAdjacencyOwner';
 import {
@@ -102,6 +103,35 @@ export interface MonteCarloRunSummary {
    * Populated as a single shallow copy of the non-null slot card IDs.
    */
   finalGrid?: string[];
+  /**
+   * Seeded storyline (arc) pool selected for the run at setup
+   * (`state.storylinePool`), in draw order.
+   *
+   * Optional for backward compatibility with stored summaries and test
+   * fixtures predating the Enhanced Storylines epic; absent means the run
+   * summary carries no arc-pool capture and the thread metrics degrade to
+   * `null`. Present (even empty) means the capture was wired for the batch.
+   */
+  storylinePool?: string[];
+  /**
+   * Persisted storyline threads at run end (`state.storylineThreads`), one
+   * record per arc that opened. Captured as shallow copies so a summary can
+   * never alias live engine state.
+   *
+   * Optional for the same backward-compatibility reason as
+   * {@link MonteCarloRunSummary.storylinePool}; absent means the thread
+   * metrics degrade to `null`.
+   */
+  storylineThreads?: StorylineThread[];
+  /**
+   * Run-scoped perks and burnout debuffs active at run end
+   * (`state.runPayoffs`). Captured as shallow copies.
+   *
+   * Optional for the same backward-compatibility reason as
+   * {@link MonteCarloRunSummary.storylinePool}; absent means the payoff
+   * incidence metric degrades to `null`.
+   */
+  runPayoffs?: RunPayoffRecord[];
 }
 
 export interface MonteCarloMetrics {
@@ -633,6 +663,9 @@ function simulateSeed(
     finalGrid: state.streetGrid
       .filter((slot): slot is BusinessCard | CommunitySpaceCard => slot !== null)
       .map(card => toTemplateCardId(card.id)),
+    storylinePool: [...state.storylinePool],
+    storylineThreads: (state.storylineThreads ?? []).map(thread => ({ ...thread })),
+    runPayoffs: (state.runPayoffs ?? []).map(payoff => ({ ...payoff })),
   };
 }
 
