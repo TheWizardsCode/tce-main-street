@@ -1,22 +1,22 @@
 {
   "seeds": {
     "seed-parity-alpha": {
-      "rngCallsAfterSetup": 742,
-      "setupStateHash": "065f849b6f258d1559660248eb838cd9bcc674f7ec9e79fc57b41060c7aa990c",
-      "rngCallsAfterOneTurn": 857,
-      "turnStateHash": "d3cf85216565dd31a9f2e20d8182f4d150843f8af8da302f49a5206bdd95236a"
+      "rngCallsAfterSetup": 765,
+      "setupStateHash": "98e82c1eea2f4b9e2ef13d3bcd53caac047cebf19201f3deec886d288056b75c",
+      "rngCallsAfterOneTurn": 879,
+      "turnStateHash": "3b0f0c0ad1132490e7dfbaf4997b2c52fbaa799cfde74ea9677920d0e7f27530"
     },
     "seed-parity-bravo": {
-      "rngCallsAfterSetup": 741,
-      "setupStateHash": "bc7bfe2f78b074167b08b55f7ffa00cfc314b9fe4b8a6b2b56fd2fa8cf5c3c62",
-      "rngCallsAfterOneTurn": 856,
-      "turnStateHash": "c4da23562183e9e869145671185e013f8afa32fb2e9ec053c5d2f5ab81efcd12"
+      "rngCallsAfterSetup": 765,
+      "setupStateHash": "eebb00cc4f62a9cc8231072a52a8dd2a64c82a7321f0db26da9f59a65f54f7c1",
+      "rngCallsAfterOneTurn": 880,
+      "turnStateHash": "f1ac44c122aecab2097aa13a75d8c9913c11c07367d2a943dd4027e5ee24f4f7"
     },
     "seed-parity-charlie": {
-      "rngCallsAfterSetup": 741,
-      "setupStateHash": "2111c15cd68c16444e40fe351dfc426bd916c28aa1d957708cfee7b07f7226d9",
-      "rngCallsAfterOneTurn": 855,
-      "turnStateHash": "2dc37fccd6c60d338b1b7db0bc554addc51ded9ed2f24d911e34ad799bac2233"
+      "rngCallsAfterSetup": 766,
+      "setupStateHash": "c60cab167c1a4ad2245866984eb4e35116db255bf462bcb9e6fff802f11d8b4e",
+      "rngCallsAfterOneTurn": 881,
+      "turnStateHash": "4739273716ad6d6a424c72f493e7d9685c5a5978c02ed01665becaa26fdde1d8"
     }
   }
 }

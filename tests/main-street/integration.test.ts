@@ -400,10 +400,12 @@ describe('Integration: Income & Synergy', () => {
 
 describe('Integration: Incident Deck', () => {
   it('resolves the front incident card from the deck across multiple turns', () => {
-    // Seed chosen so the front deck cards are non-choice incidents: a
-    // dual-choice incident defers its result (incident null until resolved),
-    // which the deck-composition shift can reorder onto the front.
-    const state = setupMainStreetGame({ seed: 'incident-flow-4' });
+    // Seed chosen so the first two runtime draws are the front deck cards and
+    // are non-choice incidents: a dual-choice incident defers its result
+    // (incident null until resolved), which the deck-composition shift can
+    // reorder onto the front. Re-pinned for the distinct crisis beats
+    // (MS-0MX9Z9XZY002ADWV), which shifted every seeded incident stream.
+    const state = setupMainStreetGame({ seed: 'incident-flow-3' });
     state.resourceBank.coins = 100;
     state.resourceBank.reputation = 10;
 

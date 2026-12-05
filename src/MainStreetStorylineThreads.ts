@@ -468,9 +468,12 @@ export function storylineFallbackBeatCard(thread: StorylineThread): EventCard {
  *
  * The beat is the arc's escalated card: for a `crisis` stage the last card of
  * the arc in content order (the terminal beat), for an earlier stage the first
- * escalated card. Only the opening card is excluded — escalated beats never
- * enter the initial deck, so taking the card straight from content is the only
- * way a beat can supply the week's incident without touching the deck.
+ * escalated card. Every shipped arc now carries at least two escalated cards,
+ * so the warning and crisis stages present *distinct* beats — a deliberate
+ * content-order rule, so an ignored warning visibly escalates. Only the opening
+ * card is excluded — escalated beats never enter the initial deck, so taking
+ * the card straight from content is the only way a beat can supply the week's
+ * incident without touching the deck.
  *
  * An arc with no escalated card left (removed content, or a single-card arc)
  * falls back to {@link storylineFallbackBeatCard}, so scheduling never depends

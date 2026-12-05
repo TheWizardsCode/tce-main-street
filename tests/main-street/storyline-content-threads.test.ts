@@ -8,8 +8,9 @@
  * `src/card-data.csv`.
  *
  * - **AC1** — all five shipped arcs compile into a three-stage thread shape
- *   (opening, at least one escalated beat supplying the warning and crisis
- *   stages, resolution payoff) and `validateStorylines` passes.
+ *   (opening, at least two escalated beats so the warning and crisis stages
+ *   present *distinct* cards, resolution payoff) and `validateStorylines`
+ *   passes.
  * - **AC2** — every shipped card's `options` cell still parses and the compiled
  *   option model mirrors the generated manifest (which validates against
  *   `schemas/main-street-storyline.schema.json`).
@@ -140,18 +141,20 @@ afterEach(() => {
 // ── AC1: three-stage thread shape ───────────────────────────
 
 describe('AC1 — every shipped arc compiles into a three-stage thread', () => {
-  it('ships exactly the five designed arcs, each with an opening card and a beat', () => {
+  it('ships exactly the five designed arcs, each with an opening card and two beats', () => {
     const arcs = collectStorylineArcs(getEventTemplates());
     expect(arcs.map((arc) => arc.id)).toEqual([...SHIPPED_ARCS]);
     for (const arc of arcs) {
       expect(arc.openingCardId, `${arc.id} opening`).toBeTruthy();
-      // Opening + at least one escalated beat = the three-stage thread shape
-      // (the third stage, the payoff, is the arc's declared profile below).
-      expect(escalatedCards(arc).length, `${arc.id} escalated beats`).toBeGreaterThanOrEqual(1);
+      // Opening + at least two escalated beats = a distinct warning beat and a
+      // distinct crisis beat (the third stage, the payoff, is the arc's
+      // declared profile below). A single escalated beat would collapse both
+      // decision stages onto the same card.
+      expect(escalatedCards(arc).length, `${arc.id} escalated beats`).toBeGreaterThanOrEqual(2);
     }
   });
 
-  it('supplies the warning and crisis stage with a content beat', () => {
+  it('supplies a distinct warning and crisis beat for every arc', () => {
     for (const arcId of SHIPPED_ARCS) {
       const arc = arcOf(arcId);
       const beats = escalatedCards(arc);
@@ -163,12 +166,11 @@ describe('AC1 — every shipped arc compiles into a three-stage thread', () => {
       expect(getBaseTypeId(crisisBeat.id), `${arcId} crisis beat`).toBe(
         getBaseTypeId(beats[beats.length - 1]!.id),
       );
-      // A single escalated beat supplies both stages; the tax arc ships two.
-      if (beats.length === 1) {
-        expect(getBaseTypeId(crisisBeat.id), `${arcId} crisis beat`).toBe(
-          getBaseTypeId(warningBeat.id),
-        );
-      }
+      // The crisis stage must present a genuinely *worse*, distinct beat — an
+      // ignored warning escalates instead of repeating the same choice card.
+      expect(getBaseTypeId(crisisBeat.id), `${arcId} crisis beat differs`).not.toBe(
+        getBaseTypeId(warningBeat.id),
+      );
     }
   });
 

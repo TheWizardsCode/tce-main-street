@@ -157,6 +157,40 @@
       "multiplier": null
     },
     {
+      "id": "evt-citywalkout",
+      "name": "Citywide Walkout",
+      "storylineId": "storyline-labor",
+      "storylineTitle": "Labour Unrest",
+      "isChoice": true,
+      "optionCount": 2,
+      "options": [
+        {
+          "label": "Accept",
+          "successorIds": [],
+          "effectPolicy": "apply"
+        },
+        {
+          "label": "Reject",
+          "successorIds": [
+            "evt-strike-service"
+          ],
+          "effectPolicy": "apply"
+        }
+      ],
+      "coinDelta": -700,
+      "reputationDelta": -150,
+      "trigger": "Incident",
+      "effect": "Lose 700 coins and 150 reputation as the citywide walkout empties the street.",
+      "target": "All",
+      "targetSynergy": null,
+      "cost": 0,
+      "tier": 4,
+      "coinPercentDelta": null,
+      "duration": null,
+      "effectType": null,
+      "multiplier": null
+    },
+    {
       "id": "evt-community-garden",
       "name": "Garden Party",
       "storylineId": null,
@@ -220,6 +254,40 @@
       "multiplier": null
     },
     {
+      "id": "evt-credit-crunch",
+      "name": "Credit Crunch",
+      "storylineId": "storyline-economy",
+      "storylineTitle": "Economic Downturn",
+      "isChoice": true,
+      "optionCount": 2,
+      "options": [
+        {
+          "label": "Accept",
+          "successorIds": [],
+          "effectPolicy": "apply"
+        },
+        {
+          "label": "Reject",
+          "successorIds": [
+            "evt-recession"
+          ],
+          "effectPolicy": "apply"
+        }
+      ],
+      "coinDelta": -400,
+      "reputationDelta": -120,
+      "trigger": "Incident",
+      "effect": "Lose 400 coins and 120 reputation as credit dries up.",
+      "target": "All",
+      "targetSynergy": null,
+      "cost": 0,
+      "tier": 3,
+      "coinPercentDelta": null,
+      "duration": null,
+      "effectType": null,
+      "multiplier": null
+    },
+    {
       "id": "evt-cultural-grant",
       "name": "Cultural Grant",
       "storylineId": null,
@@ -256,7 +324,7 @@
         {
           "label": "Reject",
           "successorIds": [
-            "evt-recession"
+            "evt-credit-crunch"
           ],
           "effectPolicy": "apply"
         }
@@ -311,7 +379,7 @@
         {
           "label": "Reject",
           "successorIds": [
-            "evt-popular-menu"
+            "evt-food-scandal"
           ],
           "effectPolicy": "apply"
         }
@@ -448,6 +516,40 @@
       "multiplier": null
     },
     {
+      "id": "evt-food-scandal",
+      "name": "Food Scandal",
+      "storylineId": "storyline-restaurant",
+      "storylineTitle": "Restaurant Renaissance",
+      "isChoice": true,
+      "optionCount": 2,
+      "options": [
+        {
+          "label": "Accept",
+          "successorIds": [],
+          "effectPolicy": "apply"
+        },
+        {
+          "label": "Reject",
+          "successorIds": [
+            "evt-popular-menu"
+          ],
+          "effectPolicy": "apply"
+        }
+      ],
+      "coinDelta": -400,
+      "reputationDelta": -150,
+      "trigger": "Incident",
+      "effect": "Lose 400 coins and 150 reputation from a food-safety scandal.",
+      "target": "All",
+      "targetSynergy": null,
+      "cost": 0,
+      "tier": 5,
+      "coinPercentDelta": null,
+      "duration": null,
+      "effectType": null,
+      "multiplier": null
+    },
+    {
       "id": "evt-food-tasting",
       "name": "Food Tasting Tour",
       "storylineId": null,
@@ -484,7 +586,7 @@
         {
           "label": "Reject",
           "successorIds": [
-            "evt-strike-service"
+            "evt-citywalkout"
           ],
           "effectPolicy": "apply"
         }
@@ -692,6 +794,40 @@
       "multiplier": null
     },
     {
+      "id": "evt-hospital-overflow",
+      "name": "Hospital Overflow",
+      "storylineId": "storyline-health",
+      "storylineTitle": "Public Health Crisis",
+      "isChoice": true,
+      "optionCount": 2,
+      "options": [
+        {
+          "label": "Accept",
+          "successorIds": [],
+          "effectPolicy": "apply"
+        },
+        {
+          "label": "Reject",
+          "successorIds": [
+            "evt-flu-outbreak"
+          ],
+          "effectPolicy": "apply"
+        }
+      ],
+      "coinDelta": -350,
+      "reputationDelta": -120,
+      "trigger": "Incident",
+      "effect": "Lose 350 coins and 120 reputation as the hospitals overflow.",
+      "target": "All",
+      "targetSynergy": null,
+      "cost": 0,
+      "tier": 2,
+      "coinPercentDelta": null,
+      "duration": null,
+      "effectType": null,
+      "multiplier": null
+    },
+    {
       "id": "evt-inspection",
       "name": "Health Inspection",
       "storylineId": null,
@@ -875,7 +1011,7 @@
         {
           "label": "Reject",
           "successorIds": [
-            "evt-flu-outbreak"
+            "evt-hospital-overflow"
           ],
           "effectPolicy": "apply"
         }
@@ -1647,6 +1783,42 @@
   ],
   "edges": [
     {
+      "from": "evt-citywalkout",
+      "label": "Accept",
+      "to": null,
+      "random": false,
+      "candidateIndex": 0,
+      "cycle": false,
+      "effectPolicy": "apply"
+    },
+    {
+      "from": "evt-citywalkout",
+      "label": "Reject",
+      "to": "evt-strike-service",
+      "random": false,
+      "candidateIndex": 0,
+      "cycle": true,
+      "effectPolicy": "apply"
+    },
+    {
+      "from": "evt-credit-crunch",
+      "label": "Accept",
+      "to": null,
+      "random": false,
+      "candidateIndex": 0,
+      "cycle": false,
+      "effectPolicy": "apply"
+    },
+    {
+      "from": "evt-credit-crunch",
+      "label": "Reject",
+      "to": "evt-recession",
+      "random": false,
+      "candidateIndex": 0,
+      "cycle": true,
+      "effectPolicy": "apply"
+    },
+    {
       "from": "evt-depression",
       "label": "Accept",
       "to": null,
@@ -1658,7 +1830,7 @@
     {
       "from": "evt-depression",
       "label": "Reject",
-      "to": "evt-recession",
+      "to": "evt-credit-crunch",
       "random": false,
       "candidateIndex": 0,
       "cycle": true,
@@ -1676,7 +1848,7 @@
     {
       "from": "evt-farm-table",
       "label": "Reject",
-      "to": "evt-popular-menu",
+      "to": "evt-food-scandal",
       "random": false,
       "candidateIndex": 0,
       "cycle": true,
@@ -1701,6 +1873,24 @@
       "effectPolicy": "apply"
     },
     {
+      "from": "evt-food-scandal",
+      "label": "Accept",
+      "to": null,
+      "random": false,
+      "candidateIndex": 0,
+      "cycle": false,
+      "effectPolicy": "apply"
+    },
+    {
+      "from": "evt-food-scandal",
+      "label": "Reject",
+      "to": "evt-popular-menu",
+      "random": false,
+      "candidateIndex": 0,
+      "cycle": true,
+      "effectPolicy": "apply"
+    },
+    {
       "from": "evt-general-strike",
       "label": "Accept",
       "to": null,
@@ -1712,7 +1902,25 @@
     {
       "from": "evt-general-strike",
       "label": "Reject",
-      "to": "evt-strike-service",
+      "to": "evt-citywalkout",
+      "random": false,
+      "candidateIndex": 0,
+      "cycle": true,
+      "effectPolicy": "apply"
+    },
+    {
+      "from": "evt-hospital-overflow",
+      "label": "Accept",
+      "to": null,
+      "random": false,
+      "candidateIndex": 0,
+      "cycle": false,
+      "effectPolicy": "apply"
+    },
+    {
+      "from": "evt-hospital-overflow",
+      "label": "Reject",
+      "to": "evt-flu-outbreak",
       "random": false,
       "candidateIndex": 0,
       "cycle": true,
@@ -1730,7 +1938,7 @@
     {
       "from": "evt-pandemic",
       "label": "Reject",
-      "to": "evt-flu-outbreak",
+      "to": "evt-hospital-overflow",
       "random": false,
       "candidateIndex": 0,
       "cycle": true,
@@ -1856,20 +2064,24 @@
   ],
   "cycles": [
     [
+      "evt-citywalkout",
+      "evt-general-strike",
+      "evt-strike-service"
+    ],
+    [
+      "evt-credit-crunch",
       "evt-depression",
       "evt-recession"
     ],
     [
       "evt-farm-table",
+      "evt-food-scandal",
       "evt-popular-menu"
     ],
     [
       "evt-flu-outbreak",
+      "evt-hospital-overflow",
       "evt-pandemic"
-    ],
-    [
-      "evt-general-strike",
-      "evt-strike-service"
     ],
     [
       "evt-tax",

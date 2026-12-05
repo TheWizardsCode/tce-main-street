@@ -532,7 +532,10 @@ describe('MainStreetMarket', () => {
     });
 
     it('should partially fill investments row when event deck has no Investment cards', () => {
-      const state = createTestState();
+      // Seed re-pinned for the distinct crisis beats (MS-0MX9Z9XZY002ADWV):
+      // the incident-pool shift changed the single-row market composition, so
+      // this seed is one whose row includes the upgrade slot.
+      const state = createTestState('market-test-1');
       state.market.cards = [];
       // Remove all Investment-trigger events from the deck
       state.decks.event = state.decks.event.filter(e => e.trigger !== 'Investment');
@@ -679,7 +682,7 @@ describe('MainStreetMarket', () => {
   });
 
   describe('unique event templates', () => {
-    it('should have 71 unique event templates across the event deck and incident deck', () => {
+    it('should have 63 unique event templates in play after arc-pool filtering', () => {
       const state = createTestState();
       // Count unique event templates by stripping the copy-number suffix.
       // Incidents live in incidentDeck; Investment-trigger events in decks.event.
@@ -687,10 +690,11 @@ describe('MainStreetMarket', () => {
         ...state.decks.event.map(e => e.id.replace(/-\d+$/, '')),
         ...state.incidentDeck.map(e => e.id.replace(/-\d+$/, '')),
       ]);
-      // 63 = 71 event templates − the 8 storyline cards the arc-pool
-      // selection (MS-0MWZ7C3I7005JYQO) no longer pre-loads: 11 storyline
-      // templates minus the 3 selected openings, whose escalated beats and
-      // unselected openings arrive through the runtime successor push instead.
+      // 63 = 75 event templates − the 12 storyline cards the arc-pool
+      // selection (MS-0MWZ7C3I7005JYQO) no longer pre-loads: 15 storyline
+      // templates (three per arc after MS-0MX9Z9XZY002ADWV) minus the 3
+      // selected openings, whose escalated beats and unselected openings
+      // arrive through the runtime successor push instead.
       expect(uniqueTemplateIds.size).toBe(63);
     });
   });

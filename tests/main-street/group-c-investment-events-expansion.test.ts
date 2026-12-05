@@ -80,7 +80,7 @@ describe('Group C investment-event expansion: template count (AC1)', () => {
   const deck = createEventDeck(1, undefined, rng, 1);
 
   it('grows total event templates (56 after Group D + Graffiti Art)', () => {
-    expect(deck).toHaveLength(71); // +8 chain events (CG-0MTT7FC7A000AA58) + 7 Irish-holiday (CG-0MTT0K9RX0004QTE)
+    expect(deck).toHaveLength(75); // +8 chain events (CG-0MTT7FC7A000AA58) + 7 Irish-holiday (CG-0MTT0K9RX0004QTE) + 4 crisis beats (MS-0MX9Z9XZY002ADWV)
   });
 
   it('grows investment-event templates from 13 to exactly 21', () => {
@@ -336,8 +336,8 @@ describe('Group C: existing negative income-multiplier (regression)', () => {
 describe('Group C: deck generation & balance guardrails (AC6)', () => {
   const rng = createSeededRng(42);
 
-  it('builds a 213-card event deck at the default 3 copies', () => {
-    expect(createEventDeck(3, undefined, createSeededRng(1), 1)).toHaveLength(213); // 71 x 3 (64 + 7 Irish-holiday CG-0MTT0K9RX0004QTE)
+  it('builds a 225-card event deck at the default 3 copies', () => {
+    expect(createEventDeck(3, undefined, createSeededRng(1), 1)).toHaveLength(225); // 75 x 3
   });
 
   it('includes every new card in a 1-copy (template) deck', () => {

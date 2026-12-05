@@ -1,62 +1,62 @@
 {
   "source": "Generated from MainStreetMonteCarlo.runAllCombinations",
-  "generatedAt": "2026-12-04T19:20:16.927Z",
-  "commitSha": "fd366a68ba528bcd40ccbc6f341afada87149342",
+  "generatedAt": "2026-12-05T13:11:33.862Z",
+  "commitSha": "b8899fc87e2947f240a816a1ab145e144d6e1b90",
   "seeds": 200,
   "maxTurns": 60,
   "strategy": "greedy",
   "metrics": {
-    "winRate": 0.795,
-    "averageCoinsPerTurn": 446.6622548764876
+    "winRate": 0.63,
+    "averageCoinsPerTurn": 349.03969033883664
   },
   "difficultyMatrix": [
     {
       "difficulty": "Easy",
-      "winRate": 0.865,
-      "averageCoinsPerTurn": 487.7347527079904,
-      "medianScore": 11237
+      "winRate": 0.835,
+      "averageCoinsPerTurn": 494.3696439408974,
+      "medianScore": 11278.5
     },
     {
       "difficulty": "Medium",
-      "winRate": 0.795,
-      "averageCoinsPerTurn": 446.6622548764876,
-      "medianScore": 12927
+      "winRate": 0.63,
+      "averageCoinsPerTurn": 349.03969033883664,
+      "medianScore": 12637.5
     },
     {
       "difficulty": "Hard",
-      "winRate": 0.435,
-      "averageCoinsPerTurn": 258.5895428183254,
-      "medianScore": 474
+      "winRate": 0.33,
+      "averageCoinsPerTurn": 186.67378388475495,
+      "medianScore": 307
     }
   ],
   "bankingGreedy": {
     "source": "Generated from MainStreetMonteCarlo.runAllCombinations",
-    "generatedAt": "2026-12-04T19:20:16.944Z",
-    "commitSha": "fd366a68ba528bcd40ccbc6f341afada87149342",
+    "generatedAt": "2026-12-05T13:11:33.881Z",
+    "commitSha": "b8899fc87e2947f240a816a1ab145e144d6e1b90",
     "strategy": "banking-greedy",
     "note": "Additive regression snapshot for BankingGreedyStrategy (CG-0MT3JMGA60091J8W AC5). Recorded on the same 200-seed / 60-turn canonical profile as the greedy block above; the greedy block is unchanged and is never replaced by this variant. Drift is reported, never silently accepted — see the drift-report workflow in tests/main-street/monte-carlo-guardrails.test.ts and docs/dev/balance-guardrail-recommendations.md.",
     "metrics": {
-      "winRate": 0.735,
-      "averageCoinsPerTurn": 373.78507191219956
+      "winRate": 0.515,
+      "averageCoinsPerTurn": 251.40813731463345
     },
     "difficultyMatrix": [
       {
         "difficulty": "Easy",
-        "winRate": 0.86,
-        "averageCoinsPerTurn": 455.28386691254235,
-        "medianScore": 11017.5
+        "winRate": 0.785,
+        "averageCoinsPerTurn": 444.42421423691553,
+        "medianScore": 11078.5
       },
       {
         "difficulty": "Medium",
-        "winRate": 0.735,
-        "averageCoinsPerTurn": 373.78507191219956,
-        "medianScore": 12931.5
+        "winRate": 0.515,
+        "averageCoinsPerTurn": 251.40813731463345,
+        "medianScore": 12164.5
       },
       {
         "difficulty": "Hard",
-        "winRate": 0.455,
-        "averageCoinsPerTurn": 233.44242857672617,
-        "medianScore": 868
+        "winRate": 0.26,
+        "averageCoinsPerTurn": 113.21178716936004,
+        "medianScore": 211
       }
     ]
   }

@@ -374,6 +374,11 @@ describe('Monte Carlo storyline capture', () => {
       'evt-depression',
       'evt-general-strike',
       'evt-farm-table',
+      // Distinct crisis beats for the single-beat arcs (MS-0MX9Z9XZY002ADWV).
+      'evt-hospital-overflow',
+      'evt-credit-crunch',
+      'evt-citywalkout',
+      'evt-food-scandal',
     ]);
     for (const record of captured) {
       expect(choiceEvents.has(record.baseEventId)).toBe(true);

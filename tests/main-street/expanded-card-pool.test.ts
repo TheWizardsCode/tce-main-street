@@ -75,8 +75,8 @@ describe('Expanded Card Pool: Template Completeness', () => {
     expect(businessDeck).toHaveLength(31);
   });
 
-  it('should have exactly 71 event templates', () => {
-    expect(eventDeck).toHaveLength(71); // 56 + 8 story-chain + 7 Irish-holiday (CG-0MTT0K9RX0004QTE)
+  it('should have exactly 75 event templates', () => {
+    expect(eventDeck).toHaveLength(75); // 56 + 8 story-chain + 7 Irish-holiday (CG-0MTT0K9RX0004QTE) + 4 crisis beats (MS-0MX9Z9XZY002ADWV)
   });
 
   it('should have exactly 39 upgrade templates', () => {
@@ -522,8 +522,8 @@ describe('Expanded Card Pool: Deck Building', () => {
     expect(createBusinessDeck(3)).toHaveLength(93);
   });
 
-    it('event deck with 3 copies should have 213 cards', () => {
-    expect(createEventDeck(3, undefined, _rng, 1)).toHaveLength(213); // 71 x 3 (64 + 7 Irish-holiday)
+    it('event deck with 3 copies should have 225 cards', () => {
+    expect(createEventDeck(3, undefined, _rng, 1)).toHaveLength(225); // 75 x 3 (71 + 4 crisis beats)
   });
 
   it('upgrade deck with 2 copies should have 78 cards', () => {

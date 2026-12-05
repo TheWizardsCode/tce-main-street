@@ -217,10 +217,10 @@ describe('CSV parsing: the options column', () => {
   it('the shipped CSV makes exactly the designed chain cards choices', () => {
     const choiceIds = [
       'evt-tax-error', 'evt-tax', 'evt-tax-inquiry',
-      'evt-strike-service', 'evt-general-strike',
-      'evt-popular-menu', 'evt-farm-table',
-      'evt-recession', 'evt-depression',
-      'evt-flu-outbreak', 'evt-pandemic',
+      'evt-strike-service', 'evt-general-strike', 'evt-citywalkout',
+      'evt-popular-menu', 'evt-farm-table', 'evt-food-scandal',
+      'evt-recession', 'evt-depression', 'evt-credit-crunch',
+      'evt-flu-outbreak', 'evt-pandemic', 'evt-hospital-overflow',
     ];
     for (const c of getEventTemplates()) {
       expect(shape(c).length > 0, `${c.id} choice-ness`).toBe(choiceIds.includes(c.id));

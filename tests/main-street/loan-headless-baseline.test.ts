@@ -45,6 +45,11 @@ import {
  * incident immediately and the micro-economy aggregates move with it. The
  * loans-off no-drift contract is unchanged; values re-captured from the same
  * fixed seed list.
+ *
+ * Re-pinned for the distinct crisis beat cards (MS-0MX9Z9XZY002ADWV): four new
+ * incident templates enter the seeded incident pool, shifting every seeded
+ * stream. The loans-off no-drift contract is unchanged; values re-captured
+ * from the same fixed seed list.
  */
 describe('loan headless determinism baseline (pre-loan golden record)', () => {
   it('plain endTurnHeadless loop matches the recorded baseline', () => {
@@ -54,8 +59,8 @@ describe('loan headless determinism baseline (pre-loan golden record)', () => {
     expect(aggregates.wins).toBe(0);
     expect(aggregates.losses).toBe(5);
     expect(aggregates.bankruptcies).toBe(5);
-    expect(aggregates.meanTurns).toBeCloseTo(21, 6);
-    expect(aggregates.meanFinalScore).toBeCloseTo(522, 6);
+    expect(aggregates.meanTurns).toBeCloseTo(11, 6);
+    expect(aggregates.meanFinalScore).toBeCloseTo(337.2, 6);
   });
 
   it(`Monte Carlo batch runner (${LOAN_HEADLESS_BASELINE_STRATEGY}) matches the recorded baseline`, () => {
@@ -65,8 +70,8 @@ describe('loan headless determinism baseline (pre-loan golden record)', () => {
     expect(aggregates.wins).toBe(1);
     expect(aggregates.losses).toBe(4);
     expect(aggregates.bankruptcies).toBe(4);
-    expect(aggregates.meanTurns).toBeCloseTo(10, 6);
-    expect(aggregates.meanFinalScore).toBeCloseTo(3043, 6);
+    expect(aggregates.meanTurns).toBeCloseTo(11.8, 6);
+    expect(aggregates.meanFinalScore).toBeCloseTo(2961.8, 6);
   });
 
   it('reproduces the same plain-loop results from a fresh state (seed determinism)', () => {

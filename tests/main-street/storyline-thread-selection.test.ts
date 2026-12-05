@@ -75,6 +75,10 @@ const ESCALATED_BEATS = new Set([
   'evt-depression',
   'evt-general-strike',
   'evt-farm-table',
+  'evt-hospital-overflow',
+  'evt-credit-crunch',
+  'evt-citywalkout',
+  'evt-food-scandal',
 ]);
 
 const SEEDS = ['pool-alpha', 'pool-bravo', 'pool-charlie', 'pool-delta', 'pool-echo'] as const;

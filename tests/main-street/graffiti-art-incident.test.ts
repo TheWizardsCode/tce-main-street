@@ -89,11 +89,11 @@ describe('Graffiti Art: deck integration (AC2)', () => {
   const deck = createEventDeck(1, undefined, createSeededRng(42), 1);
 
   it('grows event templates from 55 to exactly 64', () => {
-    expect(deck).toHaveLength(71); // 56 + 8 story-chain + 7 Irish-holiday (CG-0MTT0K9RX0004QTE)
+    expect(deck).toHaveLength(75); // 56 + 8 story-chain + 7 Irish-holiday (CG-0MTT0K9RX0004QTE) + 4 crisis beats (MS-0MX9Z9XZY002ADWV)
   });
 
   it('grows incident templates from 34 to exactly 43', () => {
-    expect(deck.filter(c => c.trigger === 'Incident')).toHaveLength(43); // 35 + 8
+    expect(deck.filter(c => c.trigger === 'Incident')).toHaveLength(47); // 35 + 8 + 4 crisis beats (MS-0MX9Z9XZY002ADWV)
   });
 
   it('appears in the deck with the contracted shape', () => {

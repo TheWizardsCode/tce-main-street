@@ -34,7 +34,7 @@ import { DEFAULT_CHALLENGES_PER_RUN } from '../../src/MainStreetChallenges';
 // Upgrade:   3 (M1) + 14 (M2) + 4 branching + 4 level-2 + 1 (Community Hub) = 26 templates
 // Community: 2 (Park, Library) = 2 templates
 const BUSINESS_TEMPLATE_COUNT = 31; // + Charity Shop (MS-0MUAYBAHW007RMSL)
-const EVENT_TEMPLATE_COUNT = 71; // 56 + 8 story-chain + 7 Irish-holiday (CG-0MTT0K9RX0004QTE)
+const EVENT_TEMPLATE_COUNT = 75; // 56 + 8 story-chain + 7 Irish-holiday (CG-0MTT0K9RX0004QTE) + 4 crisis beats (MS-0MX9Z9XZY002ADWV)
 const UPGRADE_TEMPLATE_COUNT = 39;
 const DEFAULT_BUSINESS_COPIES = 3;
 const DEFAULT_EVENT_COPIES = 3;

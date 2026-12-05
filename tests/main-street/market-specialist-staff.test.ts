@@ -71,9 +71,10 @@ describe('AC1: specialist staff are market-visible', () => {
 
   it('a specialist card can be drawn into the market row (deterministic seed)', () => {
     // Seed chosen so a fresh refill places a specialist in the row (deck
-    // composition shifts which seed does this; spec-market-7 re-verified
-    // after the Charity Shop addition, MS-0MUAYBAHW007RMSL).
-    const state = setupMainStreetGame({ seed: 'spec-market-7' });
+    // composition shifts which seed does this; spec-market-13 re-verified
+    // after the distinct crisis beats, MS-0MX9Z9XZY002ADWV; earlier:
+    // spec-market-7 after the Charity Shop addition, MS-0MUAYBAHW007RMSL).
+    const state = setupMainStreetGame({ seed: 'spec-market-13' });
     // Discard any visible staff and re-draw the row fresh (mirrors refresh).
     for (const card of state.market.cards) {
       if (card.family === 'staff') state.discards.staff.push(card as never);

@@ -200,7 +200,7 @@ describe('AC3 — documented chains match src/card-data.csv', () => {
     const shippedChoiceIds = getEventTemplates()
       .filter((t) => t.id.startsWith('evt-') && getStorylineOptions(t).length > 0)
       .map((t) => t.id);
-    expect(shippedChoiceIds.length).toBe(11);
+    expect(shippedChoiceIds.length).toBe(15);
     for (const id of shippedChoiceIds) {
       expect(documentedIds.has(id), `choice card ${id} is not documented`).toBe(true);
     }

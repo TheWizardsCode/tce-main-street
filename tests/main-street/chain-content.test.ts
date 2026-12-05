@@ -94,7 +94,7 @@ describe('Chain 2: Labor Unrest (2-step, no reset)', () => {
     // A priced defusal and a state-conditional escalation to the crisis beat.
     expect(options[0]!.cost?.coins).toBeGreaterThan(0);
     expect(options[1]!.conditionalSuccessors?.length).toBeGreaterThan(0);
-    expect(options[1]!.successorIds).toEqual(['evt-strike-service']);
+    expect(options[1]!.successorIds).toEqual(['evt-citywalkout']);
     expect(c.coinDelta).toBeLessThan(0);
   });
 });
@@ -191,10 +191,10 @@ describe('Cross-chain integrity (AC4 data model / AC6 non-chain unchanged)', () 
     expect(choiceIds).toEqual(
       [
         'evt-tax', 'evt-tax-error', 'evt-tax-inquiry',
-        'evt-strike-service', 'evt-general-strike',
-        'evt-popular-menu', 'evt-farm-table',
-        'evt-recession', 'evt-depression',
-        'evt-flu-outbreak', 'evt-pandemic',
+        'evt-strike-service', 'evt-general-strike', 'evt-citywalkout',
+        'evt-popular-menu', 'evt-farm-table', 'evt-food-scandal',
+        'evt-recession', 'evt-depression', 'evt-credit-crunch',
+        'evt-flu-outbreak', 'evt-pandemic', 'evt-hospital-overflow',
       ].sort(),
     );
   });

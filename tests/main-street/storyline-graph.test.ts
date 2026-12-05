@@ -225,25 +225,26 @@ describe('F5 — arbitrary option/successor-set graph export', () => {
 describe('AC4 — every shipped arc loop is a marked cycle edge', () => {
   it('the manifest reports each arc loop and marks its cycle edges', () => {
     const manifest = buildStorylineManifest(getEventTemplates());
-    // Each arc's escalated beat routes back to its opening card (the content
-    // rewiring MS-0MWZ7CA48008JDPJ makes every arc a deliberate loop), so the
-    // shipped content has one cycle per arc.
+    // Each arc's escalation chain forms a deliberate loop back to its opening
+    // card (the content rewiring MS-0MWZ7CA48008JDPJ makes every arc a loop,
+    // and MS-0MX9Z9XZY002ADWV adds a distinct crisis beat), so the shipped
+    // content has one three-card cycle per arc.
     expect(manifest.cycles).toHaveLength(5);
     expect(manifest.cycles.map((path) => [...path].sort())).toEqual(
       expect.arrayContaining([
-        ['evt-flu-outbreak', 'evt-pandemic'].sort(),
-        ['evt-depression', 'evt-recession'].sort(),
-        ['evt-general-strike', 'evt-strike-service'].sort(),
-        ['evt-farm-table', 'evt-popular-menu'].sort(),
+        ['evt-flu-outbreak', 'evt-hospital-overflow', 'evt-pandemic'].sort(),
+        ['evt-credit-crunch', 'evt-depression', 'evt-recession'].sort(),
+        ['evt-citywalkout', 'evt-general-strike', 'evt-strike-service'].sort(),
+        ['evt-farm-table', 'evt-food-scandal', 'evt-popular-menu'].sort(),
         ['evt-tax', 'evt-tax-error', 'evt-tax-inquiry'].sort(),
       ]),
     );
 
     const cycleNodes = new Set(manifest.cycles.flat());
     const cycleEdges = manifest.edges.filter((e) => e.cycle);
-    // Each arc loop contributes one edge per participating card: four
-    // two-card loops plus the three-card tax cycle = 11 cycle edges.
-    expect(cycleEdges.length).toBe(11);
+    // Each arc loop contributes one edge per participating card: five
+    // three-card loops = 15 cycle edges.
+    expect(cycleEdges.length).toBe(15);
     for (const edge of cycleEdges) {
       expect(cycleNodes).toContain(edge.from);
       expect(cycleNodes).toContain(edge.to);
@@ -338,7 +339,7 @@ describe('AC2/AC5 — committed artefacts match the regenerated output', () => {
       'storyline-restaurant',
       'storyline-tax',
     ]);
-    expect(manifest.edges.length).toBe(23);
+    expect(manifest.edges.length).toBe(31);
   });
 });
 

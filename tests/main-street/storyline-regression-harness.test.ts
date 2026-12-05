@@ -88,14 +88,19 @@ import {
  * Shipped story cards that present a choice, in alphabetical order.
  *
  * Every arc now ships an opening card plus two escalated thread beats
- * (MS-0MWZ7CA48008JDPJ): the warning and crisis beats carry the arc's priced
- * and state-conditional interventions, so all fifteen cards are choices.
+ * (MS-0MWZ7CA48008JDPJ, MS-0MX9Z9XZY002ADWV): the warning and crisis beats
+ * carry the arc's priced and state-conditional interventions, so all nineteen
+ * cards are choices.
  */
 const CHOICE_CARDS = [
+  'evt-citywalkout',
+  'evt-credit-crunch',
   'evt-depression',
   'evt-farm-table',
   'evt-flu-outbreak',
+  'evt-food-scandal',
   'evt-general-strike',
+  'evt-hospital-overflow',
   'evt-pandemic',
   'evt-popular-menu',
   'evt-recession',

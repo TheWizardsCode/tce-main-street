@@ -201,12 +201,16 @@ describe('AC1 — CSV parser populates storyline metadata', () => {
       'evt-tax-inquiry': 'storyline-tax',
       'evt-flu-outbreak': 'storyline-health',
       'evt-pandemic': 'storyline-health',
+      'evt-hospital-overflow': 'storyline-health',
       'evt-recession': 'storyline-economy',
       'evt-depression': 'storyline-economy',
+      'evt-credit-crunch': 'storyline-economy',
       'evt-strike-service': 'storyline-labor',
       'evt-general-strike': 'storyline-labor',
+      'evt-citywalkout': 'storyline-labor',
       'evt-popular-menu': 'storyline-restaurant',
       'evt-farm-table': 'storyline-restaurant',
+      'evt-food-scandal': 'storyline-restaurant',
     };
     for (const [id, storylineId] of Object.entries(expected)) {
       const t = getEventTemplates().find((c) => c.id === id);
@@ -376,6 +380,10 @@ describe('AC2 — multi-option storylines', () => {
       'evt-pandemic',
       'evt-general-strike',
       'evt-farm-table',
+      'evt-credit-crunch',
+      'evt-hospital-overflow',
+      'evt-citywalkout',
+      'evt-food-scandal',
     ]) {
       const t = getEventTemplates().find((c) => c.id === id) as EventCard;
       expect(t, `${id} must exist`).toBeDefined();
