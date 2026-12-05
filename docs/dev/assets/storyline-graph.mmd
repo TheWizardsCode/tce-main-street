@@ -11,16 +11,16 @@ flowchart TD
   evt_community_renovation("Community Renovation<br/>evt-community-renovation<br/>All reputation income boosted to 120% for 4 turns.<br/>×1.2 income · 4 turns")
   evt_construction("Road Construction<br/>evt-construction<br/>-100 coin to all businesses from reduced foot traffic.<br/>−100 coins")
   evt_cultural_grant("Cultural Grant<br/>evt-cultural-grant<br/>+100 coin per Culture business and +100 reputation from a gover…<br/>+100 coins · +100 rep · target: Culture")
-  evt_depression("Depression<br/>evt-depression<br/>All businesses generate 50% income for 5 turns.<br/>×0.5 income · 5 turns")
+  evt_depression{"Depression<br/>evt-depression<br/>All businesses generate 50% income for 5 turns.<br/>×0.5 income · 5 turns"}
   evt_easter("Easter<br/>evt-easter<br/>+200 coin to all businesses and +500 reputation.<br/>+200 coins · +500 rep")
-  evt_farm_table("Farm-to-Table Feature<br/>evt-farm-table<br/>Farm-to-table features earn 400 coins and 65 reputation.<br/>+400 coins · +65 rep")
+  evt_farm_table{"Farm-to-Table Feature<br/>evt-farm-table<br/>Farm-to-table features earn 400 coins and 65 reputation.<br/>+400 coins · +65 rep"}
   evt_farmers_market("Farmers Market Day<br/>evt-farmers-market<br/>+100 coin per Food business and +100 reputation.<br/>+100 coins · +100 rep · target: Food")
   evt_festival("Local Festival<br/>evt-festival<br/>+200 coins to all Culture businesses and +100 reputation.<br/>+200 coins · +100 rep · target: Culture")
   evt_festival_season("Festival Season<br/>evt-festival-season<br/>+550 coins from increased tourist spending during festival seas…<br/>+550 coins")
   evt_flu_outbreak{"Flu Outbreak<br/>evt-flu-outbreak<br/>All businesses generate 80% income for 5 turns.<br/>×0.8 income · 5 turns"}
   evt_food_critic("Food Critic Visit<br/>evt-food-critic<br/>+100 coin per Food business and +100 reputation from a glowing…<br/>+100 coins · +100 rep · target: Food")
   evt_food_tasting("Food Tasting Tour<br/>evt-food-tasting<br/>+200 coins to all Food businesses and +100 reputation.<br/>+200 coins · +100 rep · target: Food")
-  evt_general_strike("General Strike<br/>evt-general-strike<br/>Lose 500 coins and 100 reputation from the general strike.<br/>−500 coins · −100 rep")
+  evt_general_strike{"General Strike<br/>evt-general-strike<br/>Lose 500 coins and 100 reputation from the general strike.<br/>−500 coins · −100 rep"}
   evt_good_press("Good Press<br/>evt-good-press<br/>+100 reputation from a favourable news article about Main Stree…<br/>+100 rep")
   evt_graffiti("Graffiti<br/>evt-graffiti<br/>-100 coin to all businesses and -100 reputation.<br/>−100 coins · −100 rep")
   evt_graffiti_art("Graffiti Art<br/>evt-graffiti-art<br/>+100 reputation.<br/>+100 rep")
@@ -38,7 +38,7 @@ flowchart TD
   evt_movie_premiere("Movie Premiere<br/>evt-movie-premiere<br/>+100 coin per Entertainment business and +100 reputation.<br/>+100 coins · +100 rep · target: Entertainment")
   evt_neighborhood_watch("Neighborhood Watch<br/>evt-neighborhood-watch<br/>-100 coin but +100 reputation.<br/>−100 coins · +100 rep")
   evt_noise_complaint("Noise Complaint<br/>evt-noise-complaint<br/>-100 coin per Entertainment business and -100 reputation.<br/>−100 coins · −100 rep · target: Entertainment")
-  evt_pandemic("Pandemic<br/>evt-pandemic<br/>All businesses generate 60% income for 7 turns.<br/>×0.6 income · 7 turns")
+  evt_pandemic{"Pandemic<br/>evt-pandemic<br/>All businesses generate 60% income for 7 turns.<br/>×0.6 income · 7 turns"}
   evt_parking_tickets("Parking Enforcement<br/>evt-parking-tickets<br/>-100 coin per Commerce business.<br/>−100 coins · target: Commerce")
   evt_pest_infestation("Pest Infestation<br/>evt-pest-infestation<br/>-200 coins per Food business from health-related closures.<br/>−200 coins · target: Food")
   evt_pipe_burst("Pipe Burst<br/>evt-pipe-burst<br/>-200 coins per Service business from water damage.<br/>−200 coins · target: Service")
@@ -72,19 +72,31 @@ flowchart TD
   evt_water_main("Water Main Break<br/>evt-water-main<br/>-200 coins per Service business.<br/>−200 coins · target: Service")
   evt_wellness_fair("Wellness Fair<br/>evt-wellness-fair<br/>+200 coins per Health business and +150 reputation.<br/>+200 coins · +150 rep · target: Health")
 
+  evt_depression_Accept_end(["end"])
+  evt_depression -->|Accept| evt_depression_Accept_end
+  evt_depression ==>|Reject| evt_recession
+  evt_farm_table_Accept_end(["end"])
+  evt_farm_table -->|Accept| evt_farm_table_Accept_end
+  evt_farm_table ==>|Reject| evt_popular_menu
   evt_flu_outbreak_Accept_end(["end"])
   evt_flu_outbreak -->|Accept| evt_flu_outbreak_Accept_end
-  evt_flu_outbreak -->|Reject| evt_pandemic
+  evt_flu_outbreak ==>|Reject| evt_pandemic
+  evt_general_strike_Accept_end(["end"])
+  evt_general_strike -->|Accept| evt_general_strike_Accept_end
+  evt_general_strike ==>|Reject| evt_strike_service
+  evt_pandemic_Accept_end(["end"])
+  evt_pandemic -->|Accept| evt_pandemic_Accept_end
+  evt_pandemic ==>|Reject| evt_flu_outbreak
   evt_popular_menu_Accept_end(["end"])
   evt_popular_menu -->|Accept| evt_popular_menu_Accept_end
-  evt_popular_menu -->|Reject| evt_farm_table
+  evt_popular_menu ==>|Reject| evt_farm_table
   evt_recession_Accept_end(["end"])
   evt_recession -->|Accept| evt_recession_Accept_end
-  evt_recession -.->|Reject| evt_depression
+  evt_recession ==>|Reject| evt_depression
   evt_recession -.->|Reject| evt_general_strike
   evt_strike_service_Accept_end(["end"])
   evt_strike_service -->|Accept| evt_strike_service_Accept_end
-  evt_strike_service -->|Reject| evt_general_strike
+  evt_strike_service ==>|Reject| evt_general_strike
   evt_tax_Accept_end(["end"])
   evt_tax -->|Accept| evt_tax_Accept_end
   evt_tax ==>|Reject| evt_tax_inquiry
@@ -96,4 +108,8 @@ flowchart TD
   evt_tax_inquiry -->|Reject| evt_tax_inquiry_Reject_end
 
   %% Intentional cycle(s):
+  %% evt-depression -> evt-recession -> evt-depression
+  %% evt-farm-table -> evt-popular-menu -> evt-farm-table
+  %% evt-flu-outbreak -> evt-pandemic -> evt-flu-outbreak
+  %% evt-general-strike -> evt-strike-service -> evt-general-strike
   %% evt-tax -> evt-tax-error -> evt-tax-inquiry -> evt-tax

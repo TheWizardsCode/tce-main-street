@@ -424,7 +424,8 @@ the core worklog (`CG-0MVNE47TC0048WZ9`).
 
 **Cycle policy.** The validator reports cycles as **informational** findings
 (`RESULT: VALID`, exit `0`); pass `--fail-on-cycle` to treat them as errors. The
-shipped tax chain is an intentional cycle.
+shipped arcs are intentional loops: each escalated beat routes back to its
+opening card until the player resolves it.
 
 **Opt-in pre-push reminder.** `sh src/scripts/install-storylines-pre-push.sh`
 installs a **non-blocking** local pre-push reminder that runs the validator; it
@@ -441,7 +442,7 @@ validation:
 - **Validator** — reports each cycle once as an informational finding.
 - **Graph/manifest** — marks participating edges `cycle: true`; Mermaid renders
   them with `==>`.
-- **Tests** — the shipped tax cycle is pinned structurally (`chain-content`),
+- **Tests** — the shipped arc loops are pinned structurally (`chain-content`),
   behaviourally (C1 harness), and in the manifest (`storyline-graph`).
 
 ---
@@ -522,6 +523,10 @@ fan out; `—` when terminal; the player-seen labels are `Accept` / `Reject`).
 | `evt-recession` | Economic Recession | storyline-economy | — | `evt-depression, evt-general-strike` |
 | `evt-strike-service` | Service Workers Strike | storyline-labor | — | `evt-general-strike` |
 | `evt-popular-menu` | Popular Menu Item | storyline-restaurant | — | `evt-farm-table` |
+| `evt-pandemic` | Pandemic | storyline-health | — | `evt-flu-outbreak` |
+| `evt-depression` | Depression | storyline-economy | — | `evt-recession` |
+| `evt-general-strike` | General Strike | storyline-labor | — | `evt-strike-service` |
+| `evt-farm-table` | Farm-to-Table Feature | storyline-restaurant | — | `evt-popular-menu` |
 
 Since the migration to the `options` model (`MS-0MV8KQQQ90044CM5`, Q4=B) every
 CSV-authored option carries `effectPolicy: 'apply'`: choosing **Reject** no
@@ -530,9 +535,25 @@ candidate successor (randomly, when the set has more than one entry). The
 migrated content kept its recognisable branches (`evt-recession` fanning out to
 `evt-depression` **or** `evt-general-strike` demonstrates the random fan-out).
 
-Terminal escalation cards (`evt-pandemic`, `evt-depression`,
-`evt-general-strike`, `evt-farm-table`) carry a storyline id for grouping but
-are **plain incidents** — they resolve normally when drawn.
+Every escalated thread beat above also authors its interventions in the same
+`options` cell with the declarative attributes (`MS-0MWZ7CA48008JDPJ`): a priced
+branch (`#cost`/`#extra`, e.g. `Accept|#cost=coins:150`) and a state-conditional
+branch (`#when`, e.g. `Reject|evt-flu-outbreak#when=reputation>=120>`, where a
+town with at least 120 reputation defuses the beat for free and a poorer town
+escalates one fuse stage). The weak branch routes back to the arc's opening card,
+so every arc is a deliberate loop (the tax cycle already shipped that way) and
+the flaw stays live until the player resolves it. No arc uses a runtime
+callback, so `STORYLINE_INTERVENTION_CALLBACK_ALLOWLIST` stays empty for
+content; `tests/main-street/storyline-content-threads.test.ts` asserts the
+priced and state-conditional branches for every arc.
+
+Each arc's escalated beat is a choice: it carries the arc's interventions, so a
+drawn beat pauses for a decision exactly as the opening card does. The tax arc
+ships two escalated beats (`evt-tax-error`, `evt-tax-inquiry`); the other four
+arcs ship one (`evt-pandemic`, `evt-depression`, `evt-general-strike`,
+`evt-farm-table`), which supplies both the warning and the crisis stage until a
+follow-up content item adds distinct per-stage beats and re-pins the draw
+baselines.
 
 ---
 

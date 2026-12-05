@@ -222,25 +222,43 @@ describe('F5 — arbitrary option/successor-set graph export', () => {
 
 // ── AC4: cycle marking ──────────────────────────────────────
 
-describe('AC4 — the shipped tax cycle is a marked cycle edge', () => {
-  it('the manifest reports the tax cycle and marks cycle edges', () => {
+describe('AC4 — every shipped arc loop is a marked cycle edge', () => {
+  it('the manifest reports each arc loop and marks its cycle edges', () => {
     const manifest = buildStorylineManifest(getEventTemplates());
-    expect(manifest.cycles).toHaveLength(1);
-    expect([...manifest.cycles[0]].sort()).toEqual(['evt-tax', 'evt-tax-error', 'evt-tax-inquiry']);
+    // Each arc's escalated beat routes back to its opening card (the content
+    // rewiring MS-0MWZ7CA48008JDPJ makes every arc a deliberate loop), so the
+    // shipped content has one cycle per arc.
+    expect(manifest.cycles).toHaveLength(5);
+    expect(manifest.cycles.map((path) => [...path].sort())).toEqual(
+      expect.arrayContaining([
+        ['evt-flu-outbreak', 'evt-pandemic'].sort(),
+        ['evt-depression', 'evt-recession'].sort(),
+        ['evt-general-strike', 'evt-strike-service'].sort(),
+        ['evt-farm-table', 'evt-popular-menu'].sort(),
+        ['evt-tax', 'evt-tax-error', 'evt-tax-inquiry'].sort(),
+      ]),
+    );
 
+    const cycleNodes = new Set(manifest.cycles.flat());
     const cycleEdges = manifest.edges.filter((e) => e.cycle);
-    expect(cycleEdges.length).toBe(3);
+    // Each arc loop contributes one edge per participating card: four
+    // two-card loops plus the three-card tax cycle = 11 cycle edges.
+    expect(cycleEdges.length).toBe(11);
     for (const edge of cycleEdges) {
-      expect(['evt-tax', 'evt-tax-error', 'evt-tax-inquiry']).toContain(edge.from);
-      expect(['evt-tax', 'evt-tax-error', 'evt-tax-inquiry']).toContain(edge.to);
+      expect(cycleNodes).toContain(edge.from);
+      expect(cycleNodes).toContain(edge.to);
     }
   });
 
   it('non-cycle storyline edges are not marked', () => {
     const manifest = buildStorylineManifest(getEventTemplates());
-    const fluEdge = manifest.edges.find((e) => e.from === 'evt-flu-outbreak' && e.to === 'evt-pandemic');
-    expect(fluEdge).toBeDefined();
-    expect(fluEdge!.cycle).toBe(false);
+    // The recession's cross-arc fan-out to the labour arc is a plain link;
+    // only the arc's own escalation → opening loop is a cycle edge.
+    const crossArc = manifest.edges.find(
+      (e) => e.from === 'evt-recession' && e.to === 'evt-general-strike',
+    );
+    expect(crossArc).toBeDefined();
+    expect(crossArc!.cycle).toBe(false);
   });
 
   it('the mermaid output marks cycle edges with a thickened arrow', () => {
@@ -249,14 +267,14 @@ describe('AC4 — the shipped tax cycle is a marked cycle edge', () => {
     expect(mermaid).toMatch(/evt_tax ==>\|Reject\| evt_tax_inquiry/);
     expect(mermaid).toMatch(/evt_tax_inquiry ==>\|Accept\| evt_tax_error/);
     expect(mermaid).toMatch(/evt_tax_error ==>\|Reject\| evt_tax/);
-    // Non-cycle edges remain `-->`.
-    expect(mermaid).toMatch(/evt_flu_outbreak -->\|Reject\| evt_pandemic/);
+    // Non-cycle edges remain `-->` (the cross-arc fan-out is a plain link).
+    expect(mermaid).toMatch(/evt_recession -\.->\|Reject\| evt_general_strike/);
   });
 
   it('the mermaid output renders choice cards as diamonds and plain cards as rounded', () => {
     const mermaid = renderMermaid(buildStorylineManifest(getEventTemplates()));
     expect(mermaid).toMatch(/evt_tax\{"Tax Audit/);
-    expect(mermaid).toMatch(/evt_depression\("Depression/);
+    expect(mermaid).toMatch(/evt_rainy\("Rainy Day/);
   });
 });
 
@@ -320,7 +338,7 @@ describe('AC2/AC5 — committed artefacts match the regenerated output', () => {
       'storyline-restaurant',
       'storyline-tax',
     ]);
-    expect(manifest.edges.length).toBe(15);
+    expect(manifest.edges.length).toBe(23);
   });
 });
 

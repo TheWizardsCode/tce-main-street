@@ -135,23 +135,37 @@ describe('MainStreetStorylineContentAdapter', () => {
       { from: 'evt-tax', label: 'Reject', to: 'evt-tax-inquiry', random: false, candidateIndex: 0, cycle: true, effectPolicy: 'apply' },
     ]);
 
-    // The three-card tax arc is reported as a cycle (paths of base ids).
-    expect(manifest.cycles).toEqual([['evt-tax', 'evt-tax-error', 'evt-tax-inquiry']]);
+    // Every arc loops (its escalated beat routes back to its opening card),
+    // so each is reported as a cycle path of base ids.
+    expect(manifest.cycles.map((path) => [...path].sort())).toEqual(
+      expect.arrayContaining([
+        ['evt-tax', 'evt-tax-error', 'evt-tax-inquiry'].sort(),
+        ['evt-flu-outbreak', 'evt-pandemic'].sort(),
+      ]),
+    );
+    expect(manifest.cycles).toHaveLength(5);
 
     // A random branch keeps one edge per candidate, in declaration order.
     const recessionReject = manifest.edges.filter(
       (edge) => edge.from === 'evt-recession' && edge.label === 'Reject',
     );
     expect(recessionReject).toEqual([
-      { from: 'evt-recession', label: 'Reject', to: 'evt-depression', random: true, candidateIndex: 0, cycle: false, effectPolicy: 'apply' },
+      // Depression loops back to the recession (cycle edge); the cross-arc
+      // labour branch is a plain link.
+      { from: 'evt-recession', label: 'Reject', to: 'evt-depression', random: true, candidateIndex: 0, cycle: true, effectPolicy: 'apply' },
       { from: 'evt-recession', label: 'Reject', to: 'evt-general-strike', random: true, candidateIndex: 1, cycle: false, effectPolicy: 'apply' },
     ]);
 
-    // The two funded arcs are linked; the terminal arcs end at their last card.
+    // The opening cards are linked to their first escalated beat, and every
+    // escalated beat is itself a choice that routes to its crisis beat.
     expect(manifest.edges.filter((edge) => edge.from === 'evt-flu-outbreak').map((edge) => edge.to)).toContain(
       'evt-pandemic',
     );
-    expect(manifest.edges.filter((edge) => edge.from === 'evt-general-strike')).toEqual([]);
+    expect(
+      manifest.edges
+        .filter((edge) => edge.from === 'evt-general-strike' && edge.label === 'Reject')
+        .map((edge) => edge.to),
+    ).toEqual(['evt-strike-service']);
   });
 
   it('keeps every non-story-line card in the ungrouped bucket (no dropped row)', () => {
@@ -188,7 +202,8 @@ describe('MainStreetStorylineContentAdapter', () => {
     expect(byId.get('evt-tax')?.impact).toBe('−45% coins · −300 coins');
 
     expect(byId.get('evt-farm-table')?.impact).toBe('+400 coins · +65 reputation');
-    expect(byId.get('evt-general-strike')?.isChoice).toBe(false);
+    expect(byId.get('evt-general-strike')?.isChoice).toBe(true);
+    expect(byId.get('evt-general-strike')?.optionCount).toBe(2);
     expect(byId.get('evt-tax')?.isChoice).toBe(true);
     expect(byId.get('evt-tax')?.optionCount).toBe(2);
   });

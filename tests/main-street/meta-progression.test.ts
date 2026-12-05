@@ -188,11 +188,11 @@ describe('Meta-Progression System', () => {
     });
 
     it('Tier 12 cumulative pool covers full catalog (175 tiered templates)', () => {
-      // 175 = 154 (post-Group-D + 21 staff tiers) + 8 chain-event templates
+      // 179 = 154 (post-Group-D + 21 staff tiers) + 8 chain-event templates
       // added by content child CG-0MTT7FC7A000AA58 (producer-approved 2026-09-09)
       // + 4 business-specialist staff (CG-0MTIOLY2A0092OT1) + 7 Irish-holiday events (CG-0MTT0K9RX0004QTE)
       // + 1 producer-added Charity Shop business (MS-0MUAYBAHW007RMSL)
-      // + 1 Investor staff (MS-0MTISBYLS009936W).
+      // + 1 Investor staff (MS-0MTISBYLS009936W)
       expect(TIER_DEFINITIONS['tier-12'].cumulativeCardIds).toHaveLength(175);
     });
 

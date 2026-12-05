@@ -462,17 +462,19 @@ describe('AC4 — CompetitiveGreedyStrategy validation', () => {
 
 describe('Elimination & last-standing alignment', () => {
   it('reports an eliminated seat with its own loss reason, not the run reason', () => {
-    // 'cf-elim-4-26' ends by last-standing: the AI is eliminated and the
+    // 'cf-elim-4-19' ends by last-standing: the AI is eliminated and the
     // human wins. The healthy winner must not be attributed the collapsed
-    // seat's reason. (The fixture seed was updated from 'cf-elim-4-45' when
-    // the thread fuse and beat precedence (MS-0MWZ7C4HQ001STL4) shifted every
-    // seeded draw; earlier updates: 'cf-elim-4-162' when the arc-pool selection
-    // (MS-0MWZ7C3I7005JYQO) shifted every seeded draw; 'cf-elim-4-3' when the
-    // upgrade draw-weight mechanism (MS-0MUYK08I1004I19W) shifted every seeded
-    // draw; 'cf-elim-4-x-4' when the Investor staff card was added
-    // (MS-0MTISBYLS009936W), 'cf-elim-4-7' under MS-0MUX8J9KJ005ZKDW,
-    // 'ac1-cap-5' under MS-0MUVB2ZES005V83Y.)
-    const run = runCompetitiveSeed('cf-elim-4-26', 4);
+    // seat's reason. (The fixture seed was updated from 'cf-elim-4-26' when
+    // the arc content rewiring (MS-0MWZ7CA48008JDPJ) turned the escalated
+    // thread beats into priced choices and shifted the seeded runs; earlier
+    // updates: 'cf-elim-4-26' when the thread fuse and beat precedence
+    // (MS-0MWZ7C4HQ001STL4) shifted every seeded draw; 'cf-elim-4-45' at
+    // thread land; 'cf-elim-4-162' for the arc-pool selection
+    // (MS-0MWZ7C3I7005JYQO); 'cf-elim-4-3' for the upgrade draw-weight
+    // mechanism (MS-0MUYK08I1004I19W); 'cf-elim-4-x-4' when the Investor staff
+    // card was added (MS-0MTISBYLS009936W); 'cf-elim-4-7' under
+    // MS-0MUX8J9KJ005ZKDW; 'ac1-cap-5' under MS-0MUVB2ZES005V83Y.)
+    const run = runCompetitiveSeed('cf-elim-4-19', 4);
     expect(run.endReason).toBe('last_standing');
     expect(run.winnerId).toBe(0);
 

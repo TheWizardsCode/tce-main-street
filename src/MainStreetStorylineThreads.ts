@@ -524,11 +524,13 @@ export function isStorylineInterventionLive(thread: StorylineThread): boolean {
  *
  * 1. a `successorResolver` callback (a listed, documented hook), when present;
  * 2. the first matching `conditionalSuccessors` rule, in declaration order;
- * 3. the option's single `successorId` (the deterministic fallback).
+ * 3. the option's single successor — `successorId` (registry options) or, for
+ *    a CSV-authored option, its one-entry `successorIds` candidate set.
  *
- * A `null`/absent `successorId` ends the arc: the thread is defused
- * (`resolved`). A non-null id means the arc is still running, so the thread
- * advances one fuse step.
+ * A `null`/absent successor ends the arc: the thread is defused (`resolved`).
+ * A non-null id means the arc is still running, so the thread advances one
+ * fuse step. A multi-candidate set is never drawn here (the branch stays
+ * RNG-free), so it reads as terminal.
  */
 export interface ThreadInterventionBranch {
   /** The successor card id the branch selects, or `null` when the arc ends. */
@@ -549,6 +551,14 @@ export function selectInterventionSuccessor(
   state: MainStreetState,
   option: StorylineOption,
 ): ThreadInterventionBranch {
+  // A CSV-authored option carries its ordered candidate set in `successorIds`
+  // (the `label|cardA,cardB` head), never in the registry-only
+  // `successorId`; a single-candidate set is therefore the deterministic
+  // content fallback. Multi-candidate sets are deliberately *not* drawn here
+  // (a thread branch consumes no RNG), so they fall through to `null`.
+  const fallbackSuccessorId =
+    option.successorId ??
+    (option.successorIds && option.successorIds.length === 1 ? option.successorIds[0]! : null);
   if (option.successorResolver) {
     const resolved = option.successorResolver(state);
     return { successorId: resolved ?? null, matchedRule: true };
@@ -561,9 +571,9 @@ export function selectInterventionSuccessor(
     };
     const match = rules.find((rule) => evaluateCondition(rule.when, resources));
     if (match) return { successorId: match.successorId ?? null, matchedRule: true };
-    return { successorId: option.successorId ?? null, matchedRule: false };
+    return { successorId: fallbackSuccessorId, matchedRule: false };
   }
-  return { successorId: option.successorId ?? null, matchedRule: false };
+  return { successorId: fallbackSuccessorId, matchedRule: false };
 }
 
 // ── Run payoffs: perks and burnout debuffs (MS-0MWZ7C7WH00578YD) ──

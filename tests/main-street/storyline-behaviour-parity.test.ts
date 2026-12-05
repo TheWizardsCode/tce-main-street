@@ -36,6 +36,7 @@ import {
   setupMainStreetGame,
   serializeMainStreetState,
   addLogShared,
+  syncResourceBankToLedger,
   type MainStreetState,
 } from '../../src/MainStreetState';
 import {
@@ -88,6 +89,14 @@ function makeEngine(): StorylineEngineAdapter<MainStreetState, EventCard> {
       coins: state.resourceBank.coins,
       reputation: state.resourceBank.reputation,
     }),
+    // Declarative `cost` / `extraEffect` settlement (the production adapter's
+    // seam): without it a priced option's parity comparison against the Main
+    // Street resolver would differ on coinChange.
+    applyResourceDelta: (state, delta) => {
+      state.resourceBank.coins += delta.coins ?? 0;
+      state.resourceBank.reputation += delta.reputation ?? 0;
+      syncResourceBankToLedger(state);
+    },
     appendLog: (state, text) => addLogShared(state, text, 'neutral'),
     getActivityLog: (state) => state.activityLog,
     getTemplate: (id) => getEventTemplates().find((t) => t.id === id) ?? null,

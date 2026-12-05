@@ -143,12 +143,30 @@ export function eventHasStoryline(event: EventCard): boolean {
 /**
  * Returns the ordered option list for an event (empty when non-choice).
  * When `state` is provided, condition-filtered options are omitted.
+ *
+ * The core compiler applies the documented draw-time `'omit'` policy to
+ * **registered** option lists only: a CSV-authored `options` cell is parsed
+ * without the affordability gate. Main Street's shipped thread beats are
+ * CSV-first and priced, so this wrapper applies the same documented policy to
+ * every compiled option the player is offered (`isOptionAffordable`, the single
+ * affordability source of truth). Without it a priced CSV option would be
+ * presented to a player — or to the AI's action enumeration — who cannot pay
+ * it, and the resolution refusal would surface as an error instead of an
+ * absent door.
  */
 export function getStorylineOptions(
   event: EventCard,
   state?: MainStreetState,
 ): StorylineOption[] {
-  return compileStorylineFromEvent(event, state).compiledOptions;
+  const compiled = compileStorylineFromEvent(event, state);
+  if (!state) return compiled.compiledOptions;
+  const resources = {
+    coins: state.resourceBank.coins,
+    reputation: state.resourceBank.reputation,
+  };
+  return compiled.compiledOptions.filter((option) =>
+    isOptionAffordable(option, resources),
+  );
 }
 
 /**
@@ -188,6 +206,12 @@ export function resolveStorylineOption(
  * Creates a new pending storyline choice from a drawn event. With `state`
  * supplied, the condition-filtered option list is snapshotted at draw time.
  *
+ * The snapshot is re-filtered through {@link getStorylineOptions} so the
+ * draw-time affordability policy also covers CSV-authored options (the core
+ * snapshot only gates registered lists). A priced option the player cannot
+ * afford is therefore absent from the frozen list, never offered and then
+ * refused.
+ *
  * Returns `null` for an event with neither a compiled option list nor a
  * registered one — the options-only definition of "not a choice".
  */
@@ -195,10 +219,14 @@ export function createPendingStorylineChoice(
   event: EventCard,
   state?: MainStreetState,
 ): PendingEventChoice | null {
-  return getMainStreetStorylineSystem().createPendingStorylineChoice(
+  const pending = getMainStreetStorylineSystem().createPendingStorylineChoice(
     event,
     state,
   ) as PendingEventChoice | null;
+  if (pending && state) {
+    pending.options = getStorylineOptions(event, state);
+  }
+  return pending;
 }
 
 /**

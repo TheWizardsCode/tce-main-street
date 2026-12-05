@@ -369,6 +369,11 @@ describe('Monte Carlo storyline capture', () => {
       'evt-tax',
       'evt-tax-error',
       'evt-tax-inquiry',
+      // Escalated thread beats are choices too (MS-0MWZ7CA48008JDPJ).
+      'evt-pandemic',
+      'evt-depression',
+      'evt-general-strike',
+      'evt-farm-table',
     ]);
     for (const record of captured) {
       expect(choiceEvents.has(record.baseEventId)).toBe(true);

@@ -368,12 +368,19 @@ describe('AC2 — multi-option storylines', () => {
     expect(createPendingStorylineChoice(terminal)).toBeNull();
   });
 
-  it('AC1 — the shipped terminal escalation cards are not choice cards', () => {
-    for (const id of ['evt-depression', 'evt-pandemic', 'evt-general-strike', 'evt-farm-table']) {
+  it('AC1 — the shipped escalation beats are choice cards (thread interventions in content)', () => {
+    // Every escalated thread beat carries the arc's priced and state-aware
+    // interventions, so it is a choice card and resolution pauses on it.
+    for (const id of [
+      'evt-depression',
+      'evt-pandemic',
+      'evt-general-strike',
+      'evt-farm-table',
+    ]) {
       const t = getEventTemplates().find((c) => c.id === id) as EventCard;
       expect(t, `${id} must exist`).toBeDefined();
-      expect(getStorylineOptions(t!), `${id} must not be a choice`).toHaveLength(0);
-      expect(eventHasStoryline(t!), `${id} must not intercept resolution`).toBe(false);
+      expect(getStorylineOptions(t!), `${id} must be a choice`).toHaveLength(2);
+      expect(eventHasStoryline(t!), `${id} must intercept resolution`).toBe(true);
     }
   });
 

@@ -38,6 +38,13 @@ import {
  * lasting debuff, so headless micro-economy outcomes legitimately move while
  * the loans-off no-drift contract stays intact. Values re-captured from the
  * same fixed seed list.
+ *
+ * Re-pinned for the arc content rewiring (MS-0MWZ7CA48008JDPJ): the escalated
+ * thread beats now present priced / state-conditional interventions, so a
+ * seeded run that meets one resolves a choice instead of applying the plain
+ * incident immediately and the micro-economy aggregates move with it. The
+ * loans-off no-drift contract is unchanged; values re-captured from the same
+ * fixed seed list.
  */
 describe('loan headless determinism baseline (pre-loan golden record)', () => {
   it('plain endTurnHeadless loop matches the recorded baseline', () => {
@@ -47,19 +54,19 @@ describe('loan headless determinism baseline (pre-loan golden record)', () => {
     expect(aggregates.wins).toBe(0);
     expect(aggregates.losses).toBe(5);
     expect(aggregates.bankruptcies).toBe(5);
-    expect(aggregates.meanTurns).toBeCloseTo(21.4, 6);
-    expect(aggregates.meanFinalScore).toBeCloseTo(595.8, 6);
+    expect(aggregates.meanTurns).toBeCloseTo(21, 6);
+    expect(aggregates.meanFinalScore).toBeCloseTo(522, 6);
   });
 
   it(`Monte Carlo batch runner (${LOAN_HEADLESS_BASELINE_STRATEGY}) matches the recorded baseline`, () => {
     const aggregates = runMonteCarloHeadlessBaseline();
 
     expect(aggregates.gamesPlayed).toBe(5);
-    expect(aggregates.wins).toBe(3);
-    expect(aggregates.losses).toBe(2);
-    expect(aggregates.bankruptcies).toBe(2);
-    expect(aggregates.meanTurns).toBeCloseTo(17.4, 6);
-    expect(aggregates.meanFinalScore).toBeCloseTo(7733.4, 6);
+    expect(aggregates.wins).toBe(1);
+    expect(aggregates.losses).toBe(4);
+    expect(aggregates.bankruptcies).toBe(4);
+    expect(aggregates.meanTurns).toBeCloseTo(10, 6);
+    expect(aggregates.meanFinalScore).toBeCloseTo(3043, 6);
   });
 
   it('reproduces the same plain-loop results from a fresh state (seed determinism)', () => {
