@@ -18,6 +18,7 @@ import { hasPeekCapableStaff } from './MainStreetStaffSkills';
 import { recordOneOffAttribution } from './MainStreetOneOffAttribution';
 import type { MainStreetState } from './MainStreetState';
 import { addLog, syncResourceBankToLedger, describeEventEffects, classifyEffect } from './MainStreetState';
+import { computeBusinessAcquisitionPricing } from './MainStreetStaffBuffs';
 import { applyThreadIntervention } from './MainStreetStoryline';
 import { consumeFreeIntervention, hasFreeIntervention } from './MainStreetStorylineThreads';
 
@@ -91,15 +92,37 @@ function dispatchPlayerAction(
       }
     }
     case 'buy-business': {
-      const hadBanked = (state.bankedActions ?? 0) > 0;
-      consumeAction(state);
+      // Composite-parity pricing (MS-0MXAX1TY40051RS8): the AI's single-turn
+      // market→street acquisition must charge exactly what the player's
+      // same-turn take-and-place charges. Resolve the composite decision from
+      // the PRE-consumption action count (mirroring the player drag): ≥ 2
+      // actions → 2 actions at the discount-first listed cost; ≤ 1 action → 1
+      // action at the discount-first +50% premium. `purchaseBusiness` is
+      // handed the already-resolved final price, so this path keeps its
+      // established "Placed …" log and one-off attribution.
+      const card = state.market.cards.find(c => c.id === action.cardId);
+      const pricing = card
+        ? computeBusinessAcquisitionPricing(
+            state,
+            card.cost,
+            action.slotIndex,
+            state.actionsRemaining ?? 1,
+          )
+        : { actions: 1, premiumApplies: true, price: 0 };
+      // Exact pre-action snapshot so a failed 1-or-2-action acquisition restores
+      // the budget and the banked-action decrement precisely (an incremental
+      // restore would over-credit `bankedActions` when two actions are spent).
+      const actionsBefore = state.actionsRemaining;
+      const bankedBefore = state.bankedActions ?? 0;
       try {
-        return purchaseBusiness(state, action.cardId, action.slotIndex);
+        for (let i = 0; i < pricing.actions; i += 1) consumeAction(state);
+        // Charge the exact applicable composite price resolved above
+        // (premium at 1 action, listed at ≥ 2). `purchaseBusiness` keeps its
+        // established "Placed …" log and one-off attribution.
+        return purchaseBusiness(state, action.cardId, action.slotIndex, pricing.price);
       } catch (e) {
-        state.actionsRemaining += 1;
-        if (hadBanked) {
-          state.bankedActions = Math.min(2, (state.bankedActions ?? 0) + 1);
-        }
+        state.actionsRemaining = actionsBefore;
+        state.bankedActions = bankedBefore;
         throw e;
       }
     }

@@ -694,7 +694,12 @@ describe('undo/redo and multi-seat turns keep attribution truthful (AC6)', () =>
     // Drive the same action twice (execute, undo-restore, execute again)
     // through the same engine seam the scene command layer uses; the bought
     // card leaves the market each pass, so it is restored between passes.
+    // Each pass resets the seat's budget: a 2-action composite now spends both
+    // actions on one acquisition (MS-0MXAX1TY40051RS8), so the attribution
+    // contract is exercised independently of the action economy.
     for (let pass = 0; pass < 2; pass++) {
+      state.players![0].actionBudget = 2;
+      state.bankedActions = 0;
       state.market.cards = [biz];
       const before = state.activityLog.length;
       driveAction(state, { type: 'buy-business', cardId: biz.id, slotIndex: pass }, { seatId: 0 });

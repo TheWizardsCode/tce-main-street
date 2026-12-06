@@ -2,6 +2,7 @@ import { createSeededRng } from '@core-engine';
 import { setupMainStreetGame, createCompetitiveState, seedToNumber, type MainStreetState } from './MainStreetState';
 import { executeAction, executeWeekStart, executeCompetitiveWeekStart, endCompetitiveMarketTurn, resolveCompetitiveClosingPhases, resolveCompetitivePendingChoice, resolveCompetitivePendingPiggyback, processEndOfTurn, projectPiggybackEventReward, piggybackJoinFullyCost, resolvePendingLoanOffer, resolveCompetitiveLoanOffer, type PlayerAction } from './MainStreetEngine';
 import { canPurchaseEvent, getAffordableBusinessCards, getAffordableUpgradeCards, getEmptySlots } from './MainStreetMarket';
+import { computeBusinessAcquisitionPricing } from './MainStreetStaffBuffs';
 import { GreedyStrategy, BankingGreedyStrategy, RandomStrategy, MainStreetAiPlayer, resolveAiEventChoice, bindCompetitiveSeat, restoreCompetitiveSeat, CompetitiveGreedyStrategy, decidePiggybackForAllSeats, type MainStreetAiStrategy } from './MainStreetAiStrategy';
 import { DIFFICULTY_NAMES } from './MainStreetDifficulty';
 import type { DifficultyName } from './MainStreetDifficulty';
@@ -219,7 +220,18 @@ function chooseMarketGreedyActions(state: MainStreetState): PlayerAction[] {
   if (affordable.length > 0 && emptySlots.length > 0) {
     const card = affordable[0];
     const slot = emptySlots[0];
-    actions.push({ type: 'buy-business', cardId: card.id, slotIndex: slot });
+    // Gate on the same applicable composite price the engine will charge, so
+    // the legacy planner never plans an acquisition it cannot afford (the run
+    // loop swallows executeAction throws — MS-0MXAX1TY40051RS8).
+    const pricing = computeBusinessAcquisitionPricing(
+      state,
+      card.cost,
+      slot,
+      state.actionsRemaining ?? 1,
+    );
+    if (state.resourceBank.coins >= pricing.price) {
+      actions.push({ type: 'buy-business', cardId: card.id, slotIndex: slot });
+    }
   }
 
   actions.push({ type: 'end-turn' });
@@ -259,9 +271,18 @@ export function chooseDemoGreedyActions(state: MainStreetState): PlayerAction[] 
 
   for (const card of affordable) {
     if (emptySlots.length === 0) break;
-    if (state.resourceBank.coins < card.cost) break;
-    if (!spendAction()) break;
-    const slot = emptySlots.shift()!;
+    // Stop when no action remains; the composite resolves its price/action
+    // cost from the remaining budget (premium at 1, listed + 2 at ≥ 2).
+    if (actionBudget <= 0) break;
+    const slot = emptySlots[0];
+    const pricing = computeBusinessAcquisitionPricing(state, card.cost, slot, actionBudget);
+    // Gate on the applicable price, not the listed cost — the legacy run loop
+    // swallows executeAction throws, so an over-priced plan would otherwise be
+    // silently skipped (MS-0MXAX1TY40051RS8).
+    if (state.resourceBank.coins < pricing.price) break;
+    if (actionBudget < pricing.actions) break;
+    actionBudget -= pricing.actions;
+    emptySlots.shift();
     actions.push({ type: 'buy-business', cardId: card.id, slotIndex: slot });
     break;
   }

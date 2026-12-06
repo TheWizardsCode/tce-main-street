@@ -151,6 +151,10 @@ describe('bounded risk: default path honours the liquidity floor', () => {
     const state = createPlacementScenario({
       coins: 250 + PLACEMENT_LIQUIDITY_FLOOR,
       market: [business],
+      // A 2-action Golden Mile day charges the discount-first listed cost,
+      // isolating the bounded-risk gate from the same-turn premium (which is
+      // pinned separately in ai-acquisition-premium.test.ts).
+      actionsRemaining: 2,
     });
 
     const action = choose(state);

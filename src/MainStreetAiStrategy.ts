@@ -20,7 +20,7 @@ import type { AiStrategyBase } from '@ai';
 import { AiPlayer as AiPlayerBase, pickRandom, pickBest } from '@ai';
 import { recordMainStreetEvent } from './MainStreetTranscript';
 import { hasPeekCapableStaff, staffCardScope } from './MainStreetStaffSkills';
-import { computePurchaseCostDiscount, computeEffectiveBusinessPurchaseCost } from './MainStreetStaffBuffs';
+import { computePurchaseCostDiscount, computeEffectiveBusinessPurchaseCost, computeBusinessAcquisitionPricing } from './MainStreetStaffBuffs';
 import { syncResourceBankToLedger, type MainStreetState, type PlayerRecord } from './MainStreetState';
 import { BASE_HAND_CAPACITY } from './MainStreetStateSetup';
 import {
@@ -316,6 +316,7 @@ function communitySpacePlacementValueAt(
   horizon: number,
   penalty: number,
   playerId?: number,
+  purchaseCost?: number,
 ): PlacementValue {
   const grid = state.streetGrid;
   const placed = [...grid];
@@ -344,7 +345,10 @@ function communitySpacePlacementValueAt(
     : neighbourSynergyGain(grid, placed, slotIndex, bonusPerNeighbor);
   const gross = (ownIncome + neighbourIncome + ownReputation) * horizon;
   const runningCost = (card.ongoingCost ?? 0) * horizon;
-  const cost = computeEffectiveBusinessPurchaseCost(state, card.cost);
+  // The buy-business path passes the applicable same-turn composite price so
+  // the score agrees with the charge (MS-0MXAX1TY40051RS8). Hand placements
+  // (cost-at-play) keep the discount-first listed cost.
+  const cost = purchaseCost ?? computeEffectiveBusinessPurchaseCost(state, card.cost);
   return { gross, net: gross - cost - runningCost - penalty };
 }
 
@@ -391,6 +395,7 @@ export function scoreCommunitySpacePlacement(
   slotIndex: number,
   horizon: number,
   playerId?: number,
+  purchaseCost?: number,
 ): number {
   return communitySpacePlacementValueAt(
     state,
@@ -399,6 +404,7 @@ export function scoreCommunitySpacePlacement(
     horizon,
     COMMUNITY_SPACE_SCORE_PENALTY,
     playerId,
+    purchaseCost,
   ).net;
 }
 
@@ -833,10 +839,17 @@ export function enumerateLegalActions(state: MainStreetState): PlayerAction[] {
   }
 
   // ── buy-business (direct buy-and-place, pays immediately) ──
+  // The same-turn acquisition now charges the player's composite price, so
+  // the gate must use the applicable price (premium at 1 action, listed + 2
+  // actions at ≥ 2) rather than the bare listed cost
+  // (MS-0MXAX1TY40051RS8).
+  const acquisitionActions = state.actionsRemaining ?? 1;
   for (const card of state.market.cards) {
     if (card.family !== 'business' && card.family !== 'community-space') continue;
     for (const slotIndex of emptySlots) {
-      const result = canPurchaseBusiness(state, card.id, slotIndex);
+      const result = canPurchaseBusiness(state, card.id, slotIndex, {
+        actionsRemaining: acquisitionActions,
+      });
       if (result.legal) {
         actions.push({ type: 'buy-business', cardId: card.id, slotIndex });
       }
@@ -1765,13 +1778,11 @@ function isRiskAcceptablePlacement(
   state: MainStreetState,
   card: BusinessCard | CommunitySpaceCard,
   score: number,
+  price: number = computeEffectiveBusinessPurchaseCost(state, card.cost),
 ): boolean {
   if (score > 0) return true;
   if (card.family !== 'business') return false;
-  return isPlacementRiskAffordable(
-    state,
-    computeEffectiveBusinessPurchaseCost(state, card.cost),
-  );
+  return isPlacementRiskAffordable(state, price);
 }
 
 /**
@@ -1966,7 +1977,16 @@ const chooseGreedyAction = (
           return false;
         }
         const score = scoreBusinessAction(state, a);
-        return isPlacementEligible(state, a, score) && isRiskAcceptablePlacement(state, card, score);
+        const cardPricing = computeBusinessAcquisitionPricing(
+          state,
+          card.cost,
+          a.slotIndex,
+          state.actionsRemaining ?? 1,
+        );
+        return (
+          isPlacementEligible(state, a, score) &&
+          isRiskAcceptablePlacement(state, card, score, cardPricing.price)
+        );
       });
     if (businessActions.length > 0) {
       return pickBest(businessActions, a => scoreBusinessAction(state, a), rng);
@@ -2371,8 +2391,24 @@ function scoreBusinessAction(
   if (!card) return 0;
 
   const horizon = aiPlanningHorizon(state);
+  // Charge the same applicable composite price the engine will deduct
+  // (premium at 1 action, listed + 2 actions at ≥ 2) so valuation cannot
+  // disagree with the charge (MS-0MXAX1TY40051RS8).
+  const pricing = computeBusinessAcquisitionPricing(
+    state,
+    card.cost,
+    action.slotIndex,
+    state.actionsRemaining ?? 1,
+  );
   if (card.family === 'community-space') {
-    return scoreCommunitySpacePlacement(state, card, action.slotIndex, horizon);
+    return scoreCommunitySpacePlacement(
+      state,
+      card,
+      action.slotIndex,
+      horizon,
+      undefined,
+      pricing.price,
+    );
   }
 
   // Simulate placement: shallow-clone the grid and insert the new card
@@ -2386,7 +2422,7 @@ function scoreBusinessAction(
     state.config.synergyBonusPerNeighbor,
   );
 
-  return (card.baseIncome + projectedSynergyBonus) * horizon - computeEffectiveBusinessPurchaseCost(state, card.cost);
+  return (card.baseIncome + projectedSynergyBonus) * horizon - pricing.price;
 }
 
 /**
@@ -3063,10 +3099,20 @@ export function enumerateCompetitiveLegalActions(
   }
 
   // ── buy-business (direct buy-and-place) ───────────────────
+  // Charge the applicable composite price (premium at 1 action, listed + 2
+  // actions at ≥ 2) and gate on it, so the seat never enumerates an
+  // acquisition it cannot afford at the charged price (MS-0MXAX1TY40051RS8).
+  const acquisitionActions = state.actionsRemaining ?? budget;
   for (const card of state.market.cards) {
     if (card.family !== 'business' && card.family !== 'community-space') continue;
-    if (coins < computeEffectiveBusinessPurchaseCost(state, card.cost)) continue;
     for (const slotIndex of emptySlots) {
+      const pricing = computeBusinessAcquisitionPricing(
+        state,
+        card.cost,
+        slotIndex,
+        acquisitionActions,
+      );
+      if (coins < pricing.price) continue;
       actions.push({ type: 'buy-business', cardId: card.id, slotIndex });
     }
   }
@@ -3317,11 +3363,27 @@ function competitiveBusinessScore(
     | undefined;
   if (!card) return 0;
   const actingPlayerId = playerId ?? state.activePlayerId ?? 0;
+  // Charge the same applicable composite price the engine will deduct
+  // (premium at 1 action, listed + 2 actions at ≥ 2) so valuation cannot
+  // disagree with the charge (MS-0MXAX1TY40051RS8).
+  const pricing = computeBusinessAcquisitionPricing(
+    state,
+    card.cost,
+    slotIndex,
+    state.actionsRemaining ?? 1,
+  );
   // Community spaces keep the separate (ownership-aware) placement value in
   // competitive mode too, so the two scoring paths cannot diverge (AC2,
   // competitive mirror).
   if (card.family === 'community-space') {
-    return scoreCommunitySpacePlacement(state, card, slotIndex, horizon, actingPlayerId);
+    return scoreCommunitySpacePlacement(
+      state,
+      card,
+      slotIndex,
+      horizon,
+      actingPlayerId,
+      pricing.price,
+    );
   }
   const simulatedGrid = [...state.streetGrid];
   simulatedGrid[slotIndex] = card;
@@ -3343,7 +3405,7 @@ function competitiveBusinessScore(
   );
   return (
     (card.baseIncome + projectedSynergy) * horizon -
-    computeEffectiveBusinessPurchaseCost(state, card.cost) -
+    pricing.price -
     opponent * horizon
   );
 }
@@ -3665,16 +3727,16 @@ function isCompetitiveStrongHand(
  * placement is accepted while the seat's own coins stay inside the liquidity
  * floor (or the debt ceiling for a strong hand).
  */
-function isCompetitiveRiskAcceptable(
+export function isCompetitiveRiskAcceptable(
   state: MainStreetState,
   player: PlayerRecord,
   card: BusinessCard | CommunitySpaceCard,
   score: number,
+  price: number = computeEffectiveBusinessPurchaseCost(state, card.cost),
 ): boolean {
   if (score > 0) return true;
   if (card.family !== 'business') return false;
-  const remaining =
-    (player.coins ?? 0) - computeEffectiveBusinessPurchaseCost(state, card.cost);
+  const remaining = (player.coins ?? 0) - price;
   const floor = isCompetitiveStrongHand(state, player)
     ? -MAX_PLACEMENT_DEBT
     : PLACEMENT_LIQUIDITY_FLOOR;
@@ -3763,9 +3825,15 @@ export const CompetitiveGreedyStrategy: MainStreetAiStrategy = {
           return false;
         }
         const value = score(a);
+        const cardPricing = computeBusinessAcquisitionPricing(
+          state,
+          card.cost,
+          a.slotIndex,
+          state.actionsRemaining ?? player.actionBudget ?? 1,
+        );
         return (
           isCompetitivePlacementEligible(state, player, a, value) &&
-          isCompetitiveRiskAcceptable(state, player, card, value)
+          isCompetitiveRiskAcceptable(state, player, card, value, cardPricing.price)
         );
       });
     if (businessActions.length > 0) {

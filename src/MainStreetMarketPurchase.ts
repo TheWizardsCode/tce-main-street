@@ -20,7 +20,7 @@ import { resolveEvent, raisePiggybackDecisions } from './MainStreetEngine';
 import type { PurchaseResult } from './MainStreetMarketTypes';
 import { findTargetBusinessSlot } from './MainStreetMarketUtils';
 import { canAddToHand, validateHandIndex } from './MainStreetMarketHand';
-import { computeUpgradeCostDiscount, computePurchaseCostDiscount } from './MainStreetStaffBuffs';
+import { computeUpgradeCostDiscount, computePurchaseCostDiscount, computeEffectiveBusinessPurchaseCost, computeBusinessAcquisitionPricing } from './MainStreetStaffBuffs';
 import { recordOneOffAttribution } from './MainStreetOneOffAttribution';
 
 /**
@@ -237,12 +237,22 @@ export function upgradeDragVetoReason(
  * @param state   Current game state.
  * @param cardId  ID of the Business card in the market.
  * @param slotIndex  Target street grid slot (0-based).
+ * @param options Optional price-aware gating. When `actionsRemaining` is
+ *                supplied, the affordability check uses the applicable
+ *                same-turn composite price/action rule
+ *                ({@link computeBusinessAcquisitionPricing}) instead of the
+ *                plain discounted listed cost — so the AI/harness never
+ *                enumerate an acquisition it cannot afford at the charged
+ *                price. Omitted keeps the legacy listed-cost gate used by the
+ *                player drag/click pre-gates (whose own composite check is
+ *                applied separately).
  * @returns LegalityResult indicating whether the action is permitted.
  */
 export function canPurchaseBusiness(
   state: MainStreetState,
   cardId: string,
   slotIndex: number,
+  options?: { actionsRemaining?: number },
 ): LegalityResult {
   // Find card in market
   const card = state.market.cards.find(c => c.id === cardId);
@@ -260,13 +270,24 @@ export function canPurchaseBusiness(
     };
   }
 
-  // Check coins against the effective (discounted) cost.
-  // Delivery Driver adjacency discount (GDD D.4.3 / MS-0MW3JXF6U00753LB):
-  // resolved against the destination slot, so it never leaks street-wide.
-  const purchaseDiscount = computePurchaseCostDiscount(state, slotIndex);
-  const effectiveCost = Math.max(0, card.cost - purchaseDiscount);
-  if (state.resourceBank.coins < effectiveCost) {
-    return { legal: false, reason: `Not enough coins. Need ${effectiveCost}, have ${state.resourceBank.coins}.` };
+  // Check coins against the applicable cost. By default this is the effective
+  // (discounted) listed cost. When a pre-consumption action budget is supplied
+  // (AI/harness), it is the same composite price the acquisition will charge:
+  // 2 actions → discount-first listed cost; 1 action → discount-first +50%
+  // premium. Delivery Driver adjacency discount (GDD D.4.3 /
+  // MS-0MW3JXF6U00753LB) is resolved against the destination slot, so it never
+  // leaks street-wide.
+  const applicableCost =
+    options?.actionsRemaining !== undefined
+      ? computeBusinessAcquisitionPricing(
+          state,
+          card.cost,
+          slotIndex,
+          options.actionsRemaining,
+        ).price
+      : computeEffectiveBusinessPurchaseCost(state, card.cost, slotIndex);
+  if (state.resourceBank.coins < applicableCost) {
+    return { legal: false, reason: `Not enough coins. Need ${applicableCost}, have ${state.resourceBank.coins}.` };
   }
 
   // Validate slot index
@@ -482,6 +503,13 @@ export function canPlayEvent(
  * @param state     Current game state (mutated in-place).
  * @param cardId    ID of the Business card in the market.
  * @param slotIndex Target street grid slot (0-based).
+ * @param priceOverride Optional final coin price to charge instead of the
+ *                      discount-first listed cost. The AI's `buy-business`
+ *                      composite passes the same-turn applicable price
+ *                      (listed at ≥ 2 actions, +50% premium at 1 action)
+ *                      resolved by
+ *                      {@link computeBusinessAcquisitionPricing}, so this
+ *                      path never charges less than the player.
  * @returns PurchaseResult on success.
  * @throws Error if the action is illegal.
  */
@@ -489,6 +517,7 @@ export function purchaseBusiness(
   state: MainStreetState,
   cardId: string,
   slotIndex: number,
+  priceOverride?: number,
 ): PurchaseResult {
   const legality = canPurchaseBusiness(state, cardId, slotIndex);
   if (!legality.legal) {
@@ -501,7 +530,10 @@ export function purchaseBusiness(
   // Delivery Driver adjacency discount (GDD D.4.3 / MS-0MW3JXF6U00753LB):
   // resolved against the destination slot, so it never leaks street-wide.
   const purchaseDiscount = computePurchaseCostDiscount(state, slotIndex);
-  const effectiveCost = Math.max(0, card.cost - purchaseDiscount);
+  const effectiveCost = priceOverride ?? Math.max(0, card.cost - purchaseDiscount);
+  if (state.resourceBank.coins < effectiveCost) {
+    throw new Error(`Not enough coins. Need ${effectiveCost}, have ${state.resourceBank.coins}.`);
+  }
 
   // Deduct effective (discounted) cost
   state.resourceBank.coins -= effectiveCost;

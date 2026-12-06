@@ -34,6 +34,7 @@ import {
 import {
   refillMarket,
 } from '../../src/MainStreetMarket';
+import { computeBusinessAcquisitionPricing } from '../../src/MainStreetStaffBuffs';
 
 // ── Feature Detection ───────────────────────────────────────
 
@@ -160,7 +161,15 @@ describe('MainStreet Market Cycling', () => {
       // accepts business/community-space cards — the market row may lead
       // with an upgrade/event card for some seeds).
       const card = state.market.cards.find(
-        c => (c.family === 'business' || c.family === 'community-space') && c.cost <= state.resourceBank.coins,
+        c =>
+          (c.family === 'business' || c.family === 'community-space') &&
+          state.resourceBank.coins >=
+            computeBusinessAcquisitionPricing(
+              state,
+              c.cost,
+              state.streetGrid.findIndex(s => s === null),
+              state.actionsRemaining ?? 1,
+            ).price,
       );
       if (!card) return;
 

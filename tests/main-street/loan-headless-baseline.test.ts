@@ -50,6 +50,14 @@ import {
  * incident templates enter the seeded incident pool, shifting every seeded
  * stream. The loans-off no-drift contract is unchanged; values re-captured
  * from the same fixed seed list.
+ *
+ * Re-pinned for the AI same-turn acquisition premium (MS-0MXAX1TY40051RS8): the
+ * AI's `buy-business` now pays the player's composite price (+50% premium when
+ * only one action remains), so the market-greedy harness cannot afford as many
+ * early acquisitions and the seeded micro-economy ends earlier. Only the
+ * Monte Carlo half moves; the plain `endTurnHeadless` loop (no actions) is
+ * unchanged. Values re-captured from the same fixed seed list; the loans-off
+ * no-drift contract is unchanged.
  */
 describe('loan headless determinism baseline (pre-loan golden record)', () => {
   it('plain endTurnHeadless loop matches the recorded baseline', () => {
@@ -67,11 +75,11 @@ describe('loan headless determinism baseline (pre-loan golden record)', () => {
     const aggregates = runMonteCarloHeadlessBaseline();
 
     expect(aggregates.gamesPlayed).toBe(5);
-    expect(aggregates.wins).toBe(1);
-    expect(aggregates.losses).toBe(4);
-    expect(aggregates.bankruptcies).toBe(4);
-    expect(aggregates.meanTurns).toBeCloseTo(11.8, 6);
-    expect(aggregates.meanFinalScore).toBeCloseTo(2961.8, 6);
+    expect(aggregates.wins).toBe(0);
+    expect(aggregates.losses).toBe(5);
+    expect(aggregates.bankruptcies).toBe(5);
+    expect(aggregates.meanTurns).toBeCloseTo(6, 6);
+    expect(aggregates.meanFinalScore).toBeCloseTo(327.8, 6);
   });
 
   it('reproduces the same plain-loop results from a fresh state (seed determinism)', () => {

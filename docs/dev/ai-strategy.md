@@ -413,9 +413,15 @@ and therefore never select a gated `move-to-hand`.
 Behaviour that is deliberately **unchanged**: an affordable business, an
 unaffordable business for a seat that already has income, and an upgrade whose
 target the seat owns at the required level are all still taken exactly as
-before. Direct purchase paths (`buy-business`, `buy-upgrade`, `buy-event`) are
-untouched — `buy-upgrade` already requires an owned target at the required
-level.
+before. `buy-upgrade` and `buy-event` are untouched. `buy-business` is
+**not** a cheaper path: it charges the same same-turn composite price and
+action cost as the player (≥ 2 actions → discount-first listed cost + 2
+actions; ≤ 1 action → discount-first +50% premium + 1 action,
+MS-0MXAX1TY40051RS8), and the enumeration gate, `scoreBusinessAction`,
+`isPlacementRiskAffordable` / `isCompetitiveRiskAcceptable` and the Monte Carlo
+harness all resolve that one applicable price through
+`computeBusinessAcquisitionPricing()`. `buy-upgrade` already requires an owned
+target at the required level.
 
 Helpers `hasIncomeStream`, `ownsUpgradeTarget` and `isAcquisitionEligible`
 express the rule once and are reused by both scorers

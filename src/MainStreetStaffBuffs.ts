@@ -799,6 +799,65 @@ export function computeBusinessPurchasePremium(
 }
 
 /**
+ * Applicable price and action cost of a same-turn market→street business or
+ * community-space acquisition.
+ *
+ * @property price          Coins actually charged for the acquisition.
+ * @property actions        Daily actions the acquisition consumes (1 or 2).
+ * @property premiumApplies Whether the +50% composite premium applies.
+ */
+export interface BusinessAcquisitionPricing {
+  price: number;
+  actions: number;
+  premiumApplies: boolean;
+}
+
+/**
+ * Resolve the applicable same-turn market→street acquisition price and action
+ * cost from the **pre-consumption** action budget.
+ *
+ * This is the single shared source of truth for the player's drag/click
+ * composite and the AI/harness `buy-business` action, so the charge, the
+ * affordability/legality gate, the AI valuation and the Monte Carlo harness
+ * can never drift:
+ *
+ *  - **≥ 2 actions available** — the move+place composite consumes 2 actions
+ *    and charges the discount-first listed cost
+ *    (`computeEffectiveBusinessPurchaseCost`).
+ *  - **exactly 1 action available** — the placement has no action left, so a
+ *    single action is consumed at the discount-first +50% premium
+ *    (`computeBusinessPurchasePremium`).
+ *
+ * The decision mirrors the player drag's
+ * `premiumApplies = actionsRemaining <= 1` resolution
+ * (`MainStreetTurnControllerDragDrop.ts`). Callers must pass the action count
+ * **before** any action is consumed.
+ *
+ * Pure: never mutates state and consumes no RNG.
+ *
+ * @param state            Current game state.
+ * @param listedCost       Listed card cost.
+ * @param slotIndex        Target placement slot (enables the adjacency
+ *                         discount).
+ * @param actionsRemaining Pre-consumption daily action count.
+ */
+export function computeBusinessAcquisitionPricing(
+  state: MainStreetState,
+  listedCost: number,
+  slotIndex: number | undefined,
+  actionsRemaining: number,
+): BusinessAcquisitionPricing {
+  const premiumApplies = actionsRemaining <= 1;
+  return {
+    premiumApplies,
+    actions: premiumApplies ? 1 : 2,
+    price: premiumApplies
+      ? computeBusinessPurchasePremium(state, listedCost, slotIndex)
+      : computeEffectiveBusinessPurchaseCost(state, listedCost, slotIndex),
+  };
+}
+
+/**
  * Flat coin discount applied to buying an upgrade for the business at
  * `slotIndex`, summing the `upgradeCostDiscount` of every staff member
  * employed there (e.g. the Financial Advisor's "upgrade costs 100 less"

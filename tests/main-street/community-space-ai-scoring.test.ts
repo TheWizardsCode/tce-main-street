@@ -44,6 +44,7 @@ import {
 } from '../../src/MainStreetAiStrategy';
 import type { BusinessCard, CommunitySpaceCard } from '../../src/MainStreetCards';
 import { GRID_SIZE } from '../../src/MainStreetCards';
+import { computeBusinessAcquisitionPricing } from '../../src/MainStreetStaffBuffs';
 import { createSeededRng } from '@core-engine/SeededRng';
 
 // ── Fixtures ────────────────────────────────────────────────
@@ -119,8 +120,16 @@ describe('community-space scoring: zero-income space vs business', () => {
 
     expect(businessScore).toBeGreaterThan(spaceScore);
     // No neighbours, no reputation, no running cost: the space can only lose
-    // its cost and the business-preference penalty.
-    expect(spaceScore).toBe(-300 - COMMUNITY_SPACE_SCORE_PENALTY);
+    // its applicable same-turn acquisition price and the business-preference
+    // penalty. With one action available that price is the +50% composite
+    // premium (MS-0MXAX1TY40051RS8), not the bare listed cost.
+    const applicablePrice = computeBusinessAcquisitionPricing(
+      state,
+      300,
+      1,
+      state.actionsRemaining ?? 1,
+    ).price;
+    expect(spaceScore).toBe(-applicablePrice - COMMUNITY_SPACE_SCORE_PENALTY);
   });
 
   it('greedy buys the business and leaves the no-value space on the market', () => {
@@ -168,6 +177,10 @@ describe('community-space scoring: neighbour synergy', () => {
   it('places a synergy-anchoring space when it clears the penalty (AC4)', () => {
     const state = makeState();
     state.resourceBank.coins = 1000;
+    // A 2-action Golden Mile day charges the discount-first listed price, so
+    // this fixture isolates the synergy-vs-penalty scoring from the same-turn
+    // premium (which is pinned separately in ai-acquisition-premium.test.ts).
+    state.actionsRemaining = 2;
     state.streetGrid[4] = makeBusiness({
       id: 'biz-cinema-0',
       baseIncome: 400,
@@ -439,6 +452,14 @@ describe('community-space scoring: competitive mirror', () => {
     );
 
     expect(spaceScore).toBeLessThan(businessScore);
-    expect(spaceScore).toBe(-300 - COMMUNITY_SPACE_SCORE_PENALTY);
+    // The applicable same-turn acquisition price (premium at one action) is
+    // what the competitive scorer must subtract (MS-0MXAX1TY40051RS8).
+    const applicablePrice = computeBusinessAcquisitionPricing(
+      state,
+      300,
+      1,
+      state.actionsRemaining ?? 1,
+    ).price;
+    expect(spaceScore).toBe(-applicablePrice - COMMUNITY_SPACE_SCORE_PENALTY);
   });
 });
