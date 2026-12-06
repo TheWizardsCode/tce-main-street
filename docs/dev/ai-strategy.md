@@ -71,7 +71,7 @@ not itself enable a placement that same turn.
 | Priority | Tier | Notes |
 |----------|------|-------|
 | 0 | Free same-week composite play | No action cost — a same-turn enabler, so it stays first |
-| 1 | `play-business-from-hand` | Best synergy placement; community spaces still gated |
+| 1 | `play-business-from-hand` | Best synergy placement; community spaces additionally need healthy income |
 | 2 | `buy-business` | Best synergy placement — **promoted** ahead of upgrades |
 | 3 | `play-upgrade-from-hand` | Action-costing apply (the free composite is Priority 0) |
 | 4 | `buy-upgrade` | Highest income gain per coin |
@@ -110,7 +110,7 @@ acceptance is now split:
 | Any | `score > 0` is always accepted (unchanged) |
 | Weak hand | a business with `score <= 0` is accepted while the balance left behind stays at or above `PLACEMENT_LIQUIDITY_FLOOR` (50) |
 | `isStrongHand(state)` | the floor is relaxed to `-MAX_PLACEMENT_DEBT` (200) |
-| Community spaces | unchanged: still requires `score > 0` (`COMMUNITY_SPACE_SCORE_PENALTY`) |
+| Community spaces | unchanged positive-score gate (`COMMUNITY_SPACE_SCORE_PENALTY`), plus the healthy-income gate below |
 
 `isPlacementRiskAffordable(state, cost)` is the single bound: the resulting
 balance must clear the floor (or the debt ceiling for a strong hand).
@@ -339,6 +339,36 @@ eligibility gate. See
 below and [competitive-placement-ai-evidence.md](../dev/assets/competitive-placement-ai-evidence.md)
 for the before/after figures.
 
+### Community-space healthy-income gate (audit rejection, 2026-12-05)
+
+Manual review of the first implementation (`MS-0MX5VC4C10071IW9`) rejected it:
+the AI "collected 3 parks… These generate no income so should only be built
+when there is a healthy income already. There is zero value in having a hand
+with nothing but parks in."
+
+Community spaces have `baseIncome = 0` but still drain `ongoingCost` every
+turn (a Park costs 40/turn), so they only make sense once the street already
+earns coins. A positive synergy-anchor score is no longer sufficient on its
+own:
+
+| Rule | Where |
+|------|-------|
+| **Placement** — a community space may be placed (bought or played from hand) only when the seat's **own** per-turn income is at or above `COMMUNITY_SPACE_MIN_INCOME` (200) **and** its penalised placement score is positive | `isPlacementEligible`, `isCompetitivePlacementEligible` |
+| **Acquisition** — a community space may be moved to hand only when the healthy-income gate passes **and** the card is affordable **and** its best placement value is positive, i.e. it would be placed now, not parked | `isAcquisitionEligible` (single-player and competitive scorers) |
+| **Banking / favour enablement** — an income-less street never banks toward, or spends reputation to enable, a zero-income space | `bestVisibleBankTarget`, `bestPipelineBankTarget`, `bestEnabledFavourPlacement` |
+
+`placedIncomePerTurn(state, playerId?)` is the single measure: it sums
+`baseIncome + incomeBonus` of the seat's own occupied street slots
+(`getSlotOwnerId` in competitive play; every slot in single-player). Synergy
+income is deliberately excluded so the gate stays conservative, and parks
+contribute nothing, so they can never satisfy their own gate.
+
+Calibration: 200 is roughly one median business's base income (225 in
+`src/card-data.csv`). The gate applies to **both** modes with the same
+threshold (producer decision Q1 = C); it removes only the choices that lose
+coins outright — genuinely valuable, income-backed community placements still
+happen (`community-space-ai-scoring.test.ts`).
+
 ## Acquisition gates: expensive businesses and untargeted upgrades (MS-0MV5VOIV40020KXT)
 
 The heuristic `move-to-hand` acquisition tier values every non-event market card
@@ -352,6 +382,7 @@ is used as its acquisition score:
 |------|-------------|------|
 | Expensive business | `business` | Not taken when the card is **unaffordable** *and* the acting seat has **no income stream**. |
 | Untargeted upgrade | `upgrade` | Not taken unless the acting seat **owns the upgrade's target business at the required level**. |
+| Community space | `community-space` | Not taken unless the seat has a **healthy income stream** (`COMMUNITY_SPACE_MIN_INCOME`), the card is **affordable**, and its best placement value is **positive** — no park hoarding (audit rejection, 2026-12-05). |
 
 Definitions:
 
@@ -459,7 +490,8 @@ placement value = own gain − opponent gain
   scores at or below zero.
 - **Community spaces** keep their separate placement value (above) with the
   ownership-aware neighbour term; `isCompetitivePlacementEligible` gates them
-  on `score > 0`, so an opponent-only community space is never placed.
+  on `score > 0` **and** the seat's own healthy income stream, so an
+  opponent-only — or income-less — community space is never placed.
 - **Ordinary businesses** keep their own-income/synergy valuation and their
   always-eligible gate; the opponent-benefit term is reflected in how they
   rank against alternatives.

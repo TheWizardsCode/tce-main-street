@@ -181,6 +181,30 @@ export function aiPlanningHorizon(state: MainStreetState): number {
  */
 export const COMMUNITY_SPACE_SCORE_PENALTY = 600;
 
+/**
+ * Minimum per-turn income a seat must already be earning before it may place
+ * or acquire a community space (audit rejection of `MS-0MX5VC4C10071IW9`,
+ * 2026-12-05).
+ *
+ * Community spaces generate no income (`baseIncome = 0`) yet drain coins
+ * every turn (`ongoingCost`), so a street with no — or only thin — income
+ * cannot carry one: a Park costing 40 coins/turn on an income-less street is
+ * a net loss that never pays for itself. "Healthy income" is therefore
+ * defined as per-turn income at or above this constant, and the gate applies
+ * to **both** placement and acquisition, so a hand is never filled with
+ * parks the street cannot support ("zero value in a hand with nothing but
+ * parks in" — the reviewer's words).
+ *
+ * Calibration: the median business base income in the released card pool is
+ * 225 (`src/card-data.csv`), so 200 is roughly one productive business's
+ * output — a street that can afford to maintain a community space while it
+ * anchors synergy. Synergy income is deliberately **not** counted
+ * ({@link placedIncomePerTurn} sums base income + upgrade bonus only), so the
+ * gate stays conservative and cannot be satisfied by the very synergy a
+ * space would need a profitable neighbour to create.
+ */
+export const COMMUNITY_SPACE_MIN_INCOME = 200;
+
 /** Gross and net horizon value of a placement ({@link communitySpacePlacementValueAt}). */
 interface PlacementValue {
   /** Gross value over the horizon: income + neighbour synergy + reputation. */
@@ -479,6 +503,9 @@ export function bestVisibleBankTarget(
     const effectiveCost = Math.max(0, card.cost - purchaseDiscount);
     if (effectiveCost <= coins) continue; // already affordable — not a banking target
     if (card.family === 'community-space') {
+      // Audit rejection (2026-12-05): an income-less street neither places
+      // nor banks for a zero-income space, so it can never become a target.
+      if (!hasHealthyIncomeStream(state)) continue;
       // Community spaces use their own placement value (AC2): neighbour synergy
       // and reputation minus running cost, then the business-preference penalty.
       const value = bestCommunitySpacePlacementValue(
@@ -518,6 +545,9 @@ export function bestVisibleBankTarget(
     if (effectiveCost <= coins) continue;
     if (emptyCount === 0) continue;
     if (card.family === 'community-space') {
+      // Audit rejection (2026-12-05): only a street that already earns a
+      // healthy income may bank toward a zero-income space.
+      if (!hasHealthyIncomeStream(state)) continue;
       const value = bestCommunitySpacePlacementValue(
         state,
         card as CommunitySpaceCard,
@@ -605,6 +635,9 @@ function bestPipelineBankTarget(
     const effectiveCost = Math.max(0, card.cost - purchaseDiscount);
     if (effectiveCost <= coins) return;
     if (emptyCount === 0) return;
+    // Audit rejection (2026-12-05): a community space is never a bank target
+    // on an income-less street (mirrors the placement/acquisition gate).
+    if (!hasHealthyIncomeStream(state)) return;
     // Community spaces use their own placement value (AC2/AC3): neighbour
     // synergy + reputation − running cost − the business-preference penalty.
     const value = bestCommunitySpacePlacementValue(
@@ -1042,6 +1075,10 @@ function bestEnabledFavourPlacement(
     let reward: number;
     let netValue: number;
     if (card.family === 'community-space') {
+      // Audit rejection (2026-12-05): a zero-income space only counts as the
+      // placement a favour exchange enables on a street that already earns a
+      // healthy income — the placement gate must not be bypassed here.
+      if (!hasHealthyIncomeStream(state)) return;
       const value = bestCommunitySpacePlacementValue(
         state,
         card,
@@ -1241,6 +1278,53 @@ function hasIncomeStream(state: MainStreetState, playerId?: number): boolean {
 }
 
 /**
+ * Per-turn base income the acting seat earns from its own placed businesses —
+ * the measure behind the community-space healthy-income gate (audit rejection
+ * of `MS-0MX5VC4C10071IW9`, 2026-12-05).
+ *
+ * Sums `baseIncome + incomeBonus` of every occupied street slot the seat
+ * owns: in single-player (N=1) every placed card belongs to the acting seat,
+ * and in competitive play only slots with `getSlotOwnerId === playerId`
+ * count. Community spaces contribute 0 (base income 0), so they can never
+ * satisfy their own gate; upgrades' income bonus is permanent and included.
+ *
+ * @param state    Current game state (read-only by convention).
+ * @param playerId Owner index; defaults to the active player.
+ * @returns Per-turn base income in coins.
+ */
+export function placedIncomePerTurn(
+  state: MainStreetState,
+  playerId?: number,
+): number {
+  const competitive = isCompetitiveMode(state);
+  const pid = playerId ?? state.activePlayerId ?? 0;
+  let total = 0;
+  for (let i = 0; i < state.streetGrid.length; i++) {
+    const card = state.streetGrid[i];
+    if (!card) continue;
+    if (competitive && getSlotOwnerId(state, i) !== pid) continue;
+    total += (card.baseIncome ?? 0) + (card.incomeBonus ?? 0);
+  }
+  return total;
+}
+
+/**
+ * Whether the seat's street is income-healthy enough to support a community
+ * space: per-turn income at or above {@link COMMUNITY_SPACE_MIN_INCOME}
+ * (see {@link placedIncomePerTurn}).
+ *
+ * @param state    Current game state (read-only by convention).
+ * @param playerId Owner index; defaults to the active player.
+ * @returns `true` when the seat earns a healthy income stream.
+ */
+export function hasHealthyIncomeStream(
+  state: MainStreetState,
+  playerId?: number,
+): boolean {
+  return placedIncomePerTurn(state, playerId) >= COMMUNITY_SPACE_MIN_INCOME;
+}
+
+/**
  * Whether the acting seat owns a valid target business for `card` — a placed
  * business it owns named `targetBusiness` at exactly `requiredLevel`, still
  * below `maxLevel` (MS-0MV5VOIV40020KXT).
@@ -1296,7 +1380,7 @@ function ownsUpgradeTarget(
  */
 function isAcquisitionEligible(
   state: MainStreetState,
-  card: { family?: string; cost?: number },
+  card: { family?: string; cost?: number; id?: string },
   playerId?: number,
 ): boolean {
   if (card.family === 'business') {
@@ -1307,6 +1391,28 @@ function isAcquisitionEligible(
   }
   if (card.family === 'upgrade') {
     return ownsUpgradeTarget(state, card as UpgradeCard, playerId);
+  }
+  if (card.family === 'community-space') {
+    // Audit rejection (2026-12-05): a community space is never *hoarded*.
+    // Taking one to hand is only worth the day's action when the street
+    // already earns a healthy income, the card is affordable, and its best
+    // penalised placement value is positive — i.e. it would be placed now
+    // rather than parked in a hand full of zero-income parks.
+    if (!hasHealthyIncomeStream(state, playerId)) return false;
+    if (card.cost === undefined || card.id === undefined) return false;
+    const marketCard = state.market.cards.find(c => c.id === card.id);
+    if (!marketCard || marketCard.family !== 'community-space') return false;
+    if (computeEffectiveBusinessPurchaseCost(state, card.cost) > acquisitionCoins(state, playerId)) return false;
+    const horizon = isCompetitiveMode(state)
+      ? aiCompetitivePlanningHorizon(state, playerId)
+      : aiPlanningHorizon(state);
+    const value = bestCommunitySpacePlacementValue(
+      state,
+      marketCard as CommunitySpaceCard,
+      horizon,
+      COMMUNITY_SPACE_SCORE_PENALTY,
+    );
+    return value !== null && value.net > 0;
   }
   return true;
 }
@@ -1628,7 +1734,11 @@ function isPlacementEligible(
     family = (state.hand ?? [])[action.handIndex]?.family;
   }
   if (family !== 'community-space') return true;
-  return score > 0;
+  // Audit rejection (2026-12-05): a community space is only eligible on a
+  // street that already earns a healthy income, on top of the positive-score
+  // gate — however valuable its synergy anchor, it may not be built while the
+  // street has no income of its own.
+  return hasHealthyIncomeStream(state) && score > 0;
 }
 
 /**
@@ -3509,7 +3619,10 @@ function isCompetitivePlacementEligible(
     family = (player.hand ?? [])[action.handIndex]?.family;
   }
   if (family !== 'community-space') return true;
-  return score > 0;
+  // Audit rejection (2026-12-05): mirror the single-player gate — the seat's
+  // own street must already earn a healthy income, and the (ownership-aware)
+  // score must clear the business-preference penalty.
+  return hasHealthyIncomeStream(state, player.playerId) && score > 0;
 }
 
 /**

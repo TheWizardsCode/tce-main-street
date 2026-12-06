@@ -35,8 +35,12 @@ import {
   scoreCompetitiveAction,
   aiPlanningHorizon,
   GreedyStrategy,
+  CompetitiveGreedyStrategy,
   MainStreetAiPlayer,
   COMMUNITY_SPACE_SCORE_PENALTY,
+  COMMUNITY_SPACE_MIN_INCOME,
+  hasHealthyIncomeStream,
+  placedIncomePerTurn,
 } from '../../src/MainStreetAiStrategy';
 import type { BusinessCard, CommunitySpaceCard } from '../../src/MainStreetCards';
 import { GRID_SIZE } from '../../src/MainStreetCards';
@@ -228,11 +232,168 @@ describe('community-space scoring: business-preference threshold', () => {
 
   it('greedy still buys a genuinely valuable space (AC4)', () => {
     const state = makeState();
+    // Audit rejection 2026-12-05: a community space may only be built on a
+    // street that already earns a healthy income, so this fixture includes one.
+    state.streetGrid[4] = makeBusiness({
+      id: 'biz-diner-0',
+      name: 'Diner',
+      cost: 0,
+      baseIncome: COMMUNITY_SPACE_MIN_INCOME,
+    });
     state.resourceBank.coins = 1000;
     const space = makeCommunitySpace({ id: 'cs-shelter-0', cost: 100, reputationPerTurn: 800 });
     state.market.cards = [space];
 
     const action = new MainStreetAiPlayer(GreedyStrategy, createSeededRng(1)).chooseAction(state);
+    expect(action.type).toBe('buy-business');
+    expect((action as { cardId: string }).cardId).toBe(space.id);
+  });
+});
+
+// ── Audit rejection: community spaces need a healthy income stream ──
+
+/**
+ * Manual review rejected the first implementation
+ * (`MS-0MX5VC4C10071IW9`, 2026-12-05): the AI "collected 3 parks… These
+ * generate no income so should only be built when there is a healthy income
+ * already. There is zero value in having a hand with nothing but parks in."
+ *
+ * The fix gates both **placement** and **acquisition** of community spaces on
+ * {@link hasHealthyIncomeStream} (a documented per-turn income floor), and
+ * refuses to hoard a space in hand when it could not be placed now.
+ */
+describe('community-space income gate (audit rejection 2026-12-05)', () => {
+  it('exposes a positive healthy-income floor', () => {
+    expect(COMMUNITY_SPACE_MIN_INCOME).toBeGreaterThan(0);
+  });
+
+  it('measures income from placed businesses, never from community spaces', () => {
+    const state = makeState();
+    expect(placedIncomePerTurn(state)).toBe(0);
+    expect(hasHealthyIncomeStream(state)).toBe(false);
+
+    state.streetGrid[0] = makeBusiness({
+      id: 'biz-diner-0',
+      cost: 0,
+      baseIncome: COMMUNITY_SPACE_MIN_INCOME - 1,
+    });
+    expect(hasHealthyIncomeStream(state)).toBe(false);
+
+    state.streetGrid[1] = makeBusiness({ id: 'biz-cafe-0', cost: 0, baseIncome: 1 });
+    expect(placedIncomePerTurn(state)).toBe(COMMUNITY_SPACE_MIN_INCOME);
+    expect(hasHealthyIncomeStream(state)).toBe(true);
+
+    // A high-reputation park adds no income: income is the gate, not score.
+    state.streetGrid[2] = makeCommunitySpace({
+      id: 'cs-park-0',
+      cost: 0,
+      reputationPerTurn: 800,
+    });
+    expect(placedIncomePerTurn(state)).toBe(COMMUNITY_SPACE_MIN_INCOME);
+  });
+
+  it('does not place a valuable space on an income-less street', () => {
+    const state = makeState();
+    state.resourceBank.coins = 1000;
+    const space = makeCommunitySpace({ id: 'cs-shelter-0', cost: 100, reputationPerTurn: 800 });
+    state.market.cards = [space];
+
+    // The placement value is positive — income is the only thing refusing it.
+    expect(scoreCommunitySpacePlacement(state, space, 0, aiPlanningHorizon(state))).toBeGreaterThan(0);
+
+    const action = new MainStreetAiPlayer(GreedyStrategy, createSeededRng(1)).chooseAction(state);
+    expect(action.type).not.toBe('buy-business');
+    // Nor may it park the card in hand ("nothing but parks" is worthless).
+    expect(action.type).not.toBe('move-to-hand');
+  });
+
+  it('does not play a held space from hand on an income-less street', () => {
+    const state = makeState();
+    state.resourceBank.coins = 1000;
+    const space = makeCommunitySpace({ id: 'cs-shelter-0', cost: 100, reputationPerTurn: 800 });
+    state.hand = [space];
+
+    const action = new MainStreetAiPlayer(GreedyStrategy, createSeededRng(1)).chooseAction(state);
+    expect(action.type).not.toBe('play-business-from-hand');
+  });
+
+  it('places the same space once the street has healthy income', () => {
+    const state = makeState();
+    state.streetGrid[4] = makeBusiness({
+      id: 'biz-diner-0',
+      cost: 0,
+      baseIncome: COMMUNITY_SPACE_MIN_INCOME,
+    });
+    state.resourceBank.coins = 1000;
+    const space = makeCommunitySpace({ id: 'cs-shelter-0', cost: 100, reputationPerTurn: 800 });
+    state.market.cards = [space];
+
+    const action = new MainStreetAiPlayer(GreedyStrategy, createSeededRng(1)).chooseAction(state);
+    expect(action.type).toBe('buy-business');
+    expect((action as { cardId: string }).cardId).toBe(space.id);
+  });
+
+  it('never hoards a space in hand when no slot is free', () => {
+    const state = makeState();
+    state.resourceBank.coins = 1000;
+    state.streetGrid = state.streetGrid.map((_, index) =>
+      makeBusiness({
+        id: `biz-filler-${index}`,
+        cost: 0,
+        baseIncome: index === 0 ? COMMUNITY_SPACE_MIN_INCOME : 0,
+      }),
+    );
+    const space = makeCommunitySpace({ id: 'cs-park-0', cost: 100 });
+    state.market.cards = [space];
+
+    const action = new MainStreetAiPlayer(GreedyStrategy, createSeededRng(1)).chooseAction(state);
+    expect(action.type).not.toBe('move-to-hand');
+  });
+});
+
+// ── Audit rejection: competitive mirror of the income gate ──
+
+function emptyCompetitiveState(seed: string): MainStreetState {
+  const state = createCompetitiveState({ seed, playerCount: 2 });
+  executeCompetitiveWeekStart(state);
+  state.streetGrid = new Array(GRID_SIZE).fill(null);
+  state.ownerTaggedGrid = state.ownerTaggedGrid!.map(() => ({ card: null, ownerId: null }));
+  state.market.cards = [];
+  state.hand = [];
+  state.activePlayerId = 0;
+  for (const player of state.players ?? []) player.coins = 2000;
+  return state;
+}
+
+describe('competitive community-space income gate (audit rejection 2026-12-05)', () => {
+  it('does not let an opponent-owned income stream unlock a space', () => {
+    const state = emptyCompetitiveState('cs-income-opponent');
+    const opponentBusiness = makeBusiness({ id: 'biz-opp-0', cost: 0, baseIncome: 2000 });
+    state.streetGrid[4] = opponentBusiness;
+    state.ownerTaggedGrid![4] = { card: opponentBusiness, ownerId: 1 };
+    const space = makeCommunitySpace({ id: 'cs-shelter-0', cost: 100, reputationPerTurn: 800 });
+    state.market.cards = [space];
+
+    expect(hasHealthyIncomeStream(state, 0)).toBe(false);
+    const action = CompetitiveGreedyStrategy.chooseAction(state, createSeededRng(1));
+    expect(action.type).not.toBe('buy-business');
+    expect(action.type).not.toBe('move-to-hand');
+  });
+
+  it('places a valuable space once the seat has healthy own income', () => {
+    const state = emptyCompetitiveState('cs-income-own');
+    const ownBusiness = makeBusiness({
+      id: 'biz-own-0',
+      cost: 0,
+      baseIncome: COMMUNITY_SPACE_MIN_INCOME,
+    });
+    state.streetGrid[4] = ownBusiness;
+    state.ownerTaggedGrid![4] = { card: ownBusiness, ownerId: 0 };
+    const space = makeCommunitySpace({ id: 'cs-shelter-0', cost: 100, reputationPerTurn: 800 });
+    state.market.cards = [space];
+
+    expect(hasHealthyIncomeStream(state, 0)).toBe(true);
+    const action = CompetitiveGreedyStrategy.chooseAction(state, createSeededRng(1));
     expect(action.type).toBe('buy-business');
     expect((action as { cardId: string }).cardId).toBe(space.id);
   });
