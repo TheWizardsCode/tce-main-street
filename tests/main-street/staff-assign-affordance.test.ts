@@ -6,7 +6,10 @@
  *
  *  - a business-staff hire from the general market row joins the staff pool
  *    **unassigned** — no `employedAtSlot`, no hire-time destination step,
- *    while management-company hire stays exactly as today;
+ *    while management-company hire stays exactly as today. The hire is
+ *    **refused** when the member has nowhere to work (Q2-A, the 2026-12-05
+ *    producer rejection: "If there is nowhere for them to work then we should
+ *    not be able to hire them");
  *  - the *Assign to business* flow reuses the shared placement predicate
  *    (`canPlaceStaffOnBusiness` ⇒ `staffMatchesBusiness` /
  *    `hasFreeEmploymentSlot` / `canActiveSeatActOnSlot`) and the action-free
@@ -137,6 +140,9 @@ function hire(state: MainStreetState, idPrefix: string): StaffCard {
 describe('Q1-B: business-staff hire joins the pool unassigned (no destination step)', () => {
   it('a business-staff hire from the general market row carries no employedAtSlot and no destination side effect', () => {
     const state = freshState('assign-hire-business');
+    // Q2-A: a business-staff hire requires a legal destination to exist, but
+    // the hire itself still has no destination *step* (Q1-B).
+    businessAt(state, 0, 'Cafe', ['Cafe']);
     const barista = offerInMarket(state, 'staff-barista');
     state.resourceBank.coins = barista.cost + 50;
 
@@ -312,9 +318,12 @@ describe('the assign affordance for unassigned business staff (MS-0MWEWIFNT001PU
     expect(affordance.enabled).toBe(true);
   });
 
-  it('stays unassigned with nothing spent when no legal destination exists (Q2-B)', () => {
+  it('stays unassigned with nothing spent when no legal destination exists (pre-existing member)', () => {
     const state = freshState('assign-affordance-none');
     businessAt(state, 0, 'Hardware Store', ['Service']);
+    // A member already in the pool (legacy save / earlier hire) remains
+    // unassignable until a legal destination exists. The *hire* itself is
+    // refused when no destination exists (Q2-A, MS-0MWE64C6B002V3SO).
     const barista = hire(state, 'staff-barista');
     state.actionsRemaining = 3;
 

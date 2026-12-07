@@ -717,7 +717,7 @@ describe('Activity Log', () => {
     it('should log effective coin delta on staff hire', () => {
       const state = createTestState();
       executeWeekStart(state);
-      const staff = makeStaffCard({ id: 'staff-enrich-1', name: 'General Helper', cost: 3 });
+      const staff = makeStaffCard({ id: 'staff-enrich-1', name: 'General Helper', cost: 3, handSlotsAdded: 1 });
       state.market.cards = [staff as any];
       state.resourceBank.coins = 3000;
       const before = state.resourceBank.coins;

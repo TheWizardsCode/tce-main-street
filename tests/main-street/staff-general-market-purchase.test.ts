@@ -71,6 +71,26 @@ function addStaffToMarket(state: MainStreetState, prefix: string = 'staff'): Non
   return staff;
 }
 
+/** Places a minimal business fixture at a street-grid slot (owner neutral). */
+function placeBusiness(state: MainStreetState, slot: number, name: string, synergy: string[]): void {
+  state.streetGrid[slot] = {
+    family: 'business',
+    id: `biz-${slot}`,
+    name,
+    cost: 300,
+    baseIncome: 2,
+    synergyTypes: synergy as never,
+    maxLevel: 0,
+    level: 0,
+    incomeBonus: 0,
+    synergyRangeBonus: 0,
+    reputationBonus: 0,
+    description: 'hire-gate fixture',
+    ongoingCost: 0,
+    employedStaff: [],
+  } as never;
+}
+
 // ── AC1: canPurchaseStaff legality ─────────────────────────────
 
 describe('AC1: canPurchaseStaff legality', () => {
@@ -104,6 +124,90 @@ describe('AC1: canPurchaseStaff legality', () => {
 
     const result = canPurchaseStaff(state, business!.id);
     expect(result.legal).toBe(false);
+  });
+
+  // Q2-A (2026-12-05 producer rejection): "If there is nowhere for them to work
+  // then we should not be able to hire them." A business-staff hire requires a
+  // legal destination; management-company staff never do.
+  it('refuses a business-staff hire when no legal destination exists', () => {
+    const state = startState('staff-gate-nodest');
+    const barista = addStaffToMarket(state, 'staff-barista');
+    state.resourceBank.coins = barista.cost + 5;
+
+    const legality = canPurchaseStaff(state, barista.id);
+    expect(legality.legal).toBe(false);
+    expect((legality as { reason?: string }).reason ?? '').toMatch(/matching business/);
+  });
+
+  it('refuses a business-staff hire when the only business is type-mismatched', () => {
+    const state = startState('staff-gate-mismatch');
+    placeBusiness(state, 0, 'Hardware Store', ['Service']);
+    const barista = addStaffToMarket(state, 'staff-barista');
+    state.resourceBank.coins = barista.cost + 5;
+
+    expect(canPurchaseStaff(state, barista.id).legal).toBe(false);
+  });
+
+  it('allows a business-staff hire when a matching business has a free slot', () => {
+    const state = startState('staff-gate-ok');
+    placeBusiness(state, 0, 'Cafe', ['Cafe']);
+    const barista = addStaffToMarket(state, 'staff-barista');
+    state.resourceBank.coins = barista.cost + 5;
+
+    expect(canPurchaseStaff(state, barista.id)).toEqual({ legal: true });
+  });
+
+  it('allows a management-company hire even with no business on the street', () => {
+    const state = startState('staff-gate-mc');
+    const assistant = addStaffToMarket(state, 'staff-assistant');
+    state.resourceBank.coins = assistant.cost + 5;
+
+    expect(canPurchaseStaff(state, assistant.id)).toEqual({ legal: true });
+  });
+});
+
+// ── Q2-A: the engine hire path refuses a member with nowhere to work ──
+
+describe('Q2-A: business-staff hire is refused when no legal destination exists', () => {
+  it('hireStaffCard throws and mutates nothing when there is nowhere to work', () => {
+    const state = startState('hire-gate-nodest');
+    const barista = addStaffToMarket(state, 'staff-barista');
+    state.resourceBank.coins = barista.cost + 5;
+    const coinsBefore = state.resourceBank.coins;
+
+    expect(() => hireStaffCard(state, barista.id)).toThrow(/matching business/i);
+
+    // Nothing spent, card stays in the row, nobody joins the staff pool.
+    expect(state.resourceBank.coins).toBe(coinsBefore);
+    expect(state.market.cards.some(c => c.id === barista.id)).toBe(true);
+    expect(state.staffCards.some(c => c.id === barista.id)).toBe(false);
+  });
+
+  it('executeAction hire-staff restores the action when there is nowhere to work', () => {
+    const state = startState('hire-gate-action');
+    const barista = addStaffToMarket(state, 'staff-barista');
+    state.resourceBank.coins = barista.cost + 5;
+    state.actionsRemaining = 1;
+
+    expect(() => executeAction(state, { type: 'hire-staff', cardId: barista.id })).toThrow(
+      /matching business/i,
+    );
+    expect(state.actionsRemaining).toBe(1);
+    expect(state.staffCards).toHaveLength(0);
+  });
+
+  it('a business-staff hire with a legal destination still joins unassigned (Q1-B)', () => {
+    const state = startState('hire-gate-ok');
+    placeBusiness(state, 0, 'Cafe', ['Cafe']);
+    const barista = addStaffToMarket(state, 'staff-barista');
+    state.resourceBank.coins = barista.cost + 5;
+
+    hireStaffCard(state, barista.id);
+
+    const member = state.staffCards.find(c => c.id === barista.id)!;
+    expect(member).toBeDefined();
+    // Destination-free hire: the member joins unassigned and is assigned later.
+    expect(member.employedAtSlot).toBeUndefined();
   });
 });
 

@@ -16,7 +16,8 @@ import { addLog, describeEventEffects, classifyEffect } from './MainStreetState'
 import type { BusinessCard, UpgradeCard, EventCard, SynergyType } from './MainStreetCards';
 import { updateNeighborsOnPlacement, tagSlotOwnerIfCompetitive } from './MainStreetAdjacency';
 import { canActiveSeatActOnSlot } from './MainStreetAdjacencyOwner';
-import { resolveEvent, raisePiggybackDecisions } from './MainStreetEngine';
+import { resolveEvent, raisePiggybackDecisions, hasLegalStaffDestination } from './MainStreetEngine';
+import { staffCardScope } from './MainStreetStaffSkills';
 import type { PurchaseResult } from './MainStreetMarketTypes';
 import { findTargetBusinessSlot } from './MainStreetMarketUtils';
 import { canAddToHand, validateHandIndex } from './MainStreetMarketHand';
@@ -1098,6 +1099,18 @@ export function canPurchaseStaff(state: MainStreetState, cardId: string): Legali
   }
   if (state.resourceBank.coins < card.cost) {
     return { legal: false, reason: `Not enough coins. Need ${card.cost}, have ${state.resourceBank.coins}.` };
+  }
+  // Q2-A (2026-12-05 producer rejection, MS-0MWE64C6B002V3SO): a business-staff
+  // hire is refused when the member has nowhere to work. The hire itself still
+  // has no destination *step* (Q1-B: the member joins unassigned and is
+  // assigned later), but it requires that a legal destination exists — reusing
+  // the single shared placement predicate (`hasLegalStaffDestination`).
+  // Management-company staff never need a business, so they are unchanged.
+  if (staffCardScope(card) === 'business' && !hasLegalStaffDestination(state, card)) {
+    return {
+      legal: false,
+      reason: `No matching business with a free employment slot for ${card.name}.`,
+    };
   }
   return { legal: true };
 }

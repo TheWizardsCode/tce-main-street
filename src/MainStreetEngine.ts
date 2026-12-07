@@ -184,6 +184,7 @@ export {
   getEmployedStaffForBusiness,
   getEmploymentCapacity,
   hasFreeEmploymentSlot,
+  hasLegalStaffDestination,
   hireApplicantAction,
   isStaffRelocation,
   hireStaffApplicant,

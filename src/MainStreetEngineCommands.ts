@@ -922,6 +922,13 @@ export function hireStaffCard(state: MainStreetState, cardId: string): PurchaseR
   if (!card || card.family !== 'staff') {
     throw new Error(`Staff card ${cardId} not found in the market row.`);
   }
+  // Q2-A (2026-12-05 producer rejection, MS-0MWE64C6B002V3SO): a business-staff
+  // hire is refused when the member has nowhere to work. The market-row hire
+  // still has no destination *step* (Q1-B) — the member joins unassigned and
+  // is assigned later — but it requires that a legal destination exists.
+  if (staffCardScope(card) === 'business' && !hasLegalStaffDestination(state, card)) {
+    throw new Error(`No matching business with a free employment slot for ${card.name}.`);
+  }
   purchaseStaffCard(state, cardId);
   return { card, cost: card.cost, refilled: false };
 }
@@ -1118,6 +1125,31 @@ export function canPlaceStaffCardOnBusiness(
     return { legal: false, reason: `${business.name} has no free employment slots.` };
   }
   return { legal: true };
+}
+
+/**
+ * Reports whether at least one street-grid slot is a legal destination for
+ * `card` (a market-row template or a hired member).
+ *
+ * Reuses the single shared placement predicate
+ * {@link canPlaceStaffCardOnBusiness}, so the hire-time "is there somewhere for
+ * this member to work?" check applies exactly the same business-type match,
+ * free-slot and competitive-ownership rules as the *Assign to business* action
+ * (MS-0MWE64C6B002V3SO — no second type or ownership check).
+ *
+ * A business-staff hire is refused when this returns false: the producer's
+ * decision (2026-12-05) is that a member with nowhere to work must not be
+ * hireable (Q2-A), which supersedes the earlier hire-unassigned answer (Q2-B).
+ *
+ * @param state Current game state.
+ * @param card  Staff card to test (unhired market template or hired member).
+ * @returns true when a legal employment destination exists.
+ */
+export function hasLegalStaffDestination(state: MainStreetState, card: StaffCard): boolean {
+  for (let slot = 0; slot < state.streetGrid.length; slot++) {
+    if (canPlaceStaffCardOnBusiness(state, card, slot).legal) return true;
+  }
+  return false;
 }
 
 /**

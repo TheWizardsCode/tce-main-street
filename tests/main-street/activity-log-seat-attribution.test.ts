@@ -287,7 +287,7 @@ const ATTRIBUTED_PATHS: AttributedCase[] = [
     seatId: 1,
     drive: (s) => {
       s.staffCards = [];
-      s.market.cards = [makeStaff({ id: 'attr-staff', name: 'Helper', cost: 3 })];
+      s.market.cards = [makeStaff({ id: 'attr-staff', name: 'Helper', cost: 3, handSlotsAdded: 1 })];
       s.players![1].coins = 50;
       s.activePlayerId = 1;
       return driveAction(s, { type: 'hire-staff', cardId: 'attr-staff' }, { seatId: 1 });

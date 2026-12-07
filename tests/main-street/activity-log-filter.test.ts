@@ -337,7 +337,7 @@ describe('Activity Log filter baseline — headless harness (MS-0MW3PFLDP000CF2X
         name: 'hire (hire-staff)',
         seed: 'drive-hire',
         drive: (s) => {
-          s.market.cards = [makeStaff({ id: 'du-staff', name: 'Helper', cost: 3 })];
+          s.market.cards = [makeStaff({ id: 'du-staff', name: 'Helper', cost: 3, handSlotsAdded: 1 })];
           s.players![0].coins = 50;
           return driveAction(s, { type: 'hire-staff', cardId: 'du-staff' }, { seatId: 0 });
         },

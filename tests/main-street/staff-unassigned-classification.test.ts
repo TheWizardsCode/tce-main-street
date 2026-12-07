@@ -11,7 +11,8 @@
  * keep appearing on their business exactly as today. Effect semantics stay
  * keyed on `employedAtSlot`, so the classification change is display-only:
  * an unassigned member still receives no business-scope benefit while its
- * salary is charged (Q2-B — pinned here as the unchanged guard).
+ * salary is charged (the effect semantics of an already-unassigned member are
+ * unchanged by the Q2-A hire gate — see below).
  *
  * ## Red → green phase (repo tracer-bullet convention)
  *
