@@ -937,6 +937,31 @@ Soak before suspecting the envelope: `/skill:test --type soak` on the quiet host
 is the cheap disproof of flakiness, and a single labelled timeout below ≈2×
 oversubscription is a real red gate.
 
+#### Recorded recurrence: transfer wait at ≈1.1-2.4× load (2026-12-06)
+
+MS-0MXC6BDYE001U694 recorded the transfer wait timing out on a shared host:
+
+```
+Error: Timed out waiting for business bought to hand after 13500ms
+(cap 1500ms); screenshot also timed out. Machine load average ~18-38 …
+```
+
+That is the `business bought to hand` wait from the table above (13 500 ms =
+1 500 ms `DRAG_TRANSFER_DURATION_MAX_MS` + 12 000 ms transfer starvation
+margin), and the recorded load straddles the ≈2× ceiling (≈31): at its high end
+the timeout is inside the measured envelope. The **screenshot also timed out**
+is the renderer-freeze symptom that separates host weather from a scene stall —
+a scene-side stall still lets the page capture a screenshot. The full browser
+file then re-ran green later the same day (2026-12-06, 23:56 UTC) and again on
+the quiet host (2026-12-09: full suite through `/skill:test`, 0 failures), so
+the item was closed as load-flaky with no code change: a behavioural regression
+would have reproduced on the quiet re-run. The 13 500 ms budget is already 9×
+the cap it races, and a frozen renderer is unbounded in wall-clock terms, so no
+derived budget can cover it — this sits inside the
+[accepted design limit](#measured-envelope-2026-10-24-16-core-host). A future
+recurrence recorded *wholly* below the ceiling with a responsive page still
+follows rule 2: fix in code, do not re-run away.
+
 ## Prerequisites: Playwright Chromium
 
 Some **unit** tests also launch Chromium (`storyline-graph-svg.test.ts` renders
