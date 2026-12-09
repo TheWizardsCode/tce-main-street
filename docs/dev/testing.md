@@ -962,6 +962,43 @@ derived budget can cover it — this sits inside the
 recurrence recorded *wholly* below the ceiling with a responsive page still
 follows rule 2: fix in code, do not re-run away.
 
+#### Recorded recurrence: Turn Summary dialog wait at ≈1.1-2.4× load (2026-12-06)
+
+MS-0MXC6BGUK0052GU2 — filed from the same `2026-12-06` agent full-suite run as
+the item above — recorded the *end-of-turn gate* wait timing out instead of a
+transfer wait:
+
+```
+Error: Timed out waiting for Turn Summary dialog after end-of-turn presentation
+ after 40000ms (cap 16000ms). Machine load average ~18-38 with concurrent suites
+ from other repos.
+```
+
+That is the `Turn Summary dialog after end-of-turn presentation` wait from the
+table above (40 000 ms = 16 000 ms `INCOME_COLLECTION_CAP_MS` + 24 000 ms
+end-of-turn starvation margin), and the recorded load straddles the ≈2× ceiling
+(≈31) — the dialog wait is the one recorded to break first, from ≈28.6 upwards
+(see the re-measured table), so at the high end of that range the timeout is
+inside the measured envelope.
+
+On the quiet host (2026-12-09, load average 2.75 at the start, ≈0.17×
+oversubscription) the same tree is green: the `browser-retry-full-suite-browser`
+group through `/skill:test` passed 70/70 in 131 s with the target test
+`allows pressing Enter to end the turn when legal` finishing the whole Enter →
+Turn Summary → day-advance sequence in 11 450 ms, and the full suite through
+`/skill:test` then passed with 0 failures (216 s). The item was therefore closed
+as load-flaky with no code change: a behavioural regression would have
+reproduced on the quiet re-run.
+
+No test-side widening is available here either: 40 000 ms of wait budget plus
+the 20 000 ms scene-boot allowance is the 60 000 ms browser `testTimeout`
+exactly, and the animation chain in front of the dialog (income choreography and
+incident reveal) is deliberately scene-clock paced because that pacing is a
+shipped feature (`MS-0MVMKEU2000639TG` AC5). The dialog wait therefore sits
+inside the [accepted design limit](#measured-envelope-2026-10-24-16-core-host)
+at sustained ≈2× oversubscription, and a failure recorded *wholly* below the
+ceiling still follows rule 2.
+
 ## Prerequisites: Playwright Chromium
 
 Some **unit** tests also launch Chromium (`storyline-graph-svg.test.ts` renders
