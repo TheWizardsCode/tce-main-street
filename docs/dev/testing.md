@@ -832,6 +832,11 @@ test-only override. `SOAK_BURNERS` overrides the burner count: the default is
 ambient load already exceeds one runnable task per core (see the measured
 envelope below). A real evidence run states the burner count it used.
 
+The `--load` self-test identifies the burners **this soak started** by
+parentage (they are children of the soak script) instead of counting every
+`yes` process on the host, so a burner started by a concurrently running
+suite neither satisfies nor breaks the teardown assertion.
+
 ### Measured envelope (2026-10-24, 16-core host)
 
 The soak was run on a host concurrently shared with other agent suites, so the

@@ -15,8 +15,12 @@
  * - a fail-on-run-3 mock proves the harness aborts at the first failure (runs
  *   4..N never execute), keeps and prints the failing run's output, and exits
  *   non-zero with a FAILED summary;
- * - a `--load` mock proves `$(nproc)` burners are alive during the run, the
- *   load average is recorded, and the burners are gone afterwards (EXIT trap).
+ * - a `--load` mock proves the burners *this soak started* are alive during
+ *   the run, the load average is recorded, and those burners are gone
+ *   afterwards (EXIT trap). The burners are identified by parentage (they are
+ *   children of the soak script) rather than by counting every `yes` process
+ *   on the host, so a concurrent suite's burners can neither satisfy nor
+ *   break the assertions (MS-0MXC59BDL001KJMH).
  *
  * @module tests/tooling/soak-browser-waits
  */
@@ -30,13 +34,26 @@ import { afterEach, describe, expect, it } from 'vitest';
 const REPO_ROOT = path.resolve(__dirname, '../..');
 const SOAK_SCRIPT = path.join(REPO_ROOT, 'scripts', 'soak-browser-waits.sh');
 
-/** Count of live `yes` processes (the burner process name). */
-function burnerCount(): number {
-  const probe = spawnSync('pgrep', ['-x', 'yes'], { encoding: 'utf8' });
-  if (probe.status === 1) return 0; // pgrep: no match
-  if (probe.status !== 0) throw new Error(`pgrep -x yes failed: ${probe.stderr}`);
-  return probe.stdout.trim().split('\n').filter(Boolean).length;
+/**
+ * True while `pid` names a live process. Used to prove the soak's own burners
+ * are torn down by its `EXIT` trap; ambient `yes` processes started by a
+ * concurrently running suite are deliberately out of scope (counting them
+ * globally is what made this test flaky — MS-0MXC59BDL001KJMH).
+ */
+function isProcessAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
 }
+
+/**
+ * Burner pids recorded by the `--load` test. Kept so a mid-test failure can
+ * kill only the burners this suite started, never a concurrent suite's.
+ */
+let soakBurnerPids: number[] = [];
 
 const temporaryDirectories: string[] = [];
 
@@ -77,10 +94,19 @@ function readSummary(root: string, runs: number): string {
 afterEach(() => {
   while (temporaryDirectories.length > 0) {
     const directory = temporaryDirectories.pop()!;
-    // Defensive: never leave imposed load behind if a test failed mid-run.
-    spawnSync('bash', ['-c', 'pkill -f "yes >/dev/null" 2>/dev/null || true']);
     fs.rmSync(directory, { recursive: true, force: true });
   }
+  // Defensive: never leave imposed load behind if a test failed mid-run, but
+  // kill only the burners this suite started. A blanket `pkill -f "yes"`
+  // would also kill a concurrent suite's burners (MS-0MXC59BDL001KJMH).
+  for (const pid of soakBurnerPids) {
+    try {
+      process.kill(pid, 'SIGKILL');
+    } catch {
+      // Already gone: the EXIT trap did its job.
+    }
+  }
+  soakBurnerPids = [];
 });
 
 describe('scripts/soak-browser-waits.sh harness', () => {
@@ -152,15 +178,29 @@ describe('scripts/soak-browser-waits.sh harness', () => {
     // parallel unit pool would starve sibling workers and self-induce vitest
     // RPC timeouts. The override still exercises the same start/stop/trap/summary
     // mechanism with 2 burners and records real load averages.
+    //
+    // The mock records the burners it sees *belonging to this soak* (a `yes`
+    // process whose parent is the soak script, i.e. `$PPID` here) to
+    // BURNER_PIDS_FILE, so the count is immune to a concurrent suite's
+    // burners. It exits 1 unless exactly `expected` owned burners are alive.
+    const pidFile = path.join(root, 'burners.pids');
     const runner = mockRunner(root, 'mock-check-burners.sh', [
       'expected=2',
-      'alive=$(pgrep -x yes | wc -l)',
-      'echo "burners-alive=$alive expected=$expected"',
-      '[ "$alive" -ge "$expected" ] || exit 1',
+      'soak_pid=$PPID',
+      'alive=0',
+      ': > "$BURNER_PIDS_FILE"',
+      'for pid in $(pgrep -x yes || true); do',
+      '  parent=$(ps -o ppid= -p "$pid" 2>/dev/null | tr -d " ")',
+      '  if [ "$parent" = "$soak_pid" ]; then',
+      '    echo "$pid" >> "$BURNER_PIDS_FILE"',
+      '    alive=$((alive + 1))',
+      '  fi',
+      'done',
+      'echo "owned-burners=$alive expected=$expected"',
+      '[ "$alive" -eq "$expected" ] || exit 1',
       'exit 0',
     ]);
 
-    const before = burnerCount();
     const result = spawnSync('bash', [script, '--runs', '1', '--load'], {
       cwd: root,
       encoding: 'utf8',
@@ -168,17 +208,27 @@ describe('scripts/soak-browser-waits.sh harness', () => {
         ...process.env,
         SOAK_RUNNER_CMD: `bash ${runner}`,
         SOAK_BURNERS: '2',
+        BURNER_PIDS_FILE: pidFile,
       },
     });
-    const after = burnerCount();
 
-    // Exit 0 only if the mock's >=2-burners check passed.
+    // Exit 0 only if the mock saw exactly 2 burners owned by this soak.
     expect(result.status).toBe(0);
     expect(result.stdout).toContain('imposing load: 2 CPU burner(s)');
     expect(result.stdout).toContain('run 1/1 pass');
     expect(result.stdout).not.toContain('FAILED');
-    // EXIT trap: no burner survives the soak (count returns to baseline).
-    expect(after).toBeLessThanOrEqual(before);
+
+    // EXIT trap: every burner this soak started is gone once it exits. Scoped
+    // to the recorded pids, so a concurrent suite's burners are irrelevant.
+    soakBurnerPids = fs
+      .readFileSync(pidFile, 'utf8')
+      .split('\n')
+      .filter(Boolean)
+      .map((line) => Number(line));
+    expect(soakBurnerPids).toHaveLength(2);
+    for (const pid of soakBurnerPids) {
+      expect(isProcessAlive(pid)).toBe(false);
+    }
 
     const markdown = readSummary(root, 1);
     expect(markdown).toContain('- CPU burners: 2');
