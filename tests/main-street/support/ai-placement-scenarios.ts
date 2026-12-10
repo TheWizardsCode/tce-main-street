@@ -29,6 +29,7 @@ import type {
   BusinessCard,
   CommunitySpaceCard,
   EventCard,
+  StaffCard,
   UpgradeCard,
 } from '../../../src/MainStreetCards';
 
@@ -38,6 +39,12 @@ export type ScenarioCard =
   | CommunitySpaceCard
   | EventCard
   | UpgradeCard;
+
+/**
+ * A card that can appear in the market row: the scenario cards plus staff,
+ * which are hired straight from the row and never held in the hand.
+ */
+export type ScenarioMarketCard = ScenarioCard | StaffCard;
 
 // ── Seeded RNG ──────────────────────────────────────────────
 
@@ -137,7 +144,7 @@ export interface PlacementScenarioOptions {
   /** Cards in hand, in order (default empty). */
   hand?: ScenarioCard[];
   /** Cards in the market row, in order (default empty). */
-  market?: ScenarioCard[];
+  market?: ScenarioMarketCard[];
   /** Street slots from index 0 (default every slot empty). */
   street?: (BusinessCard | CommunitySpaceCard | null)[];
   /**

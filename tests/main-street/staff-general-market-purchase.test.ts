@@ -71,14 +71,21 @@ function addStaffToMarket(state: MainStreetState, prefix: string = 'staff'): Non
   return staff;
 }
 
-/** Places a minimal business fixture at a street-grid slot (owner neutral). */
+/**
+ * Places a minimal business fixture at a street-grid slot (owner neutral).
+ *
+ * `baseIncome` is a realistic per-turn figure so the street can carry a staff
+ * salary: since the audit rejection of `MS-0MX5VC4C10071IW9` (2026-12-10) the
+ * AI only hires when `isStaffHireWorthwhile` holds, which requires income that
+ * covers the payroll.
+ */
 function placeBusiness(state: MainStreetState, slot: number, name: string, synergy: string[]): void {
   state.streetGrid[slot] = {
     family: 'business',
     id: `biz-${slot}`,
     name,
     cost: 300,
-    baseIncome: 2,
+    baseIncome: 300,
     synergyTypes: synergy as never,
     maxLevel: 0,
     level: 0,
@@ -381,6 +388,9 @@ describe('AC7: AI can hire staff from the general market', () => {
 
   it('the scoreAction hire-staff branch is exercised via enumerateAndScoreActions', () => {
     const state = startState('ai-hire-score');
+    // A functioning street: the hire must have a business to manage and an
+    // income stream that covers the salary (staff hire benefit gate).
+    placeBusiness(state, 0, 'Cafe', ['Cafe']);
     const staff = addStaffToMarket(state);
     state.resourceBank.coins = staff.cost + 50;
     state.actionsRemaining = 2;
@@ -393,6 +403,9 @@ describe('AC7: AI can hire staff from the general market', () => {
 
   it('GreedyStrategy hires staff in a seeded run when it is the best available action', () => {
     const state = startState('ai-greedy-hire');
+    // A functioning street: the hire must have a business to manage and an
+    // income stream that covers the salary (staff hire benefit gate).
+    placeBusiness(state, 0, 'Cafe', ['Cafe']);
     // Strip the row to a single affordable staff card and clear the hand so
     // no other productive action competes with the hire.
     state.market.cards = [addStaffToMarket(state)];

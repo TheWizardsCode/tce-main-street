@@ -52,14 +52,22 @@ function addStaffToMarket(state: MainStreetState, id: string): StaffCard {
   return template;
 }
 
-/** Places a business card at a street-grid slot (owner neutral, single-player). */
+/**
+ * Places a business card at a street-grid slot (owner neutral, single-player).
+ *
+ * The business earns a realistic per-turn income so the seat can carry a staff
+ * salary: since the audit rejection of `MS-0MX5VC4C10071IW9` (2026-12-10) the
+ * AI only hires when `isStaffHireWorthwhile` holds, which requires income that
+ * covers the payroll. The fixture's job is the hire-and-place composite, so it
+ * must present a street that clears that gate.
+ */
 function placeBusiness(state: MainStreetState, slot: number, name: string, synergy: string[]): BusinessCard {
   const biz: BusinessCard = {
     family: 'business',
     id: `biz-${slot}`,
     name,
     cost: 300,
-    baseIncome: 2,
+    baseIncome: 300,
     synergyTypes: synergy as BusinessCard['synergyTypes'],
     maxLevel: 0,
     level: 0,

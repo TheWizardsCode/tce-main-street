@@ -20,7 +20,13 @@ import type { AiStrategyBase } from '@ai';
 import { AiPlayer as AiPlayerBase, pickRandom, pickBest } from '@ai';
 import { recordMainStreetEvent } from './MainStreetTranscript';
 import { hasPeekCapableStaff, staffCardScope } from './MainStreetStaffSkills';
-import { computePurchaseCostDiscount, computeEffectiveBusinessPurchaseCost, computeBusinessAcquisitionPricing } from './MainStreetStaffBuffs';
+import {
+  computePurchaseCostDiscount,
+  computeEffectiveBusinessPurchaseCost,
+  computeBusinessAcquisitionPricing,
+  computeStaffSalaryCost,
+  getSalaryScopeSkills,
+} from './MainStreetStaffBuffs';
 import { syncResourceBankToLedger, type MainStreetState, type PlayerRecord } from './MainStreetState';
 import { BASE_HAND_CAPACITY } from './MainStreetStateSetup';
 import {
@@ -1337,6 +1343,108 @@ export function hasHealthyIncomeStream(
   return placedIncomePerTurn(state, playerId) >= COMMUNITY_SPACE_MIN_INCOME;
 }
 
+// ── Staff hiring benefit gate (audit rejection of MS-0MX5VC4C10071IW9) ──
+
+/**
+ * Number of businesses the acting seat has placed on its street — the
+ * management surface a staff hire needs (audit rejection of
+ * `MS-0MX5VC4C10071IW9`, 2026-12-10: "the AI took on staff when they had no
+ * income and no businesses to manage").
+ *
+ * Community spaces are not counted: they have no employees to manage and no
+ * income for a salary to be paid out of, so a street of parks alone must not
+ * unlock hiring. Ownership follows {@link placedIncomePerTurn}: competitive
+ * play counts only the acting seat's slots, single-player counts them all.
+ *
+ * @param state    Current game state (read-only by convention).
+ * @param playerId Owner index; defaults to the active player.
+ * @returns Count of placed business (non-community-space) cards.
+ */
+export function placedBusinessCount(
+  state: MainStreetState,
+  playerId?: number,
+): number {
+  const competitive = isCompetitiveMode(state);
+  const pid = playerId ?? state.activePlayerId ?? 0;
+  let total = 0;
+  for (let i = 0; i < state.streetGrid.length; i++) {
+    const card = state.streetGrid[i];
+    if (!card || card.family !== 'business') continue;
+    if (competitive && getSlotOwnerId(state, i) !== pid) continue;
+    total++;
+  }
+  return total;
+}
+
+/**
+ * Total per-turn payroll of the seat's already-employed staff, using the same
+ * effective-salary helper the engine charges with (`computeStaffSalaryCost`
+ * over `getSalaryScopeSkills`), so an Operations Manager discount is reflected
+ * and the AI's affordability check cannot diverge from the real deduction
+ * (`applyStaffOngoingCosts`).
+ *
+ * @param state Current game state (read-only by convention).
+ * @returns Sum of effective per-turn salaries in coins.
+ */
+export function totalStaffSalaryPerTurn(state: MainStreetState): number {
+  return (state.staffCards ?? []).reduce(
+    (sum, member) =>
+      sum + computeStaffSalaryCost(getSalaryScopeSkills(member), member.ongoingCost ?? 0),
+    0,
+  );
+}
+
+/**
+ * Whether hiring `action`'s staff member delivers a **clear benefit** to the
+ * AI seat, rather than an unaffordable drain (audit rejection of
+ * `MS-0MX5VC4C10071IW9`, 2026-12-10).
+ *
+ * A hire clears the gate only when all three hold:
+ *
+ *  1. **There is a street to manage** — at least one placed *business*
+ *     ({@link placedBusinessCount}); community spaces alone never qualify.
+ *  2. **The street earns income** — `placedIncomePerTurn > 0`; a seat with no
+ *     income cannot pay a salary, so every hire would be a pure coin drain.
+ *  3. **The salary is covered by that income** — the seat's per-turn income
+ *     must cover its existing per-turn payroll plus the candidate's effective
+ *     salary ({@link totalStaffSalaryPerTurn}), so staff never cost more than
+ *     the street earns.
+ *
+ * The hire cost itself is already gated by `canPurchaseStaff` in the
+ * enumeration, and business-staff hires are only enumerated with a legal
+ * destination (`firstLegalStaffPlacement`), so this predicate adds the
+ * *benefit* test without duplicating either check. It is applied as a filter
+ * at the hire tier of {@link chooseGreedyAction} and as the hire's action
+ * score, so neither the greedy chain nor `BankingGreedyStrategy`'s best-spend
+ * comparison can choose a gated hire. Deterministic and RNG-free, so seeded
+ * replays are unaffected.
+ *
+ * @param state  Current game state (read-only by convention).
+ * @param action A `hire-staff` action from the market row.
+ * @returns `true` when the hire is worth taking.
+ */
+export function isStaffHireWorthwhile(
+  state: MainStreetState,
+  action: HireStaffAction,
+): boolean {
+  const card = state.market.cards.find(c => c.id === action.cardId);
+  if (!card || card.family !== 'staff') return false;
+
+  // 1. A street with no business has nothing for staff to manage.
+  if (placedBusinessCount(state) === 0) return false;
+
+  // 2. A seat without income cannot carry a salary at all.
+  const income = placedIncomePerTurn(state);
+  if (income <= 0) return false;
+
+  // 3. Payroll (existing + candidate, effective salaries) must fit in income.
+  const salary = computeStaffSalaryCost(
+    getSalaryScopeSkills(card),
+    card.ongoingCost ?? 0,
+  );
+  return income >= totalStaffSalaryPerTurn(state) + salary;
+}
+
 /**
  * Whether the acting seat owns a valid target business for `card` — a placed
  * business it owns named `targetBusiness` at exactly `requiredLevel`, still
@@ -2100,10 +2208,13 @@ const chooseGreedyAction = (
     // Priority 11: hire staff from the market row (CG-0MT3KZOBZ005IRYE).
     // Reached when no more productive purchase/play/move is available.
     // Hiring adds hand capacity and staff perks (GM actions, Accountant
-    // refresh discount, ...), which beats ending the day early.
-    const hireActions = legalActions.filter(
+    // refresh discount, ...), which beats ending the day early — but only
+    // when it has a clear benefit: a street to manage, income, and payroll
+    // the income can carry (audit rejection of MS-0MX5VC4C10071IW9,
+    // 2026-12-10; see {isStaffHireWorthwhile}).
+    const hireActions = (legalActions.filter(
       a => a.type === 'hire-staff',
-    ) as HireStaffAction[];
+    ) as HireStaffAction[]).filter(a => isStaffHireWorthwhile(state, a));
     if (hireActions.length > 0) {
       return pickBest(hireActions, a => scoreAction(state, a), rng);
     }
@@ -2729,8 +2840,11 @@ export function scoreAction(state: MainStreetState, action: PlayerAction): numbe
     case 'buy-and-place':
       return scoreBusinessAction(state, { type: 'buy-business', cardId: action.cardId, slotIndex: action.slotIndex });
     case 'hire-staff':
-      // Net value of expanded hand slots vs. cost + ongoing cost (rough estimate).
-      return 2;
+      // Net value of expanded hand slots vs. cost + ongoing cost (rough
+      // estimate) — but a hire with no clear benefit scores 0, exactly like
+      // ending the day, so it is never chosen as a spend (audit rejection of
+      // MS-0MX5VC4C10071IW9, 2026-12-10; see {isStaffHireWorthwhile}).
+      return isStaffHireWorthwhile(state, action) ? 2 : 0;
     case 'peek-incident-deck':
       // Staff peek skill (CG-0MSXOW6GN008ZSMN): foresight is mildly useful,
       // but a greedy heuristic cannot exploit the revealed card, so it scores

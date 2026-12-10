@@ -80,7 +80,7 @@ not itself enable a placement that same turn.
 | 7 | Close nuisance card | Only when the close scores positive |
 | 8 | `discard-from-hand` | Only when freeing a slot beats the reputation cost |
 | 9 | Community Favour | Only genuinely value-creating exchanges |
-| 10 | `hire-staff` | |
+| 10 | `hire-staff` | Only when the hire has a clear benefit (`isStaffHireWorthwhile`) |
 | 11 | `end-turn` | |
 
 ### Determinism of the new behaviour (AC5, MS-0MX602816003BS74)
@@ -617,6 +617,45 @@ members (the human player still hires unassigned and assigns later from the
 staff surface; the AI is the one path that places at hire). Management-company
 staff hires are unchanged (plain hire, no destination step). The competitive
 AI remains staff-free (unchanged).
+
+## Staff hire benefit gate (audit rejection of MS-0MX5VC4C10071IW9)
+
+A hire must deliver a **clear benefit** before the heuristic AI spends on it.
+The audit rejection of `MS-0MX5VC4C10071IW9` (2026-12-10) found the AI "took on
+staff when they had no income and no businesses to manage" — salaries are
+charged every turn (`applyStaffOngoingCosts`), so a hire on an income-less
+street is a pure coin drain that never pays for itself.
+
+`isStaffHireWorthwhile(state, action)` therefore requires **all three**:
+
+1. **A street to manage** — `placedBusinessCount(state) > 0`. Community spaces
+   do not count: they have no employees and no income of their own, so a street
+   of parks cannot unlock hiring.
+2. **An income stream** — `placedIncomePerTurn(state) > 0` (base income of the
+   seat's own businesses), so a salary can actually be paid.
+3. **Payroll the income can carry** — that income must cover
+   `totalStaffSalaryPerTurn(state)` (existing effective salaries) plus the
+   candidate's effective salary. Effective salaries come from
+   `computeStaffSalaryCost(getSalaryScopeSkills(card), ongoingCost)`, the same
+   helper the engine charges with, so an Operations Manager discount and the
+   AI's affordability check cannot diverge.
+
+The hire cost stays gated by `canPurchaseStaff` in the enumeration, and
+business-staff hires are still only enumerated with a legal destination
+(`firstLegalStaffPlacement`), so the gate adds the *benefit* test without
+duplicating either check. It is applied as a filter at the hire tier of
+`chooseGreedyAction` and as the `hire-staff` action score (a gated hire scores
+`0`, exactly like `end-turn`, so `BankingGreedyStrategy`'s best-spend
+comparison cannot choose one either). The gate is a pure function of state — no
+RNG — so seeded replays and Monte-Carlo comparability are unaffected.
+
+Behaviour observed in tests (`tests/main-street/ai-staff-hire-gate.test.ts`): a
+cash-only street, a community-space-only street, an income-less street and a
+street whose income cannot cover the added payroll all end the turn instead of
+hiring; a street whose income covers the salary still hires, for both
+business-scope and management-company staff, under both greedy strategies.
+The Monte Carlo drift and design-intent guardrails remain inside their
+recorded tolerances with the gate in place.
 
 ## Civic Threads: beat and intervention policy (MS-0MWZ7C90G004G2FQ)
 
