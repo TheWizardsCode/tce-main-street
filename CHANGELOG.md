@@ -1,5 +1,33 @@
 # Changelog
 
+## v0.2.0 (2026-12-11)
+> **Release focus:** This release focuses on deepening the single-player experience with a more competitive AI opponent, multi-week storylines featuring deadlines and lasting consequences, and clearer turn summaries that explain coin and reputation changes. It also improves usability through right-click card menus, better layout and scoreboard readability, and fixes several staff, tooltip, and test-reliability issues.
+### Features
+- Right-click any card to see its details and act on it from one menu. (MS-0MX54S4JV005J92H)
+- Single-player summaries now label your seat "Player" instead of the confusing "You". (MS-0MX5VIUBE003RH7D)
+- Testers can now keep every seat stocked with coins to try out purchases without grinding. (MS-0MWNK8I6C001Q637)
+- The AI opponent now actively builds its street, making matches a real contest. (MS-0MX5VC4C10071IW9)
+- Stories now unfold over several weeks with visible deadlines, tough choices, and lasting perks or scars. (MS-0MWXM0B820011IUF)
+- The management-company staff pile now sits at the bottom right, giving the screen a cleaner, more balanced layout. (MS-0MWE6AULW004EATJ)
+- Right-click and context menus are now checked in every full test run, so regressions can't slip through. (MS-0MX61OB31009N31U)
+- Turn Summary now shows each incident's description, so you can see why your coins and reputation changed. (MS-0MX5V3SFW0041GK0)
+- Browser tests now use the repo's retry runner, so flaky failures stop appearing. (MS-0MX94D6YF0090Z3A)
+- Main Street changes now run the right tests, so bugs are caught before release. (MS-0MWCL3W0O0016P9K)
+- Ignored storylines now escalate into distinct, worse crisis events instead of repeating the same choice. (MS-0MX9Z9XZY002ADWV)
+- Remote previews now start drawing the game selector right away instead of a blank dark screen. (MS-0MXI3LG6M0093VNB)
+- Dev servers now stay private by default; use the preview command to share the game over the network. (MS-0MXI6XKFM006ETN5)
+- Priced and conditional story branches now show up clearly in story maps and tables. (MS-0MX9ZA71U003OWJZ)
+- Hover any expense in the Turn Summary to see exactly which cards make up the total. (MS-0MWBZDVCH008P8X5)
+### Bug Fixes
+- Fixed flaky test failures so updates ship reliably instead of being blocked by false alarms. (MS-0MX9IMS13006ZNW9)
+- AI opponents now pay the same price and actions as you when buying and placing a card in one turn. (MS-0MXAX1TY40051RS8)
+- Hired business staff now wait unassigned until you place them on a business, so their bonuses finally apply. (MS-0MWE64C6B002V3SO)
+- Every seat's scoreboard row is now readable, even when a player is assigned black. (MS-0MWE6IKNP006S835)
+- Business cost tooltips now correctly show Bookkeeper discounts instead of a misleading coin limit. (MS-0MWEGF4V6007ZGRP)
+### Other
+- Cleaned up old finished branches so the repo stays tidy and easy to navigate. (MS-0MWMIINVE0045FO6)
+> [Play the alpha release](https://thewizardscode.github.io/tce-main-street/). Provide feedback in [Discord](https://discord.gg/gUKQTFkzQ4)
+
 ## v0.1.26 (2026-11-13)
 > **Release focus:** This release focuses on making the game's numbers transparent and trustworthy, with cards showing their real income and reputation, detailed end-of-turn ledger breakdowns, and clearer turn summaries. It also adds a visible staff pile with the ability to review and lay off team members, plus a range of bug fixes and a new Serial Seller achievement.
 ### Features
