@@ -98,7 +98,7 @@ then on.
 
 ## Dev start (`engine:dev-sync`) — soft sync, never blocks
 
-`npm run dev` runs `npm run engine:dev-sync` before `vite --host`
+`npm run dev` runs `npm run engine:dev-sync` before `vite`
 (`MS-0MVZJ3JLG0074ACP`). It is the same engine-owned script in **soft mode**
 (`core/scripts/engine-sync.mjs sync --soft`), with exactly one difference:
 
@@ -110,6 +110,17 @@ then on.
 - **Clean `./core` → identical to `engine:sync`.** It advances the checkout to
   the tracked branch tip and, when the pin exists, rewrites and stages the pin
   with the gitlink.
+
+Loopback bind (`MS-0MXI6XKFM006ETN5`): the dev script ends at `vite`, with no
+`--host` — the dev server is unauthenticated, exposes the `/api/transcripts`
+POST endpoint, and serves the app unbundled (one response per source module,
+~364 requests / ~19.5 MB per load), so it is not exposed to the network by
+default. To view the game from another machine, build and serve the bundle with
+`npm run preview -- --host` (see [DEPLOYMENT.md](../../DEPLOYMENT.md)). The only
+local deviation from the scaffold-rendered `dev` script is that dropped
+`--host`; `tests/main-street/dev-serve-hosts-guard.test.ts` pins it and
+`tests/main-street/engine-submodule-sync.test.ts` still compares this repo's
+script to the template's.
 
 Consequences to keep in mind:
 

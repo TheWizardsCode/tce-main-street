@@ -307,17 +307,35 @@ Run the game locally in watch mode:
 npm run dev     # soft engine sync (never blocks on a dirty ./core), then Vite on http://localhost:3000
 ```
 
+The dev server binds **loopback only** (`vite`, no `--host`): it has no
+authentication, serves the app unbundled (one response per source module —
+~364 requests / ~19.5 MB per load) and exposes the `/api/transcripts` POST
+endpoint, so it is not exposed to the network by default
+(MS-0MXI6XKFM006ETN5).
+
 `npm run dev` runs `engine:dev-sync` first: a **clean** `./core` is advanced to
 the engine `dev` tip (and the pin re-staged with the gitlink), while a **dirty**
 `./core` is skipped with a warning so your engine working tree is served as-is.
 Builds use the strict `engine:sync`; see
 [docs/dev/build-and-release.md](docs/dev/build-and-release.md#dev-start-engine-dev-sync--soft-sync-never-blocks).
 
+To look at the game from another machine, serve the **built** bundle instead —
+one ~3.5 MB file per load rather than a few hundred:
+
+```bash
+npm run build
+npm run preview -- --host          # http://<host>:4173/tce-main-street/
+```
+
+The dev server is also the slow path over a network (each source module is a
+separate round trip), so `npm run preview -- --host` is not just the safer
+option, it is the one that actually loads remotely.
+
 The dev server shares the host with sibling repos, agent worktrees and test
 suites, so it can be killed by host memory/swap pressure mid-session (the
 browser shows `[vite] server connection lost` and `ERR_CONNECTION_REFUSED` for
 every card asset). Run the read-only check before starting a long session
-(`scripts/hygiene_check.sh`), keep at most one `vite --host` server per host,
+(`scripts/hygiene_check.sh`), keep at most one Vite server (dev or preview) per host,
 and follow the host-pressure hygiene runbook in
 [docs/dev/testing.md](docs/dev/testing.md#host-pressure-hygiene-runbook-ms-0mvs0fnlh003vbmw)
 for pre-flight checks, worktree hygiene and the restart/reclamation steps.

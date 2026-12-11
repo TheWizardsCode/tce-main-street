@@ -5,7 +5,7 @@
   "description": "Single-game Tableau Card Engine launcher for \"main-street\". Composes the engine checkout at ./core and builds web + Electron renderer bundles.",
   "type": "module",
   "scripts": {
-    "dev": "npm run engine:dev-sync && vite --host",
+    "dev": "npm run engine:dev-sync && vite",
     "build": "npm run engine:sync && tsc --noEmit && vite build",
     "build:electron": "npm run engine:sync && tsc --noEmit && vite build --mode electron",
     "build:release": "npm run engine:verify && tsc --noEmit && vite build",
