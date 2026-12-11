@@ -18,6 +18,7 @@ import {
   serializeMainStreetState,
   deserializeMainStreetState,
 } from '../../src/MainStreetState';
+import type { MainStreetState } from '../../src/MainStreetState';
 import {
   executeWeekStart,
   processEndOfTurn,
@@ -35,6 +36,33 @@ import {
 import { getEmployedSpecializationSkillsForBusiness } from '../../src/MainStreetStaffBuffs';
 import { createStaffDeck } from '../../src/MainStreetCards';
 import type { StaffCard } from '../../src/MainStreetCards';
+
+/**
+ * Ensures a business-staff member has a legal destination before hiring
+ * (Q2-A, MS-0MWE64C6B002V3SO: a business-staff hire is refused when there is
+ * nowhere for the member to work). Places a business matching the staff's
+ * first allowed business type at slot 0; management-company staff are skipped.
+ */
+function ensureStaffDestination(state: MainStreetState, staff: StaffCard): void {
+  if (staffCardScope(staff) !== 'business') return;
+  const name = staff.allowedBusinessTypes?.[0] ?? 'General Business';
+  state.streetGrid[0] = {
+    family: 'business',
+    id: 'hire-destination-0',
+    name,
+    cost: 0,
+    baseIncome: 0,
+    synergyTypes: [name] as never,
+    maxLevel: 0,
+    level: 0,
+    incomeBonus: 0,
+    synergyRangeBonus: 0,
+    reputationBonus: 0,
+    description: 'hire-destination fixture',
+    ongoingCost: 0,
+    employedStaff: [],
+  } as never;
+}
 
 describe('D1: staff specialization end-to-end integration', () => {
   it('game-start roster is deterministic AND drives buffed income after a hire', () => {
@@ -60,6 +88,7 @@ describe('D1: staff specialization end-to-end integration', () => {
     if (rowStaff.length > 0) {
       a.resourceBank.coins = 99999;
       a.phase = 'MarketPhase';
+      ensureStaffDestination(a, rowStaff[0]);
       try {
         hireStaffCard(a, rowStaff[0].id);
         employed = a.staffCards[0];
@@ -115,6 +144,7 @@ describe('D1: staff specialization end-to-end integration', () => {
     state.resourceBank.coins = 99999;
     const rowStaff = state.market.cards.filter(c => c.family === 'staff') as StaffCard[];
     if (rowStaff.length > 0) {
+      ensureStaffDestination(state, rowStaff[0]);
       hireStaffCard(state, rowStaff[0].id);
     }
     processEndOfTurn(state);

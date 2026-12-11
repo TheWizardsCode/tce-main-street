@@ -461,8 +461,11 @@ describe('AC5 — the shipped storylines are valid (suite gate)', () => {
     expect(result.valid).toBe(true);
   });
 
-  it('the shipped choice-card count is the designed seven', () => {
-    expect(validateStorylines(getEventTemplates()).choiceCardCount).toBe(7);
+  it('the shipped choice-card count is the designed fifteen', () => {
+    // 5 opening cards + 10 escalated thread beats (each carrying its arc's
+    // priced and state-conditional interventions): a warning and a distinct
+    // crisis beat per arc (MS-0MX9Z9XZY002ADWV).
+    expect(validateStorylines(getEventTemplates()).choiceCardCount).toBe(15);
   });
 });
 

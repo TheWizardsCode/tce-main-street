@@ -10,8 +10,9 @@
 
 import { SaveLoadStore, UndoRedoManager, markSceneInvalid, markSceneValid } from '@core-engine';
 import type { Command } from '@core-engine';
-import { TooltipManager, createSingleSelectionManager } from '@ui';
+import { ContextMenuSceneController, TooltipManager, createSingleSelectionManager } from '@ui';
 import type { HelpSection } from '@ui';
+import { dispatchContextMenuAction } from '../MainStreetContextMenu';
 import { getEndTurnKeybind } from '@ui/SettingsStore';
 import { DIFFICULTY_NAMES } from '../MainStreetDifficulty';
 import { buildMainStreetHelpContent, helpContentConfigFor, SYNERGY_HELP_ICONS } from '../MainStreetHelpContent';
@@ -542,6 +543,30 @@ function createScene(lmCtx: MainStreetLifecycleManagerContext): void {
     if (!s.replayMode) {
       s.tooltipManager = new TooltipManager(s, s.settingsPanel);
     }
+    // Right-click context menu (MS-0MX5AGGUI0080HVB + MS-0MX5AGHG7002E19K):
+    // the shared engine controller owns the canvas-scoped native-menu
+    // suppression, the DOM overlay and the event-time request. Created in
+    // every mode so playback never shows the browser menu over the canvas.
+    // The action handler dispatches a chosen market-row entry through the same
+    // turn-controller seams the left click uses (MS-0MX5AGI2W004EJ4H): no rule
+    // or command is duplicated, so state, undo, transcript, animation and
+    // rejection feedback are identical to the equivalent click. The event-time
+    // target is mirrored on the scene by `showCardContextMenuAt`.
+    try {
+      s.contextMenuController = new ContextMenuSceneController({
+        dismissTooltip: () => {
+          try { s.tooltipManager?.hide(); } catch { /* presentation-only */ }
+        },
+        onAction: (action) => {
+          const target = s.lastContextMenuTarget;
+          if (!target) return;
+          try { dispatchContextMenuAction(action, target, s); } catch { /* presentation-only */ }
+        },
+      });
+      s.contextMenuController.attach(s.game?.canvas ?? null);
+    } catch (_) {
+      // Presentation-only: a missing canvas must never block scene creation.
+    }
 
     // Create the pre-game "New Game" mode selector (MS-0MUTU8INS009MRR1).
     // It is shown by showTutorialOfferOrDeferredBanner as the **second**
@@ -716,6 +741,8 @@ function createScene(lmCtx: MainStreetLifecycleManagerContext): void {
       try { s.dragDropManager?.destroy(); s.dragDropManager = undefined; } catch (_) { /* ignore */ }
       // Tear down the ambient pedestrian layer (MS-0MUYGFW7T00579Z1).
       try { s.msPedestrians?.destroy?.(); } catch (_) { /* presentation-only */ }
+      // Release the canvas-scoped native-menu suppression (MS-0MX5AGGUI0080HVB).
+      try { s.contextMenuController?.destroy(); s.contextMenuController = undefined; } catch (_) { /* presentation-only */ }
       try {
         if (s.input && s.input.keyboard) {
           s.input.keyboard.off('keydown', endTurnKeyHandler);

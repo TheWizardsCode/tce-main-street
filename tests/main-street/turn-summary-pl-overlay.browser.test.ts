@@ -15,7 +15,7 @@
  *    human ("You") tab is one press away.
  * 3. Selecting another player's tab switches the **whole** statement body to
  *    that player's figures, and the Left/Right arrow keys cycle the tabs.
- * 4. Single-player shows an interactive `[ Summary ]` and `[ You ]` tab.
+ * 4. Single-player shows an interactive `[ Summary ]` and `[ Player ]` tab.
  * 5. Overlay conventions: backdrop 199 / box 200 / elements 201, every element
  *    parented into `hudContainer` and pushed into `s.overlayObjects`,
  *    dismissal via `[ Next Turn ]`, instant appearance (reduced-motion safe).
@@ -437,7 +437,7 @@ describe('Main Street tabbed P&L Turn Summary overlay (browser)', () => {
     const summaryTab = overlayText(s, '[ Summary ]');
     expect(summaryTab).toBeDefined();
     expect(summaryTab!.style.fontStyle).toBe('bold');
-    overlayText(s, '[ You ]')!.emit('pointerdown');
+    overlayText(s, '[ Player ]')!.emit('pointerdown');
 
     // ── The statement's sections, lines and totals ──────────────
     expect(overlayText(s, 'Income')).toBeDefined();
@@ -672,16 +672,16 @@ describe('Main Street tabbed P&L Turn Summary overlay (browser)', () => {
     expect((s.overlayObjects ?? []).length).toBe(0);
   }, 30_000);
 
-  it('shows a Summary tab and a selectable “You” tab in single-player', async () => {
+  it('shows a Summary tab and a selectable “Player” tab in single-player', async () => {
     game = await bootGame();
     const s = game.scene.getScene('MainStreetScene') as SceneWithHud;
     const summary = makeSinglePlayerSummary(singlePlayerState());
 
     s.showTurnSummaryDialog(summary, () => {}, buildTurnSummaryLoanDescriptor(s.state));
 
-    // Two tabs: the Summary tab (first, bold, default) then the `[ You ]` tab.
+    // Two tabs: the Summary tab (first, bold, default) then the `[ Player ]` tab.
     const summaryTab = overlayText(s, '[ Summary ]');
-    const youTab = overlayText(s, '[ You ]');
+    const youTab = overlayText(s, '[ Player ]');
     expect(summaryTab).toBeDefined();
     expect(youTab).toBeDefined();
     expect(summaryTab!.style.fontStyle).toBe('bold');
@@ -691,9 +691,9 @@ describe('Main Street tabbed P&L Turn Summary overlay (browser)', () => {
     expect(summaryTab!.input?.enabled).toBe(true);
     expect(youTab!.input?.enabled).toBe(true);
 
-    // Arrow keys cycle Summary ↔ You in single-player too.
+    // Arrow keys cycle Summary ↔ Player in single-player too.
     s.input.keyboard.emit('keydown', { key: 'ArrowRight' });
-    expect(overlayText(s, '[ You ]')!.style.fontStyle).toBe('bold');
+    expect(overlayText(s, '[ Player ]')!.style.fontStyle).toBe('bold');
     expectStatement(s, ['Total income: +140', 'Net profit/loss: -10']);
 
     // Pressing the Summary tab returns to the headline view.
@@ -719,7 +719,7 @@ describe('Main Street tabbed P&L Turn Summary overlay (browser)', () => {
       onBankLoanAction,
     );
     // Select the player's statement so the re-present preserves it.
-    overlayText(s, '[ You ]')!.emit('pointerdown');
+    overlayText(s, '[ Player ]')!.emit('pointerdown');
     const bankLoanBtn = overlayText(s, '[ Bank Loan ]')!;
     expect(bankLoanBtn.input?.enabled).toBe(true);
     expect(bankLoanBtn.style.color).not.toBe(MUTED_BUTTON_COLOUR);
@@ -855,7 +855,7 @@ describe('Main Street tabbed P&L Turn Summary overlay (browser)', () => {
     s.showTurnSummaryDialog(summary, () => { nextTurnCalls += 1; }, buildTurnSummaryLoanDescriptor(s.state));
 
     // Select the player's statement (the panel opens on the Summary tab).
-    overlayText(s, '[ You ]')!.emit('pointerdown');
+    overlayText(s, '[ Player ]')!.emit('pointerdown');
 
     const lastShown = (): string => {
       const calls = show.mock.calls;
@@ -973,9 +973,9 @@ describe('Turn Summary — Summary tab (MS-0MWBWRITL0089GGJ, browser)', () => {
     s.state = state;
     s.showTurnSummaryDialog(summary, () => {}, buildTurnSummaryLoanDescriptor(s.state));
 
-    // ── The Summary tab is first and bold; the You tab follows ──
+    // ── The Summary tab is first and bold; the Player tab follows ──
     const summaryTab = overlayText(s, '[ Summary ]');
-    const youTab = overlayText(s, '[ You ]');
+    const youTab = overlayText(s, '[ Player ]');
     expect(summaryTab).toBeDefined();
     expect(youTab).toBeDefined();
     expect(summaryTab!.depth).toBe(201);
@@ -996,19 +996,49 @@ describe('Turn Summary — Summary tab (MS-0MWBWRITL0089GGJ, browser)', () => {
     expect(headings[1].y).toBeLessThan(headings[2].y);
 
     // ── Major actions: player- and AI-initiated only ────────────
-    expect(overlayText(s, 'You: Placed Bakery in slot 0')).toBeDefined();
-    expect(overlayText(s, 'You: Hired a Clerk')).toBeDefined();
+    expect(overlayText(s, 'Player: Placed Bakery in slot 0')).toBeDefined();
+    expect(overlayText(s, 'Player: Hired a Clerk')).toBeDefined();
 
     // ── Events: the resolved incident and its effect ────────────
-    expect(overlayText(s, 'Test Incident: You -40 coins / -2 rep')).toBeDefined();
+    expect(overlayText(s, 'Test Incident: Player -40 coins / -2 rep')).toBeDefined();
 
     // ── Income / Reputation / Score: one row per metric ─────────
     expect(overlayText(s, 'Income:')).toBeDefined();
     expect(overlayText(s, 'Reputation:')).toBeDefined();
     expect(overlayText(s, 'Score:')).toBeDefined();
-    expect(overlayText(s, 'You -10 (990)')).toBeDefined();
-    expect(overlayText(s, 'You +2 (12)')).toBeDefined();
-    expect(overlayText(s, 'You +14 (34)')).toBeDefined();
+    expect(overlayText(s, 'Player -10 (990)')).toBeDefined();
+    expect(overlayText(s, 'Player +2 (12)')).toBeDefined();
+    expect(overlayText(s, 'Player +14 (34)')).toBeDefined();
+
+    overlayText(s, '[ Next Turn ]')!.emit('pointerdown');
+  }, 30_000);
+
+  // MS-0MX5V3SFW0041GK0: the resolved incident's authored description is shown
+  // beside its name and impact in the Events section and on the per-player tab.
+  it('shows the incident name, description and impact in the Events section and per-player Incident row', async () => {
+    game = await bootGame();
+    const s = game.scene.getScene('MainStreetScene') as SceneWithHud;
+    const state = singlePlayerState();
+    const description = 'Lose 45% of your banked coins.';
+    const summary = buildTurnSummary(state, {
+      turnLedger: makeLedger(),
+      incident: { name: 'Test Incident', effect: description } as EventCard,
+    })!;
+    expect(summary).not.toBeNull();
+
+    s.state = state;
+    s.showTurnSummaryDialog(summary, () => {}, buildTurnSummaryLoanDescriptor(s.state));
+
+    // Events section: name + impact (existing) and the description beneath it.
+    expect(overlayText(s, 'Test Incident: Player -40 coins / -2 rep')).toBeDefined();
+    expect(overlayText(s, description)).toBeDefined();
+
+    // Per-player tab: the Incident row keeps its impact and now shows the
+    // description; the supplementary context line still names the incident.
+    overlayText(s, '[ Player ]')!.emit('pointerdown');
+    expect(overlayText(s, 'Incident: Coins -40, Rep -2')).toBeDefined();
+    expect(overlayText(s, description)).toBeDefined();
+    expect(overlayText(s, 'Incident drawn: Test Incident')).toBeDefined();
 
     overlayText(s, '[ Next Turn ]')!.emit('pointerdown');
   }, 30_000);
@@ -1049,7 +1079,7 @@ describe('Turn Summary — Summary tab (MS-0MWBWRITL0089GGJ, browser)', () => {
     s.showTurnSummaryDialog(summary, () => {}, buildTurnSummaryLoanDescriptor(s.state));
 
     // The income figure's tooltip carries the full P&L breakdown.
-    const incomeFigure = overlayText(s, 'You -10 (990)')!;
+    const incomeFigure = overlayText(s, 'Player -10 (990)')!;
     expect(incomeFigure.listenerCount('pointerover')).toBeGreaterThan(0);
     incomeFigure.emit('pointerover');
     const shown = String(show.mock.calls[show.mock.calls.length - 1]?.[0] ?? '');
@@ -1058,9 +1088,9 @@ describe('Turn Summary — Summary tab (MS-0MWBWRITL0089GGJ, browser)', () => {
     expect(shown).toContain('Net =');
     incomeFigure.emit('pointerout');
 
-    overlayText(s, 'You +2 (12)')!.emit('pointerover');
+    overlayText(s, 'Player +2 (12)')!.emit('pointerover');
     expect(String(show.mock.calls[show.mock.calls.length - 1]?.[0] ?? '')).toContain('Reputation');
-    overlayText(s, 'You +14 (34)')!.emit('pointerover');
+    overlayText(s, 'Player +14 (34)')!.emit('pointerover');
     expect(String(show.mock.calls[show.mock.calls.length - 1]?.[0] ?? '')).toContain('Score change');
 
     overlayText(s, '[ Next Turn ]')!.emit('pointerdown');
@@ -1074,8 +1104,8 @@ describe('Turn Summary — Summary tab (MS-0MWBWRITL0089GGJ, browser)', () => {
     s.showTurnSummaryDialog(summary, () => {}, buildTurnSummaryLoanDescriptor(s.state));
     expect(overlayText(s, '[ Summary ]')!.style.fontStyle).toBe('bold');
 
-    await clickOverlayText(s, overlayText(s, '[ You ]')!);
-    await waitForSelectedTab(s, '[ You ]');
+    await clickOverlayText(s, overlayText(s, '[ Player ]')!);
+    await waitForSelectedTab(s, '[ Player ]');
     expect(overlayText(s, 'Total income: +140')).toBeDefined();
     expect(overlayText(s, 'Major actions')).toBeUndefined();
 

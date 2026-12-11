@@ -122,9 +122,11 @@ describe('MonteCarloRunSummary — marketOffers (E-3)', () => {
   });
 
   it('marketOffers is populated across multiple turns', () => {
-    // Run more turns to see more diverse market offers
-    const seeds = ['mc-e3-multi-turn'];
-    const { runs } = runMonteCarlo({ seeds, maxTurns: 15, strategy: 'market-greedy' });
+    // Run more turns to see more diverse market offers. The AI now pays the
+    // player's same-turn composite price, which can end a seeded economy
+    // earlier; this seed survives the full horizon under the AI strategy.
+    const seeds = ['mc-e3-multi-turn-0'];
+    const { runs } = runMonteCarlo({ seeds, maxTurns: 15, strategy: 'greedy' });
     const run = runs[0];
 
     // With many turns, we should see lots of market offers

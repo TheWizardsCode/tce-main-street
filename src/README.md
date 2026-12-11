@@ -26,7 +26,7 @@ Upgrade cards follow the business-card action economy — they are never a free 
 - When the action budget is spent the upgrade is dimmed and buying/playing it is rejected (unless a same-week composite is still pending).
 - **Escape** cancels an in-progress upgrade (or business) targeting phase — the card stays in hand and the same-week composite stays free. Escape only opens Settings when nothing is being targeted.
 
-Event cards moved the same way (each of move-to-hand / play-from-hand costs 1 action, CG-0MTFWBNL30043ZBM); refresh, sell, community favour and end-turn remain non-action operations. Market refresh is action-free but its coin cost **escalates within a turn** — 500, 750, 1000, then +250 each re-roll, reset at `WeekStart` (MS-0MTR6ZRF5007PWNZ); staff/specialization discounts apply to the escalated base, clamped at 0. While an **Investor** is employed, one re-roll per turn is **free** (`freeMarketRerollPerTurn`): coin-free and action-free, but it still advances the escalation counter, and the free draw is biased 75% toward the employing business's synergy types (`marketRelevanceBias`, MS-0MTISBYLS009936W). Relocating an employed staff member to another business costs 1 action point; initial placement at hire time stays free.
+Event cards moved the same way (each of move-to-hand / play-from-hand costs 1 action, CG-0MTFWBNL30043ZBM); refresh, sell, community favour and end-turn remain non-action operations. Market refresh is action-free but its coin cost **escalates within a turn** — 500, 750, 1000, then +250 each re-roll, reset at `WeekStart` (MS-0MTR6ZRF5007PWNZ); staff/specialization discounts apply to the escalated base, clamped at 0. While an **Investor** is employed, one re-roll per turn is **free** (`freeMarketRerollPerTurn`): coin-free and action-free, but it still advances the escalation counter, and the free draw is biased 75% toward the employing business's synergy types (`marketRelevanceBias`, MS-0MTISBYLS009936W). Business staff are hired **unassigned** into the staff pool and assigned afterwards from the staff surface (the action-free initial placement; MS-0MWE64C6B002V3SO); relocating an employed staff member to another business costs 1 action point.
 
 **Discarding from hand** is **action-free but not free of reputation** (CG-0MTQ7KUVF009ELQK): select a hand card and click **[Discard]** (in the End Turn slot) to send it to its family discard pile. The discard deducts the card's listed coin `cost` from reputation, clamped at 0 (reputation never goes negative), applies to every family, and is not gated on affordability — a player may discard down to 0 reputation. 0-cost cards cost nothing. There is no confirmation dialog, and the discard is undoable.
 
@@ -274,23 +274,24 @@ The management company's own staff (no `employedAtSlot` link) are surfaced on a
 
 - **Layout zone** — `staffPile` in `src/layouts/main-street.layout.json`
   (tutorial parity in `main-street-tutorial.layout.json`), resolved by
-  `MainStreetLayoutAdapter` into `SceneLayout.staffPileX/Y/W/H`
+  `MainStreetLayoutAdapter` into `SceneLayout.staffPileX/Y/W/H`. In the
+  bottom-right column above the End Turn row (MS-0MWE6AULW004EATJ).
   (`src/scenes/MainStreetConstants.ts` also holds the presentation constants:
-  `STAFF_PILE_STACK_SIZE`, `STAFF_PILE_CARD_W/H`, `STAFF_PILE_PORTRAIT_W/H`,
+  `STAFF_PILE_STACK_SIZE`, `STAFF_PILE_CARD_W/H`,
   `STAFF_PILE_*_OFFSET_*`, `STAFF_PILE_PANEL_PAD`, `STAFF_PILE_DEPTH`).
-- **Contents** — a fanned card-face stack (newest hire on top, capped), a count
-  badge reporting the whole roster and a portrait row beneath, all rendered
-  with `mainStreetRenderCardSvg`.
+- **Contents** — a compact horizontal fan of small card faces (newest hire at
+  the top/right, capped) and a count badge reporting the whole roster, all
+  rendered with `mainStreetRenderCardSvg`.
 - **Membership** — `selectManagementCompanyStaff()` in
-  `src/MainStreetStaffBuffs.ts` (`!isBusinessStaffCard`), derived from
+  `src/MainStreetStaffBuffs.ts` (card type via `staffCardScope`), derived from
   `state.staffCards` on every refresh. Hidden entirely when the roster has no
   management-company members.
 - **Depth and input** — `STAFF_PILE_DEPTH` (−200) sits below `HAND_PANEL_DEPTH`
   (−100), so a wide hand covers the pile rather than the pile covering a card;
-  the hit area is clamped to the free band left of the capacity row so it
+  the hit area is clamped to the free band right of the capacity row so it
   never intercepts a hand-card click or drag.
-- **Click hand-off** — pointer-down on the pile (card-face stack or portrait
-  row) calls `renderer.onOpenCompanyRoster`, wired by the scene composition
+- **Click hand-off** — pointer-down on the pile (the compact fan)
+  calls `renderer.onOpenCompanyRoster`, wired by the scene composition
   root to `MainStreetScene.showCompanyRoster()`; the pile carries no roster
   logic. Opening the Company Roster (below) is the pile's only click action.
 - **Tooltip** — `buildStaffPileTooltip()` in
@@ -304,7 +305,7 @@ The management company's own staff (no `employedAtSlot` link) are surfaced on a
 ### Company Roster overlay — management-company team (MS-0MWC1T8K2000DWZA)
 
 `src/MainStreetRoster.ts` is a pure, Phaser-free model. `buildCompanyRoster(state)`
-returns the management-company rows (`!isBusinessStaffCard`, staff-hire order)
+returns the management-company rows (card type via `staffCardScope`, staff-hire order)
 with the member's name, a shared role/benefit summary (`formatStaffRoleSummary` in
 `src/MainStreetFormatting.ts`), the effective salary resolved through
 `computeStaffSalaryCost(getSalaryScopeSkills(member), member.ongoingCost)`, and
@@ -345,6 +346,11 @@ Tests: `tests/main-street/hand-panel.browser.test.ts`,
 > `storylineId`, `storylineTitle`) is documented in full — model, lifecycle,
 > AI policy, tooling and an authoring walkthrough — in
 > [docs/game/storylines.md](../docs/game/storylines.md).
+> The shipped arcs also run as **storyline threads**: a seeded arc pool
+> (`storylinePool`), a fuse that advances into `warning`/`crisis` stages, due
+> beats that take the incident slot (`storylineThreads`), priced MarketPhase
+> interventions, and run perks/burnout scars (`runPayoffs`) — see
+> [storylines.md §3](../docs/game/storylines.md#3-resolution-lifecycle).
 > Tooling: `npm run validate:storylines` (static validator),
 > `npm run storylines:graph` (graph/manifest export),
 > `npm run storylines:graph:svg` (render the graph to SVG),
@@ -433,7 +439,7 @@ The first row is the header. Columns common to all card families:
 | `reputationDelta` | number | Reputation change when the event resolves |
 | `effect` | string | Human-readable effect description |
 | `options` | string | The **only** choice encoding: `label|cardA,cardB;label2|cardC` (`;`/`|`/`,` separators). A blank cell is a non-choice card; `label|` is a terminal option. Every CSV-authored option applies the event effect (`effectPolicy: 'apply'`, Q4=B); one seeded `state.rng()` draw picks the successor uniformly at resolution time. Choice-ness is derived from a non-empty list (the manifest's `isChoice` flag). Full grammar: [storylines.md §2](../docs/game/storylines.md#the-options-csv-column-arbitrary-multi-outcome-encoding). |
-| `storylineId` | string | Storyline grouping key (e.g. `storyline-tax`). Descriptive metadata. |
+| `storylineId` | string | Storyline grouping key (e.g. `storyline-tax`). Descriptive metadata; also keys a run's thread record, its payoff profile and the arc pool. |
 | `storylineTitle` | string | Storyline display name (e.g. `Tax Troubles`). |
 
 Duration events (e.g. Flu Outbreak) also use:
@@ -512,6 +518,21 @@ while still requiring an eligible business with a free employment slot. The
 overlay shows the live computed chance. The flag is session-only (not
 serialized) and is suppressed in tutorial/headless runs where
 `state.suppressApplicant` is true.
+
+**Dev-only cheat (MS-0MWNK8I6C001Q637):** the same Debug Tools section
+also includes a **Near Infinite Money** toggle. Turning it on sets
+`state.debugInfiniteMoney = true` and applies `applyInfiniteMoneyCheat`
+(`MainStreetDebugCheats.ts`) immediately, then again at the start of every
+turn from `executeWeekStart` — before the `weekStartCoins` day-start snapshot.
+The helper sets every seat's coins to the shared `INFINITE_MONEY_COINS`
+constant (**2,000**): `state.resourceBank.coins` in single-player, and every
+`PlayerRecord.coins` plus the shared wallet in competitive play, keeping the
+`EconomyLedger` in sync. It never touches reputation, score, or the win
+threshold (2,000 is well below every difficulty's threshold, so the cheat
+does not declare a win). Turning the toggle off stops re-application; normal
+income/spending/bankruptcy rules resume from the next turn, and the flag is
+session-only (never serialized). The overlay shows the live ON/OFF status and
+the Settings entry's description tracks it.
 
 ### Editing the CSV
 

@@ -22,7 +22,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import Phaser from 'phaser';
 
+import { destroyGameNow } from './helpers/teardown';
 import { waitForScene } from '@core-tests/helpers/waitForScene';
+// Frame-aware, load-tolerant wait (MS-0MX4QYMOS0010CNL): the shared helper
+// pumps the game loop between polls, so a scene-clock-paced animation (the
+// peek reveal: ~2.1 s of tween + delayed-call) completes even when rAF is
+// starved by host contention. The former wall-clock copy only advanced on the
+// real rAF loop and timed out under load.
+import { waitForSceneCondition } from './helpers/browserWait';
 import type { EventCard } from '../../src/MainStreetCards';
 import { createStaffDeck } from '../../src/MainStreetCards';
 
@@ -43,28 +50,11 @@ async function bootGame(options: { width?: number; height?: number } = {}): Prom
 }
 
 function destroyGame(game: Phaser.Game | null): void {
-  if (game) {
-    game.destroy(true, false);
-  }
-  const container = document.getElementById('game-container');
-  if (container) container.remove();
-}
-
-async function waitForCondition(
-  predicate: () => boolean,
-  options: { timeoutMs?: number; intervalMs?: number; label?: string } = {},
-): Promise<void> {
-  const timeoutMs = options.timeoutMs ?? 5000;
-  const intervalMs = options.intervalMs ?? 25;
-  const label = options.label ?? 'condition';
-  const start = Date.now();
-
-  while (Date.now() - start < timeoutMs) {
-    if (predicate()) return;
-    await new Promise((resolve) => setTimeout(resolve, intervalMs));
-  }
-
-  throw new Error(`Timed out waiting for ${label} after ${timeoutMs}ms`);
+  // Synchronous loop-stop teardown (CG-0MUE2U21C0007BKL):
+  // `game.destroy()` only *schedules* teardown, so a lingering loop under CPU
+  // contention starves the next test's input processing and its synthetic
+  // pointer events never reach the handler (MS-0MX4QYMOS0010CNL).
+  destroyGameNow(game);
 }
 
 /** A negative incident event that sits at the top of the face-down deck. */
@@ -163,7 +153,8 @@ describe('Main Street staff peek skill', () => {
     expect(images.some(img => (img as { texture?: { key?: string } }).texture?.key?.includes('inc-browser-peek-test'))).toBe(false);
 
     // A card back renders (texture rasterised asynchronously → refreshAll).
-    await waitForCondition(
+    await waitForSceneCondition(
+      game,
       () => all().some(
         o => o.type === 'Image' && typeof (o as { texture?: { key?: string } }).texture?.key === 'string'
           && ((o as { texture?: { key?: string } }).texture?.key ?? '').includes('card-back'),
@@ -197,7 +188,7 @@ describe('Main Street staff peek skill', () => {
     (scene.msTurnController as unknown as { onPeekClick: () => void }).onPeekClick();
 
     // The reveal triggers from the face-down deck-stack position.
-    await waitForCondition(() => calls.length >= 1, { label: 'peek reveal trigger' });
+    await waitForSceneCondition(game, () => calls.length >= 1, { label: 'peek reveal trigger' });
     expect(calls[0].cardId).toBe(top.id);
     expect(calls[0].cardName).toBe('Blackout');
     expect(calls[0].from).toEqual(expectedFrom);
@@ -209,10 +200,11 @@ describe('Main Street staff peek skill', () => {
     expect((scene.state as { incidentDeck: EventCard[] }).incidentDeck.map(c => c.id)).toEqual(deckIdsBefore);
 
     // After the reveal the card is returned face-down: reveal cleared, phase back to market.
-    await waitForCondition(
+    await waitForSceneCondition(
+      game,
       () => (scene.state as { revealedPeekedCard: EventCard | null }).revealedPeekedCard === null
         && (scene as unknown as { uiPhase: string }).uiPhase === 'market',
-      { timeoutMs: 10000, label: 'peek reveal completion (face-down return)' },
+      { timeoutMs: 10_000, label: 'peek reveal completion (face-down return)' },
     ).catch((err: Error) => {
       throw new Error(`${err.message} — revealedPeekedCard=${JSON.stringify((scene.state as { revealedPeekedCard: EventCard | null }).revealedPeekedCard?.id ?? null)} uiPhase=${(scene as unknown as { uiPhase: string }).uiPhase} replayMode=${(scene as unknown as { replayMode: boolean }).replayMode} reducedMotion=${(scene as unknown as { settingsPanel?: { reducedMotion?: boolean } }).settingsPanel?.reducedMotion}`);
     });
@@ -224,10 +216,11 @@ describe('Main Street staff peek skill', () => {
     const actionsBefore = (scene.state as { actionsRemaining: number }).actionsRemaining;
 
     (scene.msTurnController as unknown as { onPeekClick: () => void }).onPeekClick();
-    await waitForCondition(
+    await waitForSceneCondition(
+      game,
       () => (scene.state as { revealedPeekedCard: EventCard | null }).revealedPeekedCard === null
         && (scene as unknown as { uiPhase: string }).uiPhase === 'market',
-      { timeoutMs: 10000, label: 'first peek completion' },
+      { timeoutMs: 10_000, label: 'first peek completion' },
     );
 
     const actionsAfterFirst = (scene.state as { actionsRemaining: number }).actionsRemaining;

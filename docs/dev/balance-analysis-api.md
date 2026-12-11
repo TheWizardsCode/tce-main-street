@@ -16,9 +16,10 @@
 4. [Global Metrics (`engine/global-metrics.ts`)](#engine-global-metrics)
 5. [Synergy Diversity Report (`engine/synergy-diversity.ts`)](#engine-synergy-diversity)
 6. [Storyline Metrics (`engine/storyline-metrics.ts`)](#engine-storyline-metrics)
-7. [Comparison (`engine/comparison.ts`)](#engine-comparison)
-8. [Baseline (`engine/baseline.ts`)](#engine-baseline)
-9. [Guardrail Thresholds (`guards/thresholds.ts`)](#guards-thresholds)
+7. [Storyline Thread Metrics](#engine-storyline-thread-metrics)
+8. [Comparison (`engine/comparison.ts`)](#engine-comparison)
+9. [Baseline (`engine/baseline.ts`)](#engine-baseline)
+10. [Guardrail Thresholds (`guards/thresholds.ts`)](#guards-thresholds)
 
 ---
 
@@ -339,6 +340,112 @@ const delta = computeChoiceWinRateDelta(result.runs, 'evt-tax');
 
 ---
 
+## `engine/storyline-metrics.ts` — Thread metrics {#engine-storyline-thread-metrics}
+
+Enhanced Storylines / Civic Threads balance evidence (T1–T5,
+MS-0MWZ7CC4O001MW60). These metrics read the arc/thread/payoff capture the
+Monte Carlo harness adds to each `MonteCarloRunSummary`:
+`storylinePool` (selected arc ids), `storylineThreads` (persisted thread
+records at run end) and `runPayoffs` (perks and burnout debuffs active at run
+end). Each function returns `null` when no run summary carries the field it
+needs, matching the S1–S4 graceful-degradation pattern. The mechanic each field
+captures is documented in
+[storylines.md §3](../game/storylines.md#3-resolution-lifecycle); the payoff
+shapes are described in
+[§3.5](../game/storylines.md#35-run-payoff-perks-and-burnout-scars-ms-0mwz7c7wh00578yd).
+
+### Exports
+
+| Function | Returns | Description |
+|----------|---------|-------------|
+| `computeArcOpenRate(runs)` | `ArcOpenRateResult \| null` | T1: share of selected arcs that opened. |
+| `computeUnresolvedAtEndRate(runs)` | `UnresolvedAtEndResult \| null` | T2: share of opened threads still `open`/`beat_due` at run end. |
+| `computeFuseStageDistribution(runs)` | `FuseStageDistributionResult \| null` | T3: threads by lifecycle status and stage at run end. |
+| `computePerkDebuffIncidence(runs)` | `PerkDebuffIncidenceResult \| null` | T4: runs and records carrying a perk or debuff. |
+| `computeStorylineThreadMetrics(runs)` | `StorylineThreadMetricsResult \| null` | T1–T4 bundle (partial capture yields nulls per block). |
+| `computeWinRateDeltaVsBaseline(runs, baseline, band?)` | `WinRateDeltaVsBaselineResult \| null` | T5: current − pre-change win rate with band check. |
+| `computeLossSurface(runs)` | `LossSurfaceResult` | Re-verifies the shipped loss surface. |
+| `STORYLINE_WIN_RATE_BAND` | `number` | Default absolute win-rate band (`0.25`). |
+
+### Types
+
+```ts
+interface ArcOpenRunStat { seed: string; selected: number; opened: number; openRate: number }
+interface ArcOpenRateResult {
+  totalRuns: number; runsWithPool: number; totalSelected: number; totalOpened: number;
+  overallOpenRate: number; meanRunOpenRate: number; runsFullyOpen: number; fullyOpenRate: number;
+  perRun: ArcOpenRunStat[];
+}
+interface UnresolvedAtEndResult {
+  totalThreads: number; unresolvedThreads: number; unresolvedRate: number;
+  resolvedThreads: number; burnedOutThreads: number;
+}
+interface FuseStageDistributionResult {
+  totalThreads: number;
+  byStatus: Record<'open' | 'beat_due' | 'resolved' | 'burned_out', number>;
+  byStage: Record<string, number>;
+}
+interface PerkDebuffIncidenceResult {
+  totalRuns: number; runsWithPerk: number; runsWithDebuff: number;
+  perkIncidence: number; debuffIncidence: number; perkCount: number; debuffCount: number;
+}
+interface WinRateDeltaVsBaselineResult {
+  totalRuns: number; currentWinRate: number; baselineWinRate: number;
+  delta: number; band: number; withinBand: boolean;
+}
+interface LossSurfaceResult {
+  totalRuns: number; losses: number; gameLossReasons: Record<string, number>;
+  harnessCappedRuns: number; unexpectedLossReasons: string[]; compliant: boolean;
+}
+```
+
+### Definitions and acceptance bands
+
+- **Arc-open rate** — a selected arc opens when its opening card is drawn, so
+  `opened` counts selected arcs with a thread record at run end. The target is
+  **100% of selected arcs within the run** (parent AC1/AC6). On the canonical
+  200-seed / 60-turn greedy profile the measured rate is well below 100%, and
+  the shortfall is **recorded and explained, not tuned away**: the opening week
+  is draw-determined from a once-shuffled incident deck of ~117 cards, while a
+  winning run resolves only ~10–11 incidents, so openings beyond that horizon
+  are never drawn. Pool size and fuse length cannot change a card's draw
+  position; forcing 100% would require scheduling openings, which parent AC1
+  explicitly forbids.
+- **Unresolved at run end** — threads whose status is `open` or `beat_due`.
+  `resolved` and `burned_out` are settled.
+- **Fuse-stage distribution** — the run-end counts by lifecycle `status` and by
+  the persisted `stage` label (`warning` / `crisis`).
+- **Perk / debuff incidence** — the share of runs ending with at least one
+  `perk` / `debuff` payoff record; a run counts once per kind.
+- **Win-rate band** — each difficulty's mean win rate must stay within
+  **±0.25 absolute** of the pre-change baseline
+  (`STORYLINE_WIN_RATE_BAND`). The band mirrors the Monte Carlo regression
+  guardrail tolerance (`monte-carlo-guardrails.test.ts`), so the evidence run
+  and the guardrail agree on what "inside the band" means. The pre-change
+  reference is the canonical greedy snapshot captured before the seeded
+  arc-pool/thread mechanic (source commit `4001972c…`).
+- **Loss surface** — the only game loss paths remain `coins < 0`
+  (`bankruptcy`) and `reputation <= 0` after turn 1 (`reputation_collapse`).
+  Runs stopped by the harness turn cap (`max_turns_cap`) are counted separately
+  and are not a game loss path. Any other loss reason makes the surface
+  non-compliant.
+
+### Evidence run
+
+Generate the committed evidence file with:
+
+```bash
+npm run balance:thread-metrics
+# → results/storyline-threads-baseline.json (canonical 200 seeds / 60 turns / greedy)
+```
+
+The file records, per difficulty: current vs pre-change win rate and delta,
+arc-open, unresolved-at-end, fuse-stage distribution, perk/debuff incidence and
+loss-surface verification. It is a reviewed balance artefact, not a runtime
+output — the `.gitignore` keeps `results/*` ignored except for this file.
+
+---
+
 ## `engine/comparison.ts` {#engine-comparison}
 
 Diff/comparison engine that compares current computed metrics against a committed baseline, computes absolute and percentage deltas, evaluates each against guardrail thresholds, and produces a structured JSON report.
@@ -512,8 +619,8 @@ const result = evaluateGuardrails({
 | | `WinRateMatrixEntry`, `ScoreDistributionResult`, `EconomyHealthResult`, `SynergyDiversityResult`, `LossModeDecompositionResult`, `CardUsageDiversityResult`, `TurnByTurnSnapshotsResult`, `TrapCardPrevalenceResult`, `CardMetricSummary` |
 | `engine/synergy-diversity` | `SYNERGY_DOMINANCE_THRESHOLD`, `findDominantTypes`, `buildSynergyDiversityEntry`, `assembleSynergyDiversityReport`, `formatDominanceWarnings`, `formatSynergyDiversityMarkdown`, `formatSynergyDiversityJson` |
 | | `DominanceFinding`, `SynergyDiversityReportEntry`, `SynergyDiversityProfile`, `SynergyDiversityReport`, `SynergyDiversityRuns` |
-| `engine/storyline-metrics` | `computeStorylineFireFrequency`, `computeChainDepthStats`, `computeCycleStats`, `computeChoiceWinRateDelta`, `KNOWN_STORYLINE_IDS` |
-| | `StorylineFireStat`, `StorylineFireFrequencyResult`, `StorylineChainDepthStat`, `ChainDepthStatsResult`, `StorylineCycleStat`, `CycleStatsResult`, `ChoiceWinRateDeltaResult` |
+| `engine/storyline-metrics` | `computeStorylineFireFrequency`, `computeChainDepthStats`, `computeCycleStats`, `computeChoiceWinRateDelta`, `KNOWN_STORYLINE_IDS`, `computeArcOpenRate`, `computeUnresolvedAtEndRate`, `computeFuseStageDistribution`, `computePerkDebuffIncidence`, `computeStorylineThreadMetrics`, `computeWinRateDeltaVsBaseline`, `computeLossSurface`, `STORYLINE_WIN_RATE_BAND` |
+| | `StorylineFireStat`, `StorylineFireFrequencyResult`, `StorylineChainDepthStat`, `ChainDepthStatsResult`, `StorylineCycleStat`, `CycleStatsResult`, `ChoiceWinRateDeltaResult`, `ArcOpenRunStat`, `ArcOpenRateResult`, `UnresolvedAtEndResult`, `FuseStageDistributionResult`, `PerkDebuffIncidenceResult`, `StorylineThreadMetricsResult`, `WinRateDeltaVsBaselineResult`, `LossSurfaceResult` |
 | `engine/comparison` | `compareMetrics` |
 | | `ComparisonEntry`, `ComparisonSummary`, `ComparisonMeta`, `ComparisonReport` |
 | `engine/baseline` | `captureBaseline`, `loadBaseline`, `validateBaseline` |

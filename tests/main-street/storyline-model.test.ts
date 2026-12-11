@@ -201,12 +201,16 @@ describe('AC1 — CSV parser populates storyline metadata', () => {
       'evt-tax-inquiry': 'storyline-tax',
       'evt-flu-outbreak': 'storyline-health',
       'evt-pandemic': 'storyline-health',
+      'evt-hospital-overflow': 'storyline-health',
       'evt-recession': 'storyline-economy',
       'evt-depression': 'storyline-economy',
+      'evt-credit-crunch': 'storyline-economy',
       'evt-strike-service': 'storyline-labor',
       'evt-general-strike': 'storyline-labor',
+      'evt-citywalkout': 'storyline-labor',
       'evt-popular-menu': 'storyline-restaurant',
       'evt-farm-table': 'storyline-restaurant',
+      'evt-food-scandal': 'storyline-restaurant',
     };
     for (const [id, storylineId] of Object.entries(expected)) {
       const t = getEventTemplates().find((c) => c.id === id);
@@ -368,12 +372,23 @@ describe('AC2 — multi-option storylines', () => {
     expect(createPendingStorylineChoice(terminal)).toBeNull();
   });
 
-  it('AC1 — the shipped terminal escalation cards are not choice cards', () => {
-    for (const id of ['evt-depression', 'evt-pandemic', 'evt-general-strike', 'evt-farm-table']) {
+  it('AC1 — the shipped escalation beats are choice cards (thread interventions in content)', () => {
+    // Every escalated thread beat carries the arc's priced and state-aware
+    // interventions, so it is a choice card and resolution pauses on it.
+    for (const id of [
+      'evt-depression',
+      'evt-pandemic',
+      'evt-general-strike',
+      'evt-farm-table',
+      'evt-credit-crunch',
+      'evt-hospital-overflow',
+      'evt-citywalkout',
+      'evt-food-scandal',
+    ]) {
       const t = getEventTemplates().find((c) => c.id === id) as EventCard;
       expect(t, `${id} must exist`).toBeDefined();
-      expect(getStorylineOptions(t!), `${id} must not be a choice`).toHaveLength(0);
-      expect(eventHasStoryline(t!), `${id} must not intercept resolution`).toBe(false);
+      expect(getStorylineOptions(t!), `${id} must be a choice`).toHaveLength(2);
+      expect(eventHasStoryline(t!), `${id} must intercept resolution`).toBe(true);
     }
   });
 

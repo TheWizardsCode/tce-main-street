@@ -21,7 +21,7 @@
 import { type IncomeResult, type SlotIncome } from '../MainStreetAdjacency';
 import { reputationCoinMultiplier, applyReputationMultiplier } from '../MainStreetDifficulty';
 import { ORDERED_TIER_DEFINITIONS } from '../MainStreetTiers';
-import { computeScore, effectiveWinThreshold, canMoveStaffOnBusiness } from '../MainStreetEngine';
+import { computeScore, effectiveWinThreshold, canMoveStaffOnBusiness, canPlaceStaffOnBusiness } from '../MainStreetEngine';
 import { countChallengesCreditedToHumanSeat } from '../MainStreetChallenges';
 import {
   canUseFreeMarketReroll,
@@ -31,7 +31,21 @@ import {
 } from '../MainStreetMarket';
 import type { MainStreetState, MainStreetCampaignProgress } from '../MainStreetState';
 import { selectManagementCompanyStaff } from '../MainStreetStaffBuffs';
-import { formatStaffMemberLine } from '../MainStreetFormatting';
+import { staffCardScope } from '../MainStreetStaffSkills';
+import {
+  buildCardTooltipInfo,
+  formatDuplicatePenaltyLine,
+  formatEffectiveIncomeLine,
+  formatEffectiveReputationLine,
+  formatEmployedStaffSummary,
+  formatSoldCardTooltip,
+  formatStaffMemberLine,
+  formatSynergyRate,
+} from '../MainStreetFormatting';
+import { computeEffectiveCardValues, duplicateIncomeFactor } from '../MainStreetAdjacencyScoring';
+import type { EventCard, StaffCard } from '../MainStreetCards';
+import { type CivicLedgerRow } from '../MainStreetCivicLedger';
+import { STORYLINE_STAGE_CRISIS } from '../MainStreetStorylineThreads';
 import { t, registerLocale } from '@core-engine/I18n';
 
 // ── i18n Keys ───────────────────────────────────────────────
@@ -90,6 +104,13 @@ export const HUD_TOOLTIP_I18N_KEYS = {
   moveStaffNoDestination: 'hud.tooltip.moveStaff.noDestination',
   moveStaffNoStaff: 'hud.tooltip.moveStaff.noStaff',
   moveStaffNoActions: 'hud.tooltip.moveStaff.noActions',
+  // *Assign to business* affordance for unassigned business staff
+  // (MS-0MWEWIFNT001PUY0): initial placement is action-free.
+  assignStaffTitle: 'hud.tooltip.assignStaff.title',
+  assignStaffLabel: 'hud.tooltip.assignStaff.label',
+  assignStaffBody: 'hud.tooltip.assignStaff.body',
+  assignStaffDestinations: 'hud.tooltip.assignStaff.destinations',
+  assignStaffNoDestination: 'hud.tooltip.assignStaff.noDestination',
   // Staff Pile (MS-0MWBWKZ1G006IBH2): management-company team summary.
   staffPileTitle: 'hud.tooltip.staffPile.title',
   staffPileCount: 'hud.tooltip.staffPile.count',
@@ -99,6 +120,24 @@ export const HUD_TOOLTIP_I18N_KEYS = {
   companyRosterTitle: 'hud.tooltip.companyRoster.title',
   companyRosterFooter: 'hud.tooltip.companyRoster.footer',
   companyRosterEmpty: 'hud.tooltip.companyRoster.empty',
+  // Explicit *unassigned business staff* group (MS-0MWEWIJGU005FWYI).
+  companyRosterUnassignedTitle: 'hud.tooltip.companyRoster.unassignedTitle',
+  // Face-down Incident deck neutral summary (MS-0MX5AGL9L006YTPZ): the count
+  // only — the composer never reads an incident card's content.
+  incidentDeckTitle: 'hud.tooltip.incidentDeck.title',
+  incidentDeckRemaining: 'hud.tooltip.incidentDeck.remaining',
+  incidentDeckRemainingOne: 'hud.tooltip.incidentDeck.remainingOne',
+  incidentDeckExplanation: 'hud.tooltip.incidentDeck.explanation',
+  // Civic Ledger HUD panel (MS-0MWZ7C5KG003EKSD): stage/fuse explanation per
+  // live storyline thread row.
+  civicLedgerRowTitle: 'hud.tooltip.civicLedger.rowTitle',
+  civicLedgerStageLabel: 'hud.tooltip.civicLedger.stageLabel',
+  civicLedgerWeeksRemaining: 'hud.tooltip.civicLedger.weeksRemaining',
+  civicLedgerWeeksRemainingOne: 'hud.tooltip.civicLedger.weeksRemainingOne',
+  civicLedgerFuseExpired: 'hud.tooltip.civicLedger.fuseExpired',
+  civicLedgerWarningExplain: 'hud.tooltip.civicLedger.warningExplain',
+  civicLedgerCrisisExplain: 'hud.tooltip.civicLedger.crisisExplain',
+  civicLedgerFuseExplain: 'hud.tooltip.civicLedger.fuseExplain',
 } as const;
 
 /** ARIA label i18n keys (for screen-reader accessibility). */
@@ -109,6 +148,7 @@ export const HUD_ARIA_I18N_KEYS = {
   action: 'hud.aria.action',
   favourCoinsToRep: 'hud.aria.favour.coinsToRep',
   favourRepToCoins: 'hud.aria.favour.repToCoins',
+  civicLedgerRow: 'hud.aria.civicLedgerRow',
 } as const;
 
 // ── ARIA label lookup via i18n ──────────────────────────────
@@ -121,6 +161,7 @@ export const HUD_ARIA_LABELS = {
   get action() { return t(HUD_ARIA_I18N_KEYS.action); },
   get favourCoinsToRep() { return t(HUD_ARIA_I18N_KEYS.favourCoinsToRep); },
   get favourRepToCoins() { return t(HUD_ARIA_I18N_KEYS.favourRepToCoins); },
+  get civicLedgerRow() { return t(HUD_ARIA_I18N_KEYS.civicLedgerRow); },
 };
 
 // ── Default English strings (registered as the 'en' locale bundle) ────
@@ -177,6 +218,11 @@ export const HUD_TOOLTIP_STRINGS = {
   moveStaffNoDestination: 'No matching business has a free employment slot.',
   moveStaffNoStaff: 'No employed staff member can be moved.',
   moveStaffNoActions: 'No actions remaining this week — end your turn first.',
+  assignStaffTitle: 'Assign to Business',
+  assignStaffLabel: 'Assign to business (free)',
+  assignStaffBody: 'Assigning an unassigned staff member to a matching business is free.',
+  assignStaffDestinations: 'Assign to: {names}.',
+  assignStaffNoDestination: 'No matching business has a free employment slot.',
   staffPileTitle: 'Management Company Staff',
   staffPileCount: '{count} on the company payroll',
   staffPileSalarySuffix: 'salary {salary}',
@@ -185,6 +231,28 @@ export const HUD_TOOLTIP_STRINGS = {
   companyRosterTitle: 'Company Roster',
   companyRosterFooter: '{count} management-company staff · total salary {total} per turn',
   companyRosterEmpty: 'No management-company staff employed.',
+  // Explicit *unassigned business staff* group (MS-0MWEWIJGU005FWYI): hired
+  // business staff who were never assigned are surfaced here, separate from
+  // the management-company roster, with the assign affordance and a lay-off.
+  companyRosterUnassignedTitle: 'Unassigned business staff',
+  // Face-down Incident deck neutral summary (MS-0MX5AGL9L006YTPZ).
+  incidentDeckTitle: 'Incident deck',
+  incidentDeckRemaining: 'Remaining: {count} cards',
+  incidentDeckRemainingOne: 'Remaining: {count} card',
+  incidentDeckExplanation:
+    'Incidents stay hidden until they resolve — nothing about them is shown here.',
+  // Civic Ledger HUD panel (MS-0MWZ7C5KG003EKSD).
+  civicLedgerRowTitle: 'Civic Ledger — {arc}',
+  civicLedgerStageLabel: 'Stage: {stage}',
+  civicLedgerWeeksRemaining: '{weeks} weeks left on the fuse',
+  civicLedgerWeeksRemainingOne: '{weeks} week left on the fuse',
+  civicLedgerFuseExpired: 'The fuse has run out — this arc\u2019s beat is due this week.',
+  civicLedgerWarningExplain:
+    'Warning: the fuse is still running. Leave it alone and the arc escalates to Crisis.',
+  civicLedgerCrisisExplain:
+    'Crisis: the deadline is in reach. Steer it with an intervention, or the fuse expires.',
+  civicLedgerFuseExplain:
+    'If the fuse expires, the week\u2019s incident becomes the arc\u2019s beat: you ride it out or pay for help, reputation suffers and the arc burns out, leaving a run scar.',
 } as const;
 
 /** ARIA label default English strings. Registered as the `en` locale bundle. */
@@ -195,6 +263,8 @@ export const HUD_ARIA_STRINGS = {
   action: 'Actions remaining this week — buying/placing/hiring spends one',
   favourCoinsToRep: 'Community Favour: exchange coins for reputation (once per turn)',
   favourRepToCoins: 'Community Favour: exchange reputation for coins (once per turn)',
+  civicLedgerRow:
+    'Civic Ledger thread — hover for the arc stage, remaining fuse and what expiry does',
 } as const;
 
 // ── Register the English locale bundle ────────────────────────────────
@@ -598,36 +668,46 @@ export function buildMarketRerollControl(state: MainStreetState): MarketRerollCo
  * destination, and a remaining action.
  */
 export interface MoveStaffAffordance {
-  /** Button label, e.g. `Move staff (1 action)`. */
+  /** Button label, e.g. `Move staff (1 action)` or `Assign to business (free)`. */
   readonly label: string;
   /** Full hover tooltip text (cost + legal destinations). */
   readonly tooltip: string;
-  /** Action points charged for the relocation (always 1). */
+  /** Action points charged (always 1 for a relocation; 0 for a free initial assignment). */
   readonly actionCost: number;
-  /** True when the targeted member can be relocated right now. */
+  /** True when the targeted member can be moved/assigned right now. */
   readonly enabled: boolean;
-  /** The targeted employed staff id, or null when none can move. */
+  /** The targeted staff member id, or null when none can move/be assigned. */
   readonly staffId: string | null;
   /** Legal destination street-grid slots for the targeted member. */
   readonly destinationSlots: readonly number[];
 }
 
 /**
- * Builds the move-staff affordance spec (MS-0MUOSULQ700186PP AC2).
+ * Builds the staff move/assign affordance spec (MS-0MUOSULQ700186PP AC2,
+ * MS-0MWEWIFNT001PUY0).
  *
- * Relocation costs exactly 1 action point for every staff member; this helper
- * exposes that cost alongside the legal destination businesses so the UI can
- * present the affordance without re-deriving the rule. When `staffId` is
- * omitted the first employed member is targeted (the Manage-Card dialog
- * passes the member the player chose).
+ * Two flows share this one derivation:
+ * - **Relocation** of an employed member costs exactly 1 action point for
+ *   every staff member; this helper exposes that cost alongside the legal
+ *   destination businesses so the Manage-Card UI can present the affordance
+ *   without re-deriving the rule.
+ * - **Assignment** of an unassigned business-staff member (hired, never
+ *   placed) is the *Assign to business* action: free, validated through the
+ *   shared `canPlaceStaffOnBusiness` predicate (card-type match, free
+ *   employment slot, competitive ownership gate).
  *
- * Destinations are derived from `canMoveStaffOnBusiness`, which inherits the
- * shared competitive ownership gate, so an opponent-owned business is never
- * offered as a relocation destination — no extra UI logic is required
- * (MS-0MWBCWLZY001EA3W).
+ * When `staffId` is omitted the first movable/assignable member is targeted
+ * (the Manage-Card dialog passes the member the player chose).
+ *
+ * Destinations for an employed member come from `canMoveStaffOnBusiness`,
+ * which inherits the shared competitive ownership gate, so an opponent-owned
+ * business is never offered as a relocation destination — no extra UI logic
+ * is required (MS-0MWBCWLZY001EA3W). An unassigned member's destinations
+ * come from `canPlaceStaffOnBusiness` (same shared ownership gate).
  *
  * @param state   Current game state (read-only).
- * @param staffId Optional employed member to target; defaults to the first.
+ * @param staffId Optional member to target; defaults to the first
+ *                movable/assignable member.
  */
 export function buildMoveStaffAffordance(
   state: MainStreetState,
@@ -637,22 +717,47 @@ export function buildMoveStaffAffordance(
   const employed = (state.staffCards ?? []).filter(
     m => m.employedAtSlot !== undefined && m.employedAtSlot !== null,
   );
-  const targetId = staffId ?? (employed.length > 0 ? employed[0].id : null);
-  const target = targetId ? employed.find(m => m.id === targetId) ?? null : null;
+  // *Assign to business* (MS-0MWEWIFNT001PUY0): a hired business-staff member
+  // that has never been placed is a valid assign target, classified by card
+  // type (`staffCardScope`) — never as management-company staff.
+  const unassignedBusiness = (state.staffCards ?? []).filter(
+    m =>
+      (m.employedAtSlot === undefined || m.employedAtSlot === null) &&
+      staffCardScope(m) === 'business',
+  );
+  const pool = [...employed, ...unassignedBusiness];
+  const targetId = staffId ?? (pool.length > 0 ? pool[0].id : null);
+  const target = targetId ? pool.find(m => m.id === targetId) ?? null : null;
+  // A member with no employment is being *assigned* (free initial placement);
+  // an employed member is being relocated (1 action).
+  const isAssignment = !!target && target.employedAtSlot == null;
+  const effectiveCost = isAssignment ? 0 : actionCost;
 
   const destinationSlots: number[] = [];
   if (target) {
     for (let slot = 0; slot < state.streetGrid.length; slot++) {
       if (!state.streetGrid[slot]) continue;
       if ((state.soldSlots ?? [])[slot]) continue;
-      if (canMoveStaffOnBusiness(state, target.id, slot).legal) destinationSlots.push(slot);
+      const legality = isAssignment
+        ? canPlaceStaffOnBusiness(state, target.id, slot)
+        : canMoveStaffOnBusiness(state, target.id, slot);
+      if (legality.legal) destinationSlots.push(slot);
     }
   }
 
   const noActions = state.actionsRemaining <= 0;
   const lines = [
-    t(HUD_TOOLTIP_I18N_KEYS.moveStaffTitle),
-    t(HUD_TOOLTIP_I18N_KEYS.moveStaffBody, { cost: actionCost }),
+    t(
+      isAssignment
+        ? HUD_TOOLTIP_I18N_KEYS.assignStaffTitle
+        : HUD_TOOLTIP_I18N_KEYS.moveStaffTitle,
+    ),
+    t(
+      isAssignment
+        ? HUD_TOOLTIP_I18N_KEYS.assignStaffBody
+        : HUD_TOOLTIP_I18N_KEYS.moveStaffBody,
+      isAssignment ? undefined : { cost: actionCost },
+    ),
   ];
   if (target) {
     const names = destinationSlots
@@ -660,22 +765,152 @@ export function buildMoveStaffAffordance(
       .filter((name): name is string => typeof name === 'string' && name.length > 0);
     lines.push(
       names.length > 0
-        ? t(HUD_TOOLTIP_I18N_KEYS.moveStaffDestinations, { names: names.join(', ') })
-        : t(HUD_TOOLTIP_I18N_KEYS.moveStaffNoDestination),
+        ? t(
+            isAssignment
+              ? HUD_TOOLTIP_I18N_KEYS.assignStaffDestinations
+              : HUD_TOOLTIP_I18N_KEYS.moveStaffDestinations,
+            { names: names.join(', ') },
+          )
+        : t(
+            isAssignment
+              ? HUD_TOOLTIP_I18N_KEYS.assignStaffNoDestination
+              : HUD_TOOLTIP_I18N_KEYS.moveStaffNoDestination,
+          ),
     );
   } else {
     lines.push(t(HUD_TOOLTIP_I18N_KEYS.moveStaffNoStaff));
   }
-  if (noActions) lines.push(t(HUD_TOOLTIP_I18N_KEYS.moveStaffNoActions));
+  // A free initial assignment doesn't need an action point.
+  if (!isAssignment && noActions) lines.push(t(HUD_TOOLTIP_I18N_KEYS.moveStaffNoActions));
 
   return {
-    label: t(HUD_TOOLTIP_I18N_KEYS.moveStaffLabel, { cost: actionCost }),
+    label: t(
+      isAssignment
+        ? HUD_TOOLTIP_I18N_KEYS.assignStaffLabel
+        : HUD_TOOLTIP_I18N_KEYS.moveStaffLabel,
+      isAssignment ? undefined : { cost: actionCost },
+    ),
     tooltip: lines.join('\n'),
-    actionCost,
-    enabled: !!target && !noActions && destinationSlots.length > 0,
+    actionCost: effectiveCost,
+    enabled:
+      !!target &&
+      destinationSlots.length > 0 &&
+      (isAssignment || !noActions),
     staffId: target?.id ?? null,
     destinationSlots,
   };
+}
+
+/**
+ * Builds the hover tooltip for one market-row slot.
+ *
+ * This is the single composition source shared by the market-row hover and the
+ * right-click context menu (MS-0MX54S4JV005J92H AC1), so the menu's detail
+ * lines can never drift from the tooltip. It mirrors the renderer's dimming
+ * rule (CG-0MSTOF1N5005PK2R): a card that consumes a daily action is dimmed
+ * once the budget is spent, and a dimmed **upgrade** additionally states why it
+ * is unavailable (CG-0MT3IYSRL001VVUP). That blocking line is part of the
+ * hover, so the menu must repeat it verbatim — previously it was added only by
+ * the renderer, leaving one reachable state where menu and hover disagreed.
+ *
+ * Returns null for an empty slot (nothing to describe).
+ *
+ * @param state     Current game state (read-only).
+ * @param slotIndex Market-row slot to describe.
+ */
+export function buildMarketCardTooltipInfo(
+  state: MainStreetState,
+  slotIndex: number,
+): string | null {
+  const card = state.market?.cards?.[slotIndex];
+  if (!card) return null;
+
+  const isIncidentEvent = card.family === 'event'
+    && (card as EventCard).trigger === 'Incident';
+  // Mirrors `MainStreetRendererMarket.drawMarketCard`: every family except an
+  // Incident event consumes a daily action, so the whole row dims when the
+  // budget is spent (an Incident event is never purchasable and stays as-is).
+  const consumesAction = card.family === 'business'
+    || card.family === 'community-space'
+    || card.family === 'staff'
+    || card.family === 'upgrade'
+    || card.family === 'event';
+  const noActions = (state.actionsRemaining ?? 0) <= 0;
+  const dimmed = consumesAction && noActions && !isIncidentEvent;
+
+  return buildCardTooltipInfo(card, state.config, {
+    includeEventDetail: true,
+    // Only the upgrade family composes the reason line (CG-0MT3IYSRL001VVUP);
+    // every other dimmed family shows its untouched details, exactly as the
+    // hover does.
+    noActionsRemaining: dimmed && card.family === 'upgrade',
+  }, { state });
+}
+
+/**
+ * Builds the hover tooltip for one placed street slot.
+ *
+ * This is the single composition source shared by the street hover and the
+ * right-click context menu (MS-0MX5AGHG7002E19K), so the menu's detail lines
+ * can never drift from the tooltip. It is the former inline composition in
+ * `MainStreetRendererStreet.drawBusinessSlot()`, moved here byte-for-byte:
+ *
+ * - a sold card keeps the sold-card tooltip (synergy still flows);
+ * - otherwise the label, effective income, duplicate-saturation penalty,
+ *   effective reputation, synergy rate, level, manage line and employed-staff
+ *   summary are composed exactly as before.
+ *
+ * Returns null for an empty slot (nothing to describe).
+ *
+ * @param state     Current game state (read-only).
+ * @param slotIndex Street-grid slot to describe.
+ */
+export function buildStreetBusinessTooltipInfo(
+  state: MainStreetState,
+  slotIndex: number,
+): string | null {
+  const biz = state.streetGrid[slotIndex];
+  if (!biz) return null;
+
+  // A sold card keeps its own tooltip: it produces no income itself but is
+  // still a synergy anchor for adjacent businesses.
+  if ((state.soldSlots ?? [])[slotIndex] === true) {
+    return formatSoldCardTooltip(biz);
+  }
+
+  const isCommunitySpace = (biz as { family?: string }).family === 'community-space';
+  const label = isCommunitySpace ? 'Community Space' : 'Business';
+  // Effective (engine-credited) income/reputation for THIS slot, with the
+  // base + modifier breakdown, so the hover can never contradict the card
+  // face or the credited amount (MS-0MW6H9A47001B1QT).
+  const effectiveValues = computeEffectiveCardValues(state, biz, slotIndex);
+  const incomeLine = formatEffectiveIncomeLine(effectiveValues.income);
+  const repInfo = effectiveValues.reputation.total !== 0
+    ? `\n${formatEffectiveReputationLine(effectiveValues.reputation)}`
+    : '';
+  const synergyRate = formatSynergyRate(biz, state.config);
+  const synergyInfo = synergyRate !== null
+    ? `\nSynergy bonus: ${synergyRate} of base income per adjacent matching business`
+    : '';
+  // Duplicate-business (market-saturation) penalty (MS-0MW0UH143003PQAG):
+  // when the same base type stands more than once on this street, the card
+  // earns a reduced share — show the share and the counting rule so the
+  // reduced income never reads as a bug. Null (no line) on a lone card.
+  const gridDims = state.streetGridCols && state.streetGridRows
+    ? { cols: state.streetGridCols, rows: state.streetGridRows }
+    : undefined;
+  const duplicateLine = formatDuplicatePenaltyLine(
+    duplicateIncomeFactor(state.streetGrid, slotIndex, state.soldSlots ?? [], gridDims),
+  );
+  const duplicateInfo = duplicateLine !== null ? `\n${duplicateLine}` : '';
+  // Employed-staff enumeration appended to the business's own info
+  // (CG-0MU3BTTCH001E7ZD AC2/AC3); null when none employed (AC5).
+  const staffSummary = formatEmployedStaffSummary(
+    (biz as { employedStaff?: StaffCard[] }).employedStaff ?? [],
+    { freeRerollUsedThisTurn: state.investorFreeRerollUsedThisTurn },
+  ) ?? '';
+
+  return `${label}: ${biz.name}\n${incomeLine}${duplicateInfo}${repInfo}\nSynergy: ${biz.synergyTypes.join('/')}${synergyInfo}\nLevel: ${biz.level}\nClick to manage: sell (free) or close (1 action)${staffSummary}`;
 }
 
 /**
@@ -683,12 +918,13 @@ export function buildMoveStaffAffordance(
  * line per member (name, served business types, effect, salary) plus the
  * member count and the team's total weekly salary.
  *
- * Membership comes from the two-type model's runtime test
- * (`selectManagementCompanyStaff` → `!isBusinessStaffCard`), so business
- * staff never appear here — they are surfaced on their business slots
- * (MS-0MWBWKZ1G006IBH2). Per-member lines reuse `formatStaffMemberLine`, the
- * formatter the business-slot tooltip uses, so both surfaces describe a
- * member identically.
+ * Membership comes from the **card-type rule** (`selectManagementCompanyStaff`
+ * → `staffCardScope`): a hired-but-unassigned business-staff member (business
+ * template, no `employedAtSlot`) is never counted or listed here — business
+ * staff surface on their business slots, and unassigned business staff on the
+ * Company Roster's explicit group (MS-0MWEWIJGU005FWYI). Per-member lines
+ * reuse `formatStaffMemberLine`, the formatter the business-slot tooltip
+ * uses, so both surfaces describe a member identically.
  *
  * Salary is the card's `ongoingCost` (per turn). Management-company salary is
  * never discounted — `getSalaryScopeSkills` is empty for these members — so
@@ -717,7 +953,102 @@ export function buildStaffPileTooltip(state: MainStreetState): string | null {
   return lines.join('\n');
 }
 
+/**
+ * Builds the face-down Incident deck's **neutral** summary lines
+ * (MS-0MX5AGL9L006YTPZ): a title, the remaining-card count and a generic
+ * "revealed only when they resolve" explanation.
+ *
+ * Deliberately reads **only** `state.incidentDeck.length` — never a card's
+ * name, effect/description, trigger or a per-type count. Incident content is
+ * hidden until it resolves (or a staff peek reveals it), so the menu must be
+ * structurally incapable of leaking it: the count-only signature is the
+ * guarantee, and a unit test pins several deck sizes (0, 1 and many) plus a
+ * "no card string appears" guard as a regression test against a future
+ * "helpful" reveal.
+ *
+ * @param state Current game state (read-only).
+ * @returns The menu's detail lines, in reading order.
+ */
+export function buildIncidentDeckSummaryLines(state: MainStreetState): string[] {
+  const remaining = Math.max(0, state.incidentDeck?.length ?? 0);
+  return [
+    t(HUD_TOOLTIP_I18N_KEYS.incidentDeckTitle),
+    t(
+      remaining === 1
+        ? HUD_TOOLTIP_I18N_KEYS.incidentDeckRemainingOne
+        : HUD_TOOLTIP_I18N_KEYS.incidentDeckRemaining,
+      { count: remaining },
+    ),
+    t(HUD_TOOLTIP_I18N_KEYS.incidentDeckExplanation),
+  ];
+}
+
+/**
+ * Builds the **per-member** Staff Pile tooltip (MS-0MX5AGKLE0087H5E): one
+ * member's card details, exactly the lines their context menu paints, so
+ * hovering a member face describes that member rather than the whole payroll.
+ *
+ * Resolved from live state by staff id, so a repaint that rebuilds the fan can
+ * never describe a different member than the face under the cursor. The
+ * aggregate summary stays reachable through {@link buildStaffPileTooltip} on
+ * the pile's count badge and the band around the fan (recorded decision on
+ * MS-0MX5AGKLE0087H5E), so no existing information is lost.
+ *
+ * Salary is the member's `ongoingCost` per turn, the same figure the aggregate
+ * summary lists for them (management-company salary is never discounted).
+ *
+ * @param state   Current game state (read-only).
+ * @param staffId The live staff id the pressed face carries.
+ * @returns The member's tooltip body, or null when the id no longer resolves.
+ */
+export function buildStaffPileMemberTooltipInfo(
+  state: MainStreetState,
+  staffId: string,
+): string | null {
+  const member = (state.staffCards ?? []).find(card => card.id === staffId);
+  if (!member) return null;
+  const salary = Math.max(0, Math.round(member.ongoingCost ?? 0));
+  return `${formatStaffMemberLine(member)} — ${t(HUD_TOOLTIP_I18N_KEYS.staffPileSalarySuffix, { salary })}`;
+}
+
 // ── Helpers ───────────────────────────────────────────────────
+
+/**
+ * Tooltip body for one Civic Ledger row (`MS-0MWZ7C5KG003EKSD`).
+ *
+ * Explains the stage the arc is in and what the fuse expiring does, so the row
+ * is legible without the player having to learn the beat rule first. Pure and
+ * `state`-free: the row already carries everything the copy needs.
+ *
+ * @param row A row from `buildCivicLedgerRows`.
+ */
+export function buildCivicLedgerTooltip(row: CivicLedgerRow): string {
+  const lines = [
+    t(HUD_TOOLTIP_I18N_KEYS.civicLedgerRowTitle, { arc: row.arcTitle }),
+    t(HUD_TOOLTIP_I18N_KEYS.civicLedgerStageLabel, { stage: row.stageLabel }),
+  ];
+  if (row.weeksRemaining > 0) {
+    lines.push(
+      t(
+        row.weeksRemaining === 1
+          ? HUD_TOOLTIP_I18N_KEYS.civicLedgerWeeksRemainingOne
+          : HUD_TOOLTIP_I18N_KEYS.civicLedgerWeeksRemaining,
+        { weeks: row.weeksRemaining },
+      ),
+    );
+  } else {
+    lines.push(t(HUD_TOOLTIP_I18N_KEYS.civicLedgerFuseExpired));
+  }
+  lines.push(
+    t(
+      row.stage === STORYLINE_STAGE_CRISIS
+        ? HUD_TOOLTIP_I18N_KEYS.civicLedgerCrisisExplain
+        : HUD_TOOLTIP_I18N_KEYS.civicLedgerWarningExplain,
+    ),
+  );
+  lines.push(t(HUD_TOOLTIP_I18N_KEYS.civicLedgerFuseExplain));
+  return lines.join('\n');
+}
 
 /**
  * Finds the next tier that is NOT yet unlocked.

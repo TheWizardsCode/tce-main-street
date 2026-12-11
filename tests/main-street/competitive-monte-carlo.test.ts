@@ -166,10 +166,11 @@ describe('AC1 — Deterministic head-to-head execution', () => {
     const maxTurns = 5;
     // 'ac1-cap-1' previously ended via reputation collapse under the
     // 13-template pool (MS-0MUI7ZJK8003HY9J added ch-serial-seller, shifting
-    // the seeded RNG stream) and was swapped for 'ac1-cap-3'. With the
-    // per-seat failure evaluation (MS-0MUVBH589001L7NL) it is restored: the
-    // run now terminates via the harness cap as intended.
-    const run = runCompetitiveSeed('ac1-cap-1', maxTurns);
+    // the seeded RNG stream), so it uses 'ac1-cap-3', which terminates via the
+    // harness cap as intended. Re-pinned for the distinct crisis beats
+    // (MS-0MX9Z9XZY002ADWV): four new incident templates shift every seeded
+    // stream.
+    const run = runCompetitiveSeed('ac1-cap-3', maxTurns);
 
     expect(run.turns).toBeLessThanOrEqual(maxTurns);
     expect(run.endReason).toBe('max_turns_cap');
@@ -462,15 +463,21 @@ describe('AC4 — CompetitiveGreedyStrategy validation', () => {
 
 describe('Elimination & last-standing alignment', () => {
   it('reports an eliminated seat with its own loss reason, not the run reason', () => {
-    // 'cf-elim-4-162' ends by last-standing: the AI is eliminated and the
+    // 'cf-elim-4-24' ends by last-standing: the AI is eliminated and the
     // human wins. The healthy winner must not be attributed the collapsed
-    // seat's reason. (The fixture seed was updated from 'cf-elim-4-3' when the
-    // AI acquisition gates (MS-0MV5VOIV40020KXT) shifted every seeded draw)
-    // earlier updates: 'cf-elim-4-3' when the upgrade draw-weight mechanism
-    // (MS-0MUYK08I1004I19W) shifted every seeded draw; 'cf-elim-4-x-4' when the
-    // Investor staff card was added (MS-0MTISBYLS009936W), 'cf-elim-4-7' under
-    // MS-0MUX8J9KJ005ZKDW, 'ac1-cap-5' under MS-0MUVB2ZES005V83Y.)
-    const run = runCompetitiveSeed('cf-elim-4-162', 4);
+    // seat's reason. (The fixture seed was updated from 'cf-elim-4-26' when
+    // the arc content rewiring (MS-0MWZ7CA48008JDPJ) turned the escalated
+    // thread beats into priced choices and shifted the seeded runs; earlier
+    // updates: 'cf-elim-4-26' when the thread fuse and beat precedence
+    // (MS-0MWZ7C4HQ001STL4) shifted every seeded draw; 'cf-elim-4-45' at
+    // thread land; 'cf-elim-4-162' for the arc-pool selection
+    // (MS-0MWZ7C3I7005JYQO); 'cf-elim-4-3' for the upgrade draw-weight
+    // mechanism (MS-0MUYK08I1004I19W); 'cf-elim-4-x-4' when the Investor staff
+    // card was added (MS-0MTISBYLS009936W); 'cf-elim-4-7' under
+    // MS-0MUX8J9KJ005ZKDW; 'ac1-cap-5' under MS-0MUVB2ZES005V83Y; and
+    // 'cf-elim-4-19' → 'cf-elim-4-24' for the distinct crisis beats
+    // (MS-0MX9Z9XZY002ADWV).)
+    const run = runCompetitiveSeed('cf-elim-4-24', 4);
     expect(run.endReason).toBe('last_standing');
     expect(run.winnerId).toBe(0);
 

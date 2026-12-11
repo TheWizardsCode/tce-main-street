@@ -4,6 +4,298 @@
 
 This document captures the current implementation-level guidance for Main Street UI feedback polish in Milestone 4.
 
+## Right-click / context menu (MS-0MX5AGGUI0080HVB, MS-0MX5AGHG7002E19K)
+
+Right-click is a **secondary** input and never behaves like a left-click. Every
+card gesture is gated through the shared `isPrimaryButton()` predicate in
+`src/MainStreetContextMenu.ts`, so a right press/release never takes a market
+card to hand, hires staff, opens the street **Manage Card** dialog,
+places/applies a hand card, discards, starts a drag (no pickup veto, ghost or
+drop) or opens the Company Roster, and never changes a selection. The
+`MS-0MX5AGGUI0080HVB` slice is the isolation foundation; the menu content is
+built by the slices below it.
+
+- **Primary-only handlers.** Market row cards (draggable and click-only), hand
+  business/upgrade/event cards and their drag-threshold `pointerup` clicks,
+  street card/slot zones, empty-slot placement, the Staff Pile hit area, the
+  Applicant **Hire** / **Decline** buttons and the street drag-to-pan origin
+  all ignore non-primary buttons.
+- **Canvas-scoped native-menu suppression.**
+  `suppressCanvasContextMenu(game.canvas)` adds one `contextmenu` listener to
+  the game canvas and default-prevents it; a `contextmenu` event raised on
+  `window`/`document` outside the canvas is left untouched so the rest of the
+  page keeps its normal browser menu.
+- **Lifecycle.** `ContextMenuSceneController` is created next to the scene's
+  `tooltipManager`, `attach()`ed to `game.canvas` (idempotent, so a repeated
+  create/resume cannot stack listeners), `dismiss()`ed from `refreshAll()` and
+  destroyed on scene `SHUTDOWN`. A scene restart therefore leaves no leaked DOM
+  listener and no leaked suppression.
+
+### Details-only card menu (MS-0MX5AGHG7002E19K)
+
+A right-click anywhere on a visible card face opens the shared engine menu at
+the cursor. This slice paints **details only** — the tooltip lines and no
+action buttons; the action slices append entries to the same model.
+
+- **One detail source per surface.**
+  `buildCardContextMenu(target, state)` in `src/MainStreetContextMenu.ts` is
+  renderer-free (no Phaser import) and returns
+  `{ detailLines, actions }`. `detailLines` come from the *same* composition
+  source the hover tooltip uses, so the menu can never disagree with the hover:
+  market row → `buildMarketCardTooltipInfo(state, slotIndex)` (the composer that
+  also owns the dimmed-card rule, so the upgrade's *No actions remaining*
+  reason is repeated in the menu and the hover that narrates it stays the
+  single source); hand
+  and Staff Applicant → `buildCardTooltipInfo(...)`; street →
+  `buildStreetBusinessTooltipInfo(state, slotIndex)` (extracted from
+  `drawBusinessSlot()`, which now calls it for its hover too); Staff Pile →
+  `buildStaffPileMemberTooltipInfo(state, staffId)` for a pressed member face and
+  `buildStaffPileTooltip(state)` for the aggregate badge/band target. The
+  face-down Incident deck → `buildIncidentDeckSummaryLines(state)`, a neutral
+  count-only summary (see below).
+- **Event-time targeting.** The target is a `ContextMenuTarget` union of live
+  indices (`market` slot, `street` slot, `hand` index, `applicant`,
+  `staff-pile` member id or aggregate `staff-pile`, `incident-deck`), resolved
+  from state at press time and carried on the request — never captured at paint
+  time, so a repaint or a market/hand shift cannot make the menu act on the
+  wrong card.
+- **Dismissal contract.** The menu closes without changing state on **Escape**,
+  an outside left **or** right click, `window` blur / document
+  `visibilitychange`, a board repaint (`refreshAll()` calls `dismiss()`) and the
+  target card leaving play. A dismissal is presentation-only: no undo step and
+  no transcript entry.
+- **Viewport clamping.** The engine's `computeContextMenuPosition` flips and
+  clamps the menu so it always stays fully inside the viewport.
+- **Where the wiring lives.** One secondary-button handler per card hit area
+  (`MainStreetRendererMarket`, `MainStreetRendererStreet`,
+  `MainStreetRendererHud`, `MainStreetRendererStaffPile`) calls
+  `showCardContextMenuAt(scene, pointer, target)`, which forwards
+  `{ content, screenX, screenY, target }` to the scene's controller.
+
+### Market-row actions (MS-0MX5AGI2W004EJ4H)
+
+Market-row cards append their single-step action to the menu model:
+`marketActions(target, state)` returns the ordered entries and
+`buildCardContextMenu` supplies them as `actions`. Every entry is gated by the
+predicate the equivalent left-click seam itself runs, and an illegal action is
+**omitted** — never offered disabled.
+
+| Surface | Card family / state | Menu action | Gate |
+|---|---|---|---|
+| Market row | business / community-space | `Take to hand` | an action remains and `canAddToHand` has room |
+| Market row | upgrade | `Take to hand` | an action remains and `canAddToHand` has room |
+| Market row | event (Investment) | `Take to hand` | `canPurchaseEvent` (hand room, action left, Investment trigger) |
+| Market row | staff | `Hire` | an action remains and `canPurchaseStaff` |
+| Market row | event (Incident) | — details only | never purchasable |
+
+- **Stable ids and typed data.** Each entry carries a stable id
+  (`market-take-to-hand`, `market-hire`) plus `surface`, `cardId` and `kind`,
+  so dispatch never parses a label.
+- **Dispatch is the left-click seam.** `dispatchContextMenuAction(action,
+  target, scene)` re-reads the card by its typed `cardId` and calls the same
+  `onBusinessCardClick` / `onUpgradeCardClick` / `onEventCardClick` /
+  `onStaffCardClick` the left click uses, so the state transition, undo step,
+  transcript entry, animation and rejection feedback are identical. A foreign
+  id, a non-market target, or a card that has left the target slot resolves to
+  `null` — an explicit no-op, never a fallback to a different seam.
+- **Incident events.** A non-purchasable Incident event has no interactive
+  left-click path but still gets a secondary-button hit area, so its
+  right-click menu shows details and no action buttons.
+
+### Hand actions (MS-0MX5AGIOF0060C0G)
+
+Hand cards append their per-target actions to the menu model:
+`handActions(target, state)` returns the ordered entries and
+`buildCardContextMenu` supplies them as `actions`. Every entry is gated by the
+predicate the equivalent click/drag seam itself runs, and an illegal action is
+**omitted** — never offered disabled.
+
+| Surface | Card family / state | Menu action | Gate |
+|---|---|---|---|
+| Hand | business / community-space | `Place at Slot N` (one per legal empty slot) | `canPlaceFromHand(state, handIndex, slotIndex)`; occupied, out-of-grid and unaffordable slots are omitted |
+| Hand | upgrade | `Apply to <business name>` (one per legal target) | `canPlayUpgradeFromHand(state, handIndex, slotIndex)` |
+| Hand | event (Investment) | `Play` | `canPlayEvent` |
+| Hand | event (Incident) | — (no `Play`) | Incident events cannot be played from hand |
+| Hand | any card | `Discard` (always offered) | the discard path is action-free; its own phase/tutorial guard supplies the rejection feedback |
+| Staff Pile | member face | `Move to <business name>` (one per legal destination), `Lay off`, `Open roster` | member resolved live by `staffId`; moves via `canMoveStaffOnBusiness` + a live action budget; lay-off/roster always offered |
+| Staff Pile | badge/band (no member) | — details only | aggregate payroll summary |
+
+- **Stable ids, typed data and 1-based labels.** Hand ids carry the **0-based**
+  indices (`hand-place-<handIndex>-<slotIndex>`,
+  `hand-apply-<handIndex>-<slotIndex>`, `hand-play-<handIndex>`,
+  `hand-discard-<handIndex>`). Player-facing placement labels are **1-based**
+  (`Place at Slot 1` for index 0) so they match the engine menu's convention,
+  while the id and typed dispatch data keep the 0-based index. Label and id
+  derive the slot number from the same helper, so they can never disagree.
+- **Dispatch is the click / post-drop seam.** `dispatchContextMenuAction`
+  re-reads the target from live state by hand index plus `cardId` and calls the
+  same seam the gesture uses:
+  - **placement** — arms `pendingHandIndex` / `pendingHandJustMoved` /
+    `uiPhase = 'placing-from-hand'` then calls `onSlotClick(slotIndex)`, exactly
+    as `onDragDropHandBusiness` does;
+  - **upgrade** — `applyHandUpgradeToSlot(handIndex, slotIndex)`;
+  - **event play** — `onPlayHeldEvent(handIndex)`;
+  - **discard** — `onDiscardHandCard(handIndex)`.
+
+  The state transition, undo step, transcript entry, animation and rejection
+  feedback are therefore identical to the equivalent click/drag/dialog path,
+  with no rule or command duplicated. A foreign id, a non-hand target, an index
+  mismatch or a card that has left the hand resolves to `null` — an explicit
+  no-op, never a fallback to a different seam.
+- **A right-click never disturbs the hand selection.** The menu opens without
+  arming `pendingHandIndex` or `uiPhase`; only choosing an entry performs the
+  transition, and Escape / dismissal leaves the selection and phase unchanged.
+- **Every hand card offers `Discard`.** Even a card with no legal target (an
+  upgrade with no matching business, an Incident event) still offers
+  `Discard`, so a hand menu is never actions-empty.
+
+### Street actions (MS-0MX5AGJ9L000K3TO)
+
+Street cards append their own actions to the menu model:
+`streetActions(target, state)` returns the ordered entries and
+`buildCardContextMenu` supplies them as `actions`. Every entry is gated by the
+predicate the equivalent **Manage Card** dialog button runs, and an illegal
+action is **omitted** — never offered disabled.
+
+| Surface | Card family / state | Menu action | Gate |
+|---|---|---|---|
+| Street | own business / community-space, not sold | `Sell` (free) | `canSellBusiness(state, slotIndex, false)` plus `canActiveSeatActOnSlot` ownership |
+| Street | own business / community-space, not sold | `Close` (1 action) | `canCloseBusiness(state, slotIndex, false)` (includes the daily-action budget) plus `canActiveSeatActOnSlot` ownership |
+| Street | own, no daily actions left | `Sell` only | `Close` costs an action, so it is omitted |
+| Street | sold / opponent-owned | — details only | a sold card is inert and an opponent-owned slot is not actionable (ownership gate) |
+
+- **Stable ids and typed data.** Each entry carries a stable id
+  (`street-sell`, `street-close`) plus `surface`, `slotIndex`, `cardId` and
+  `kind`, so dispatch never parses a label.
+- **One shared seam with the Manage Card dialog.** The dialog's `[ Sell ]` and
+  `[ Close ]` button bodies were extracted into `sellStreetSlot()` /
+  `closeStreetSlot()` in `src/scenes/MainStreetTurnControllerPlaceSell.ts`;
+  the dialog buttons and the `street-sell` / `street-close` menu actions both
+  call them, so the state transition (free sale keeps the card as an inert
+  sold marker; close spends exactly one action and frees the slot), undo step,
+  transcript entry (`Sold … for +N coins`), sell-demolition + refund coin-fly
+  or close-demolition animation, flash confirmation, refresh/undo-button update
+  and rejection feedback are identical. `dispatchContextMenuAction` re-reads
+  the card from live state at the target slot and returns `null` for a foreign
+  id, a non-street target, a slot mismatch or a card that has left the slot —
+  an explicit no-op, never a fallback to a different seam.
+- **The Manage Card dialog remains for left-click.** The right-click menu is an
+  additional entry point; a left-click on a non-sold street card still opens
+  the dialog with `[ Sell ]` / `[ Close ]` / `[ Cancel ]`.
+- **Refund is not a gate.** A sale is free, so an empty purse (or a zero
+  refund) never hides `Sell`; the dialog still shows the sale value and the
+  menu offers the same transition.
+
+### Staff Pile member actions (MS-0MX5AGKLE0087H5E)
+
+Each drawn face on the Staff Pile fan is its own interactive object, so a
+right-click resolves **that** member from live state (by stable `staffId`) and
+opens their actions. `staffPileActions(target, state)` returns the ordered
+entries and `buildCardContextMenu` supplies them as `actions`.
+
+| Surface | Member state | Menu action | Gate |
+|---|---|---|---|
+| Staff Pile member face | any live member | `Move to <business name>` (one per legal destination) | `canMoveStaffOnBusiness(state, staffId, slotIndex)` and an action left (relocation costs 1) |
+| Staff Pile member face | any live member | `Lay off` | always offered; opens the shared quoted confirm that runs `letGoStaffCommand` |
+| Staff Pile member face | any live member | `Open roster` | always offered; the same `renderer.onOpenCompanyRoster` hand-off a left click uses |
+| Staff Pile member face | no legal destination (every management-company member in play) | `Lay off`, `Open roster` | `Move` omitted, never disabled — the menu is never action-less |
+| Staff Pile badge/band | no member | — details only | aggregate `buildStaffPileTooltip` summary |
+
+- **Per-member hit model.** Each face carries a transparent hit area named
+  `ms-staff-pile-member-<staffId>`; the clamped band hit area sits beneath them
+  for the aggregate summary and the roster left-click. A left-click on a member
+  face still opens the Company Roster; hovering a face shows that member's card
+  details (the same lines the menu paints), while the aggregate summary stays on
+  the badge/band. The pile is still torn down and rebuilt per refresh, so no
+  game objects leak.
+- **Stable ids and typed data.** Move entries use `pile-move-<slotIndex>`, the
+  lay-off entry `pile-lay-off` and the roster entry `pile-open-roster`, each
+  carrying `surface`, `kind`, `staffId` and (for a move) `slotIndex`. Dispatch
+  never parses a label and re-reads the member by id.
+- **Dispatch reuses the shared paths.** `Move` arms the pending relocation via
+  `onMoveStaffClick(staffId)` and commits the chosen slot via
+  `onMoveStaffDestinationClick(slotIndex)` (the roster's own flow, so exactly
+  one action is charged); `Lay off` opens the same quoted confirm the roster row
+  shows, whose `[ Confirm ]` runs `letGoStaffCommand`; `Open roster` calls the
+  same `renderer.onOpenCompanyRoster` hand-off as the pile's primary click. A
+  foreign id, a member that left play, a non-Staff-Pile target or a destination
+  that is no longer legal resolves to `null` — an explicit no-op.
+- **Management-company staff are never employed at a business** (GDD D.4.2,
+  MS-0MW3JXF6U00753LB), so in normal play a pile member has no legal `Move`
+  destination and only `Lay off` + `Open roster` are painted. The `Move` branch
+  is implemented and unit-tested against the shared relocation predicate so the
+  model stays correct if that rule ever changes.
+
+### Applicant actions (MS-0MX5AGJYC008UZ3B)
+
+The Staff Applicant overlay card appends its actions to the menu model:
+`applicantActions(target, state)` returns the ordered entries and
+`buildCardContextMenu` supplies them as `actions`. Every entry is gated by the
+predicate the overlay's own button path runs, and an illegal action is
+**omitted** — never offered disabled.
+
+| Surface | Card family / state | Menu action | Gate |
+|---|---|---|---|
+| Staff Applicant overlay | staff, pending, target slot has a free employment slot | `Hire` | `canHireStaffApplicant(state)` (the Hire button's predicate) |
+| Staff Applicant overlay | staff, pending, target slot filled since the applicant appeared | — `Hire` omitted | no free employment slot; the overlay's own button remains |
+| Staff Applicant overlay | staff, pending (any) | `Decline` | always offered — declining is action-free and always legal |
+| Staff Applicant overlay | no applicant pending | — no menu target | the overlay is not rendered, so the hover hit area does not exist |
+
+- **Stable ids and typed data.** Each entry carries a stable id
+  (`applicant-hire`, `applicant-decline`) plus `surface`, `cardId` and `kind`,
+  so dispatch never parses a label. There is deliberately **no positional
+  index**: the pending applicant is resolved from live state at press time.
+- **One shared seam with the overlay buttons.** The overlay's **Hire** and
+  **Decline** buttons call `onHireApplicant()` / `onDeclineApplicant()`; the
+  `applicant-hire` / `applicant-decline` menu actions call the **same**
+  methods, so the walk-on / walk-off animation, engine transition (employ at
+  the target slot / clear the pending applicant), undo step, transcript entry,
+  slot placement and rejection feedback are identical. `dispatchContextMenuAction`
+  re-reads the pending applicant from live state and returns `null` for a
+  foreign id, a non-applicant target, a replaced applicant or no pending
+  applicant — an explicit no-op, never a fallback to a different seam.
+- **The overlay buttons remain.** The right-click menu is an additional entry
+  point; pressing **Hire** / **Decline** on the card is unchanged.
+
+### Face-down Incident deck summary (MS-0MX5AGL9L006YTPZ)
+
+The face-down deck card back is a right-click surface like any other, but its
+menu is deliberately **details-only and neutral**: it reports how many
+incidents remain and nothing else.
+
+| Surface | Card family / state | Menu action | Gate |
+|---|---|---|---|
+| Incident deck | face-down card back, any deck size (including 0) | — details only | never actionable: the deck is a hidden pool |
+
+- **Count only by construction.** `buildIncidentDeckSummaryLines(state)` in
+  `src/scenes/MainStreetHudTooltips.ts` reads **only**
+  `state.incidentDeck.length` and returns exactly three lines: the title
+  (`Incident deck`), the remaining count (`Remaining: 7 cards`, singular for 1)
+  and a generic explanation that incidents are revealed only when they resolve.
+  It never reads a card's name, effect/description, trigger or a per-type
+  count, so no information already hidden from the player can appear.
+  `tooltipDetailLines` / `buildCardContextMenu` route the `incident-deck`
+  target to that composer and return `actions: []` in every state, so the menu
+  paints no buttons and choosing nothing changes no state.
+- **Hit area.** `refreshIncidentQueue()` in
+  `src/scenes/MainStreetRendererMarket.ts` adds one transparent hit area
+  (`ms-incident-deck-hit`) over the drawn card back carrying a
+  secondary-button-only handler that calls
+  `showCardContextMenuAt(scene, pointer, { surface: 'incident-deck' })`. There
+  is no primary-button behaviour on the deck today, so a left-click still does
+  nothing; the hit area is skipped in replay mode like the other card surfaces.
+- **Dismissal, clamping and suppression** are the shared menu's: Escape, an
+  outside click, blur/hidden, a board repaint (`refreshAll()`) and the viewport
+  clamp all apply unchanged, and the canvas-scoped native-menu suppression
+  stays installed for the scene's lifetime (released on shutdown).
+- **Regression guard.** `tests/main-street/main-street-context-menu.test.ts`
+  pins the summary for deck sizes 0, 1 and many and asserts that no string from
+  any card in `state.incidentDeck` (name, effect, target, id) appears in the
+  painted lines. `tests/main-street/MainStreetContextMenu.browser.test.ts`
+  right-clicks the deck back and asserts open-at-cursor, the no-buttons
+  details-only menu, no undo step or transcript entry, Escape/outside-click
+  dismissal, and the updated count after the deck shrinks.
+
 ## ToneForge runtime audio (opt-in + fallback)
 
 Main Street's SFX play through `SoundManager` on the **WAV/Phaser path by
@@ -143,8 +435,7 @@ hand's capacity up front with `maxSlots: state.maxHandSize`.
 
 ## Staff Pile (management-company staff, MS-0MWBWKZ1G006IBH2)
 
-Hired staff come in two types: **business staff** (an `employedAtSlot` link,
-buffed onto one business and surfaced by that slot's corner count badge) and
+Hired staff come in two types: **business staff** (an `employedAtSlot` link when assigned, buffed onto one business and surfaced by that slot's corner count badge; a hired-but-unassigned business-staff member is *unassigned business staff* on the Company Roster's explicit group, MS-0MWE64C6B002V3SO) and
 **management-company staff** (no slot; hand-slot, action, market and incident
 effects scoped to the player). Until this feature the management-company half
 of the roster had no surface of its own — it was only inferable from hand size
@@ -153,28 +444,31 @@ and action counts. The **Staff Pile** gives it one.
 - **Position — SLL-first.** The pile is drawn from the `staffPile` zone in
   `src/layouts/main-street.layout.json` (tutorial parity in
   `main-street-tutorial.layout.json`), resolved by `MainStreetLayoutAdapter`
-  into `SceneLayout.staffPileX/Y/W/H` — 20,565 → 240,667 at the 1280×720 base
-  viewport, i.e. against the left edge in the band left of the hand capacity
-  row. No pixel offset is hard-coded in the renderer. The tutorial layout
-  declares the same zone so tutorial highlights cannot drift; `staffPile` is a
-  documented intentional tutorial override zone
-  (`src/scenes/tutorialLayoutIssues.ts`), keeping the tutorial composition
-  console-clean.
-- **Contents.** A fanned stack of small card faces (56×80) capped at
-  `STAFF_PILE_STACK_SIZE` (3), oldest of the shown slice first and the
-  **newest hire on top**; a count badge (top-right of the stack) reporting the
-  **whole** roster even when the stack is capped; and a portrait row (40×56)
-  beneath the stack showing one portrait per member that fits the zone width.
-  Card faces and portraits both come from the shared SVG renderer
-  (`mainStreetRenderCardSvg`), so no new art assets exist for this surface.
+  into `SceneLayout.staffPileX/Y/W/H` — 960,620 → 1070,652 at the 1280×720 base
+  viewport, i.e. the **bottom-right column slot above the End Turn row**,
+  below the incident queue zone (MS-0MWE6AULW004EATJ). No pixel offset is
+  hard-coded in the renderer. The tutorial layout declares the same zone so
+  tutorial highlights cannot drift; `staffPile` is a documented intentional
+  tutorial override zone (`src/scenes/tutorialLayoutIssues.ts`), keeping the
+  tutorial composition console-clean.
+- **Contents.** A compact **horizontal fan** of small card faces (20×24)
+  capped at `STAFF_PILE_STACK_SIZE` (3), oldest of the shown slice first and
+  the **newest hire on top** (right-most); plus a count badge (top-right of
+  the fan) reporting the **whole** roster even when the fan is capped. The
+  strip is deliberately compact (MS-0MWE6AULW004EATJ): the full card face is
+  not required and the original bottom-left portrait row does not transfer.
+  Card faces come from the shared SVG renderer (`mainStreetRenderCardSvg`), so
+  no new art assets exist for this surface.
 - **Membership is derived, never persisted.** The pile is rebuilt from
   `state.staffCards` on every hand refresh
-  (`refreshPlayerHand()` → `drawStaffPile()`), filtered by the two-type
-  model's own test (`!isBusinessStaffCard`, via `selectManagementCompanyStaff`).
-  Business staff never appear on the pile. There is no save field, engine
-  command or gameplay rule behind it: hiring, laying off or changing
-  `maxHandSize` is reflected on the next refresh.
-- **Hover tooltip.** Hovering the pile — its stack or its portrait row — shows
+  (`refreshPlayerHand()` → `drawStaffPile()`), filtered by **card type**
+  (`staffCardScope`, via `selectManagementCompanyStaff`).
+  Management-company staff appear; business staff never appear on the pile —
+  including hired-but-unassigned business staff, who surface on the Company
+  Roster's explicit group instead (MS-0MWEWIJGU005FWYI). There is no save
+  field, engine command or gameplay rule behind it: hiring, laying off or
+  changing `maxHandSize` is reflected on the next refresh.
+- **Hover tooltip.** Hovering the pile — its compact fan — shows
   a management-company-only summary built by `buildStaffPileTooltip()`: a title,
   the member count, one line per member (name, served business types, effect,
   salary) reusing `formatStaffMemberLine()` — the same per-member formatter the
@@ -185,17 +479,18 @@ and action counts. The **Staff Pile** gives it one.
   tile, no hit area).
 - **Overlap budget and z-order.** The pile sits at `STAFF_PILE_DEPTH` (-200),
   **below** the hand panel (`HAND_PANEL_DEPTH` -100) and every hand card, so a
-  hand wider than the free band covers the pile's right edge rather than the
-  pile covering a playable card. The free band left of the capacity row is
-  245 px at the starting hand (3 slots), 171 px at 4, 97 px at 5 and gone from
-  7 slots — so the pile (220 px wide) fits the band at the starting hand and is
-  progressively covered as `maxHandSize` grows. The pile's **hover hit area is
-  additionally clamped** to the free band (`staffPileHitBounds()`), so it can
-  never sit over a capacity slot: at 8 slots it is dropped entirely while the
-  pile itself still renders. Hand-card clicks, hand→street drags and
-  market→hand drops are unaffected.
-- **Click → Company Roster.** Pointer-down on the pile — its card-face stack
-  or its portrait row — opens the **Company Roster** overlay (see below). The
+  hand wider than the free band covers the pile's left edge rather than the
+  pile covering a playable card. The pile lives in the bottom-right column
+  above the End Turn row (MS-0MWE6AULW004EATJ), clear of the incident queue
+  (zone bottom 0.8611 → 620 px) and of the End Turn / action row (top
+  `actionY + 4` → 652 px); its 110×32 px zone fits that band at the 1280×720
+  base viewport. The pile's **hover hit area is additionally clamped** to the
+  free band *right of* the hand capacity row (`staffPileHitBounds()`), so it
+  can never sit over a capacity slot: as `maxHandSize` grows past 8 slots the
+  hit area is dropped entirely while the pile itself still renders. Hand-card
+  clicks, hand→street drags and market→hand drops are unaffected.
+- **Click → Company Roster.** Pointer-down on the pile — its compact fan —
+  opens the **Company Roster** overlay (see below). The
   pile hands the click off through `renderer.onOpenCompanyRoster` to
   `MainStreetScene.showCompanyRoster()`; it carries **no** roster, salary or
   lay-off logic of its own. Hovering still shows the tooltip, and the hit area
@@ -205,7 +500,7 @@ and action counts. The **Staff Pile** gives it one.
   content), `tests/main-street/staff-pile-renderer.test.ts` (stub-scene render
   contract) and the `Staff Pile` cases in
   `tests/main-street/MainStreetScene.browser.test.ts` (placement, count badge,
-  hover tooltip, empty state, refresh and the capacity case at 4 and 8 slots).
+  hover tooltip, empty state, refresh and the capacity case).
 
 ## Company Roster overlay (MS-0MWC1T8K2000DWZA)
 
@@ -214,18 +509,25 @@ every management-company staff member with their role, effective per-turn
 salary and the exact cost of letting them go, and it is the only place a
 management-company member can be dismissed.
 
-- **Entry point — the Staff Pile.** Clicking the pile — its card-face stack or
-  its portrait row — opens the roster (see the Staff Pile section above). The
+- **Entry point — the Staff Pile.** Clicking the pile — its compact fan —
+  opens the roster (see the Staff Pile section above). The
   pile hands the click off to `MainStreetScene.showCompanyRoster()`; the roster
   and all lay-off wiring live in `src/MainStreetRoster.ts` and
   `MainStreetOverlayContent.showCompanyRosterDialog()`.
-- **Rows.** One row per management-company member (`!isBusinessStaffCard`,
-  staff-hire order, oldest first): the member's name, its role/benefit summary
+- **Rows.** One row per management-company member (card type via
+  `staffCardScope`, staff-hire order, oldest first): the member's name, its
+  role/benefit summary
   (the shared `formatStaffRoleSummary()` text the tooltips also use), its
   effective per-turn salary resolved through
   `computeStaffSalaryCost(getSalaryScopeSkills(member), member.ongoingCost)`, and
   a `[ Lay off ]` button. Business staff never appear. Rows are capped at 10 with
   an "…and N more" overflow line; the footer always reports the whole team.
+- **Explicit *unassigned business staff* group.** Hired business-staff members
+  never assigned (no `employedAtSlot`) are listed under their own header in the
+  same overlay — never as management-company staff (MS-0MWEWIJGU005FWYI). Each
+  row quotes the same salary/lay-off figures and offers `[ Assign ]` (the free
+  initial placement, destinations from the shared `buildMoveStaffAffordance`)
+  next to `[ Lay off ]`.
 - **Footer.** States the member count and the team's total per-turn salary, both
   from `buildCompanyRoster()`, and both update in place after a lay-off.
 - **Lay-off confirm step.** `[ Lay off ]` opens a confirm step quoting the
@@ -1458,8 +1760,9 @@ hired" member.
     coins).
   - **Ongoing expenses per category** — staff / community / business, plus
     `expensesTotal` (signed: zero or negative).
-  - **Incident and one-off deltas** — the resolved incident name plus its
-    coin/reputation delta, and the non-recurring (market / event-play /
+  - **Incident and one-off deltas** — the resolved incident name, its
+    description (the card's authored `effect` prose, MS-0MX5V3SFW0041GK0) and
+    its coin/reputation delta, and the non-recurring (market / event-play /
     other) coin/reputation delta.
   - **Net change** — coin / reputation / score for the day.
   - **Closing balances** — coin / reputation / score, derived as
@@ -1488,11 +1791,12 @@ hired" member.
     closing coin balance and the businesses owned for the selected player.
   - **Tab model** — one `PLTab` per player: `{ id, label, colour?, isHuman,
     isDefault }`. `id` is the ledger owner key (`String(playerId)`), `label`
-    is `You` for the human seat and `AI n` otherwise, `colour` is the seat's
+    is `Player` in single-player, `You` for a competitive human seat and `AI n`
+    otherwise, `colour` is the seat's
     shared `resolveSeatColour` value (absent in single-player, where there is
     nothing to compare), and exactly one tab is the default: the human seat,
     else the first tab. A single-player player who owns no business yet still
-    gets one `You` tab — staff wages, incidents and one-offs can move the
+    gets one `Player` tab — staff wages, incidents and one-offs can move the
     day's result with an empty street.
   - **One source of truth for both entry points** — `buildPLTabs` /
     `buildPLProjection` resolve which ledger shape the result carries, and the
@@ -1520,8 +1824,8 @@ hired" member.
     (`netCoinChange - income - expenses - incident`) with no per-source
     breakdown, so its tooltip presents that reconciliation formula rather than
     inventing per-source attribution — the documented fallback permitted by the
-    parent item (parent AC7). The same module builds the incident name/effect
-    tooltip, the net reconciliation-identity tooltip
+    parent item (parent AC7). The same module builds the incident
+    name/effect/description tooltip, the net reconciliation-identity tooltip
     (`income + expenses + incident + one-off = net`), and the explanatory
     supplementary-context tooltips.
   - **Read-only** — never mutates state, consumes no RNG, and never touches the
@@ -1606,12 +1910,12 @@ hired" member.
     panel**: `ensureReadableSeatColour()` lightens a hue that would fall below
     the WCAG AA contrast ratio toward white, keeping the seat colour exactly
     wherever it already clears it. Without this the colour-blind-safe palette's
-    Okabe–Ito black (`#000000`) made a `[ You ]` or `[ AI n ]` label invisible
-    on the black panel — the producer saw the AI tabs but no `You` tab
-    (MS-0MWBWRITL0089GGJ).
+    Okabe–Ito black (`#000000`) made a `[ Player ]` / `[ You ]` or `[ AI n ]`
+    label invisible on the black panel — the producer saw the AI tabs but no
+    human tab (MS-0MWBWRITL0089GGJ).
     Selecting any tab redraws the **whole** body (the Summary headline view or
     that player's statement) from the committed figures. Single-player renders
-    an interactive `[ Summary ]` and `[ You ]` tab; competitive renders the
+    an interactive `[ Summary ]` and `[ Player ]` tab; competitive renders the
     `[ Summary ]` tab plus one interactive tab per non-eliminated seat. Tabs
     are operable by pointer **and** keyboard — the Left/Right arrow keys cycle
     Summary and the players' tabs with wrap-around — and a tab press plays
@@ -1622,14 +1926,17 @@ hired" member.
     - **Major actions** — the turn's player- and AI-initiated actions
       (placing a business, hiring staff, playing an upgrade/event, moving a
       card to hand, selling, laying off, closing a street card, loans,
-      challenge completions), attributed per seat (`You` / `AI n`). Selected
+      challenge completions), attributed per seat (`Player` / `You` / `AI n`). Selected
       structurally from `state.activityLog` by the new optional
       `LogEntry.actionType` marker, so turn headers and the per-turn monetary
       summary rows (which carry no marker) never appear. Bounded to six rows
       with an `…and N more` affordance.
-    - **Events** — the resolved incident and the effect it applied, per seat
-      (the competitive ledger does not name the incident, so it renders as a
-      generic `Incident` label there).
+    - **Events** — the resolved incident, its **description** (the card's
+      authored `effect` prose, MS-0MX5V3SFW0041GK0) and the effect it applied,
+      per seat (the competitive ledger does not name the incident, so it renders
+      as a generic `Incident` label there; the description comes from the
+      resolved `EventCard.effect` on both single-player and competitive paths).
+      Long descriptions word-wrap inside the fixed panel width.
     - **Income / Reputation / Score** — one row per metric, carrying **every**
       seat's signed change and closing balance (`+N` / `-N` / `0`). Each figure
       is its own hover/tap tooltip zone whose breakdown is built from that
@@ -1644,7 +1951,11 @@ hired" member.
     for a profit, red for a loss), followed by the non-monetary
     **supplementary context** — reputation/score change, closing
     coins/reputation/score, businesses owned and (single-player) the incident
-    drawn — outside the monetary lines.
+    drawn — outside the monetary lines. The **Incident** row and the
+    "Incident drawn" context line show the resolved incident's authored
+    `effect` description beneath their figures (word-wrapped inside the panel),
+    so a player can read *what* the incident was as well as *what it cost*
+    (MS-0MX5V3SFW0041GK0).
 
   The actions are **[ Next Turn ]** (primary) and **[ Bank Loan ]**,
   whose availability comes from the Phaser-free loans descriptor
@@ -1730,7 +2041,7 @@ hired" member.
   and the `[ Next Turn ]` pointer blocker leaving a hand card beneath the
   button unselected) and `tests/main-street/turn-summary-pl-overlay.browser.test.ts` (the
   tabbed P&L body, the default and per-seat tabs, tab switching by pointer and
-  Left/Right keys, the single non-interactive `You` tab and the selected tab
+  Left/Right keys, the single non-interactive `Player` tab and the selected tab
   surviving the post-loan-take re-render).
 
 ### Competitive Turn Summary panel (per-seat round rows, MS-0MVRNV9Y8008IKGK)
@@ -1850,6 +2161,44 @@ owner-keyed, so the whole panel is testable without a browser.
   formatting, and each seat's tab renders those three rows (in the
   single-player expense colour) under `Less: Operating expenses`, summing to
   that seat's `Total operating expenses`.
+- **Per-card expense tooltips (MS-0MWEGDNAD009QDRO).** Each seat's staff,
+  community-space and business expense rows are not blind category totals:
+  hovering/tapping an expense row shows the shared renderer
+  `buildExpenseLineTooltip` (`src/scenes/MainStreetTurnSummaryTooltips.ts`, the
+  same builder the single-player panel uses, wired into the per-seat tabs by
+  `src/scenes/MainStreetTurnSummaryOverlay.ts`) with **one contributing card
+  per line** — each staff member, community space or business on its own
+  `Name: +N / -N` line in the row's signed expense convention. A staff item
+  that carries a named modifier also explains its charge inline: an indented
+  `Base:` line (the card's `ongoingCost`) plus one indented modifier line per
+  named discount (e.g. the Operations Manager salary discount), so the
+  invariant `base + sum(modifiers)` equals the item's charged coins. The item
+  lines then reconcile to the committed category total: a street-wide Cost
+  Cutter reduction appears as its own `Street-wide reduction` line, an
+  available-coins shortfall (the engine clamps each family to the coins
+  available) as a `Limited by available coins` line, and the block closes with
+  the `Total` line — `sum(items) + reduction + clamp` always equals the row's
+  committed figure.
+- **Expense tooltip derivation (MS-0MWEGDNAD009QDRO).** The per-card detail
+  is derived read-only in `expenseLineBreakdownForOwner`
+  (`src/scenes/MainStreetTurnSummary.ts`) from the owner's own committed
+  cards, mirroring the engine's charge helpers so the figures are the engine's
+  per-card charges, never UI-invented: staff come from
+  `players[ownerId].staffCards` (a roster-less / hand-built single-player
+  state falls back to the shared `state.staffCards`, so the owner-0
+  derivation is the single-player one); community spaces and businesses come
+  from the owner-filtered `state.streetGrid` via `getSlotOwnerId`, with sold
+  slots excluded (a sold business no longer runs on the street). The
+  street-wide reduction mirrors `applyCompetitiveOngoingCosts` per category:
+  staff salaries reduce with the OWNER's street skills
+  (`getStreetScopeSkills(players[ownerId].staffCards)`), community/business
+  with the shared host staff set, so the breakdown reconciles to the same
+  skill set the engine charged it with. Absent-safe: a legacy or hand-built
+  ledger, an unknown owner, or an empty source yields no detail and the
+  tooltip falls back to the committed total plus a generic explanatory note
+  — nothing is invented. All copy reuses the existing `t()` / `registerLocale`
+  keys (`LEDGER_TOOLTIP_*`) with English defaults registered at module load;
+  the breakdown introduces no new localisable strings.
 - **Gate.** `shouldGateCompetitiveTurnSummary()` /
   `presentCompetitiveTurnSummaryGate()` in
   `src/scenes/MainStreetTurnControllerCompetitive.ts` slot into
@@ -2124,10 +2473,10 @@ owner-keyed, so the whole panel is testable without a browser.
     *Turn limit exhausted*). In competitive mode a
     per-seat failure names the player concerned (e.g. `Bankruptcy — You`,
     `Reputation collapse — AI 1`), preferring the human seat.
-  - **Left "Game State" column:** one row per player — `You` for the human
-    seat, `AI <n>` for AI seats — showing coins, reputation and score read
+  - **Left "Game State" column:** one row per player — `You` for a competitive
+    human seat, `AI <n>` for AI seats — showing coins, reputation and score read
     directly from each `PlayerRecord` (single-player synthesises the sole
-    `You` row from the shared wallet). A failing or eliminated seat carries a
+    `Player` row from the shared wallet). A failing or eliminated seat carries a
     `Bankrupt`, `Reputation collapse` or `Eliminated` badge (cause before
     consequence; reputation collapse applies only after turn 1). The run's
     challenges met follow below. In competitive mode the challenge summary is
@@ -2345,14 +2694,20 @@ seat has one colour everywhere.
   distinguishable under common forms of colour blindness (producer decision
   Q2 = A). It is large enough for the maximum supported AI opponent count.
 - **Colour is never the sole carrier of meaning.** Every seat-identity surface
-  pairs the colour with the seat label text — `You` for the human and `AI 1`,
-  `AI 2`, … for AI opponents — so the game remains fully playable without
-  colour perception.
+  pairs the colour with the seat label text — `Player` in single-player, `You`
+  for a competitive human and `AI 1`, `AI 2`, … for AI opponents — so the game
+  remains fully playable without colour perception.
 - **Legibility is resolved per surface.** The activity-log prefix lightens a
   seat colour until it clears a minimum WCAG contrast ratio against the dark
   log panel and a minimum RGB distance from the gain/loss/neutral line colour,
   so even the darkest Okabe–Ito hues stay readable beside the body text (see
   [Activity log seat prefixes](#activity-log-seat-prefixes-f3-ms-0muwntn8w006c7ef)).
+  The competitive HUD scoreboard rows resolve their label colour through the
+  same shared `ensureReadableSeatColour()`, using the **HUD bar fill**
+  (`PANEL_FILL` `#1a1408`, not the dialog default) as the backdrop — so a seat
+  dealt the palette's Okabe–Ito black (`#000000`) still renders a readable row
+  on the dark bar (MS-0MWE6IKNP006S835), while every paler hue keeps its exact
+  colour where it already clears WCAG AA.
 - **Ownership without obscuring content.** On the street the colour is carried
   by a stroke-only outer border rather than a fill, so it never hides the card
   face or the synergy two-tone colouring (see
@@ -2361,7 +2716,7 @@ seat has one colour everywhere.
 ## Activity log seat prefixes (F3, MS-0MUWNTN8W006C7EF)
 
 In competitive (multi-seat) games each activity-log entry that is attributable
-to a seat is prefixed with that seat's label — `You` for the human, `AI 1`,
+to a seat is prefixed with that seat's label — `Player` for the human, `AI 1`,
 `AI 2`, ... for AI opponents — drawn in the seat's colour.
 
 - Data: `addLog(state, seatId, text, type)` (`src/MainStreetStateLog.ts`) stamps

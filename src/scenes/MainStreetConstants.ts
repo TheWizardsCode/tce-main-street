@@ -61,6 +61,48 @@ export const BASE_QUEUE_CARD_W = 120;
 export const BASE_QUEUE_CARD_H = 69;
 export const BASE_QUEUE_CARD_GAP = 10;
 
+// ── Upcoming (incident queue) panel metrics ──────────────────
+//
+// Shared authority for the dynamic-height `Upcoming` panel, used by the
+// renderer AND by the Civic Ledger geometry (MS-0MWZ7C5KG003EKSD): the ledger
+// is stacked under this panel inside the same column, so the two must never
+// disagree about where the panel ends.
+
+/** Title-bar height (px) of the Upcoming panel. */
+export const QUEUE_PANEL_TITLE_H = 22;
+
+/** Inner padding (px) of the Upcoming panel. */
+export const QUEUE_PANEL_PAD = 8;
+
+/** Gap (px) between the face-down deck card and the deck count line. */
+export const QUEUE_DECK_CARD_GAP = 6;
+
+/** Height (px) of the deck-count line under the face-down deck card. */
+export const QUEUE_DECK_COUNT_H = 12;
+
+/** Height (px) of one active-effect line in the Upcoming panel. */
+export const QUEUE_EFFECT_LINE_H = 16;
+
+/** Height (px) of the active-effects section header, when any effect is shown. */
+export const QUEUE_EFFECT_HEADER_H = 16;
+
+/**
+ * Height (px) of the Upcoming panel for `activeEffectCount` active effects.
+ *
+ * Detail listed here (not inline in the renderer) so the Civic Ledger's
+ * geometry and the panel itself are derived from one formula.
+ */
+export function upcomingIncidentPanelHeight(
+  activeEffectCount: number,
+  cardH: number = BASE_QUEUE_CARD_H,
+): number {
+  const effects = Math.max(0, Math.floor(activeEffectCount));
+  const cardAreaH = cardH + QUEUE_DECK_CARD_GAP + QUEUE_DECK_COUNT_H;
+  const extraH =
+    effects > 0 ? QUEUE_EFFECT_HEADER_H + effects * QUEUE_EFFECT_LINE_H : 0;
+  return QUEUE_PANEL_TITLE_H + QUEUE_PANEL_PAD + cardAreaH + extraH + QUEUE_PANEL_PAD;
+}
+
 /**
  * Template id of the face-down incident-deck card back (CG-0MSXOWLHU0099QF6).
  * A static SVG asset (`svg/cards/card-back.svg`) fetched by the texture
@@ -189,38 +231,31 @@ export const HAND_PANEL_PAD = 6;
 
 // ── Staff Pile presentation constants ──────────────────────────
 // Layout authority drives position; these constants control the internal
-// layout of the staff pile (card stack + portrait row) once the zone bounds
-// are known.
+// layout of the staff pile (a compact horizontal fan of card faces plus a
+// count badge) once the zone bounds are known. The pile lives in the
+// bottom-right column slot above the End Turn row (MS-0MWE6AULW004EATJ), so
+// the strip is short and the representation is deliberately compact.
 
 /** Display depth of the staff pile panel (below hand panel's −100). */
 export const STAFF_PILE_DEPTH = -200;
 
-/** Number of card slots in the stacked card display of the staff pile. */
+/** Number of card slots in the fanned card display of the staff pile. */
 export const STAFF_PILE_STACK_SIZE = 3;
 
 /** Card width (px) inside the staff pile stack display. */
-export const STAFF_PILE_CARD_W = 56;
+export const STAFF_PILE_CARD_W = 20;
 
 /** Card height (px) inside the staff pile stack display. */
-export const STAFF_PILE_CARD_H = 80;
+export const STAFF_PILE_CARD_H = 24;
 
-/** Horizontal offset (px) between stacked cards in the staff pile. */
-export const STAFF_PILE_STACK_OFFSET_X = 8;
+/** Horizontal offset (px) between fanned cards in the staff pile. */
+export const STAFF_PILE_STACK_OFFSET_X = 10;
 
 /** Vertical offset (px) between stacked cards in the staff pile. */
-export const STAFF_PILE_STACK_OFFSET_Y = 4;
-
-/** Portrait display width (px) in the staff pile's portrait row. */
-export const STAFF_PILE_PORTRAIT_W = 40;
-
-/** Portrait display height (px) in the staff pile's portrait row. */
-export const STAFF_PILE_PORTRAIT_H = 56;
+export const STAFF_PILE_STACK_OFFSET_Y = 0;
 
 /** Horizontal padding (px) inside the staff pile panel edges. */
-export const STAFF_PILE_PANEL_PAD = 6;
-
-/** Gap (px) between the card stack and the portrait row. */
-export const STAFF_PILE_GAP_PX = 8;
+export const STAFF_PILE_PANEL_PAD = 4;
 
 /**
  * Display depth of the persistent hand panel (MS-0MVPWQIPZ002PHPD AC3).

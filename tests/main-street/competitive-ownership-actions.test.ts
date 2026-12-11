@@ -307,14 +307,19 @@ describe('Sell command rejects cross-owner execution', () => {
  * seeded decks so the fixture always satisfies the name/level match rules.
  */
 function upgradeFixture(state: MainStreetState): { upgrade: UpgradeCard; business: BusinessCard } {
+  // Pick a level-0 upgrade whose target is a *business* template. Some upgrade
+  // targets are community-space names (e.g. Town Fountain, Community Garden),
+  // and the deck order is draw-determined, so requiring the first level-0
+  // upgrade to target a business would make this fixture depend on the seed.
   const upgrade = state.decks.upgrade.find(
-    (u) => (u.requiredLevel ?? 0) === 0,
+    (u) =>
+      (u.requiredLevel ?? 0) === 0 &&
+      state.decks.business.some((b) => b.name === u.targetBusiness),
   ) as UpgradeCard | undefined;
-  if (!upgrade) throw new Error('No level-0 upgrade template');
+  if (!upgrade) throw new Error('No level-0 business-targeting upgrade template');
   const business = state.decks.business.find(
     (b) => b.name === upgrade.targetBusiness,
-  ) as BusinessCard | undefined;
-  if (!business) throw new Error(`No business template named "${upgrade.targetBusiness}"`);
+  ) as BusinessCard;
   return { upgrade, business };
 }
 

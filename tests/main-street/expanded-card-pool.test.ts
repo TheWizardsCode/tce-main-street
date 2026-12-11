@@ -24,7 +24,7 @@ import {
 } from '../../src/MainStreetCards';
 import { getPreset } from '../../src/MainStreetDifficulty';
 import { computeSynergyBonus, computeBusinessIncome } from '../../src/MainStreetAdjacency';
-import { setupMainStreetGame } from '../../src/MainStreetState';
+import { setupMainStreetGame, seedToNumber, type MainStreetState } from '../../src/MainStreetState';
 import { GRID_SIZE } from '../../src/MainStreetCards';
 
 // ── Helpers ─────────────────────────────────────────────────
@@ -55,6 +55,19 @@ const businessDeck = createBusinessDeck(1); // 1 copy = template count
 const eventDeck = createEventDeck(1, undefined, _rng, 1); // template-only view
 const upgradeDeck = createUpgradeDeck(1);
 
+/**
+ * Number of storyline incident instances removed at setup by the arc-pool
+ * selection (MS-0MWZ7C3I7005JYQO): every storyline instance is dropped from
+ * the initial incident deck except the selected openings (one each). The
+ * removed cards arrive later through the runtime successor push, so card
+ * conservation counts them separately.
+ */
+function removedStorylineInstances(state: MainStreetState): number {
+  const multiplier = getPreset(undefined).positiveIncidentMultiplier;
+  const fullDeck = createEventDeck(3, undefined, createSeededRng(seedToNumber(state.seed)), multiplier);
+  return fullDeck.filter((c) => c.storylineId).length - state.storylinePool.length;
+}
+
 // ── Template Completeness ───────────────────────────────────
 
 describe('Expanded Card Pool: Template Completeness', () => {
@@ -62,8 +75,8 @@ describe('Expanded Card Pool: Template Completeness', () => {
     expect(businessDeck).toHaveLength(31);
   });
 
-  it('should have exactly 71 event templates', () => {
-    expect(eventDeck).toHaveLength(71); // 56 + 8 story-chain + 7 Irish-holiday (CG-0MTT0K9RX0004QTE)
+  it('should have exactly 75 event templates', () => {
+    expect(eventDeck).toHaveLength(75); // 56 + 8 story-chain + 7 Irish-holiday (CG-0MTT0K9RX0004QTE) + 4 crisis beats (MS-0MX9Z9XZY002ADWV)
   });
 
   it('should have exactly 39 upgrade templates', () => {
@@ -509,8 +522,8 @@ describe('Expanded Card Pool: Deck Building', () => {
     expect(createBusinessDeck(3)).toHaveLength(93);
   });
 
-    it('event deck with 3 copies should have 213 cards', () => {
-    expect(createEventDeck(3, undefined, _rng, 1)).toHaveLength(213); // 71 x 3 (64 + 7 Irish-holiday)
+    it('event deck with 3 copies should have 225 cards', () => {
+    expect(createEventDeck(3, undefined, _rng, 1)).toHaveLength(225); // 75 x 3 (71 + 4 crisis beats)
   });
 
   it('upgrade deck with 2 copies should have 78 cards', () => {
@@ -603,7 +616,7 @@ describe('Expanded Card Pool: Seeded Deck Resolution', () => {
       + state.incidentDeck.length
       + (state.hand ?? []).filter(c => c.family === 'event').length;
     const multiplier = getPreset(undefined).positiveIncidentMultiplier;
-    expect(eventTotal).toBe(createEventDeck(3, undefined, _rng, multiplier).length);
+    expect(eventTotal).toBe(createEventDeck(3, undefined, _rng, multiplier).length - removedStorylineInstances(state));
 
     const upgTotal = state.market.cards.filter(c => c.family === 'upgrade').length
       + state.decks.upgrade.length;

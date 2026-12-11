@@ -40,7 +40,7 @@ Banking-aware behaviour lives in a **new** `BankingGreedyStrategy` (`MainStreetA
 
 | Strategy | Name (selectable) | Behaviour |
 |----------|-------------------|-----------|
-| `GreedyStrategy` | `Greedy` / `greedy` | Pure PRD M3 priority chain (upgrade → business → event → acquisitions → … → end-turn). **Never banks** while actions remain. |
+| `GreedyStrategy` | `Greedy` / `greedy` | Pure PRD M3 priority chain, now **placement-first** (business placement → upgrade → acquisition → … → end-turn). **Never banks** while actions remain. |
 | `BankingGreedyStrategy` | `BankingGreedy` / `banking-greedy` | Runs the same greedy chain, but first evaluates the *bank option* — ending the turn early with actions remaining to hoard them for a future high-value play. Delegates to the shared greedy chain when spending is better. |
 | `RandomStrategy` | `Random` / `random` | Unchanged — uniform random legal pick. |
 
@@ -59,6 +59,116 @@ reputation delta converted at the Community Favour exchange rate minus the
 card's lost income over `aiPlanningHorizon`. It is taken by the greedy chain at
 Priority 7 (after the held-event play, before discard) only when the score is
 positive, so a high-income nuisance is retained.
+
+## Placement-first priority (MS-0MX5VC4C10071IW9)
+
+The heuristic AI's default intent is to put a business on the street. Both the
+single-player (`GreedyStrategy` / `BankingGreedyStrategy` via
+`chooseGreedyAction`) and competitive (`CompetitiveGreedyStrategy`) chains
+place an affordable, legally placeable business **before** any action that does
+not itself enable a placement that same turn.
+
+| Priority | Tier | Notes |
+|----------|------|-------|
+| 0 | Free same-week composite play | No action cost — a same-turn enabler, so it stays first |
+| 1 | `play-business-from-hand` | Best synergy placement; community spaces additionally need healthy income |
+| 2 | `buy-business` | Best synergy placement — **promoted** ahead of upgrades |
+| 3 | `play-upgrade-from-hand` | Action-costing apply (the free composite is Priority 0) |
+| 4 | `buy-upgrade` | Highest income gain per coin |
+| 5 | Market acquisition (`move-to-hand` / `buy-event`) | Value-ranked tier, acquisition gates apply |
+| 6 | Held Investment event (positive ROI) | |
+| 7 | Close nuisance card | Only when the close scores positive |
+| 8 | `discard-from-hand` | Only when freeing a slot beats the reputation cost |
+| 9 | Community Favour | Only genuinely value-creating exchanges |
+| 10 | `hire-staff` | Only when the hire has a clear benefit (`isStaffHireWorthwhile`) |
+| 11 | `end-turn` | |
+
+### Determinism of the new behaviour (AC5, MS-0MX602816003BS74)
+
+The placement-first, banking-guard, hand-maintenance and bounded-risk changes are
+pure functions of the state and the seeded RNG — no wall clock, no unseeded
+randomness — so the seeded replay guarantee is unchanged. It is now asserted
+*for the new behaviour*, not just for final state:
+
+- `ai-placement-priority.test.ts` plays whole games through a recording strategy
+  for both `GreedyStrategy` and `BankingGreedyStrategy` and requires an identical
+  action sequence for the same seed, with the sequence proven to contain
+  placements (so the replay cannot pass on an empty path).
+- The same suite asserts a placement precedes the first upgrade purchase or apply
+  somewhere in the replay, i.e. the reorder survives a full game.
+- Competitive determinism stays covered by the existing `CompetitiveGreedyStrategy`
+  replay assertions.
+
+### Bounded risk and the liquidity floor (AC3, MS-0MX6025H8003L6KB)
+
+`aiPlanningHorizon` discounts future income late in a run, so a genuinely useful
+marginal business can score at or below zero and used to be skipped. Placement
+acceptance is now split:
+
+| Hand | Acceptance rule |
+|------|-----------------|
+| Any | `score > 0` is always accepted (unchanged) |
+| Weak hand | a business with `score <= 0` is accepted while the balance left behind stays at or above `PLACEMENT_LIQUIDITY_FLOOR` (50) |
+| `isStrongHand(state)` | the floor is relaxed to `-MAX_PLACEMENT_DEBT` (200) |
+| Community spaces | unchanged positive-score gate (`COMMUNITY_SPACE_SCORE_PENALTY`), plus the healthy-income gate below |
+
+`isPlacementRiskAffordable(state, cost)` is the single bound: the resulting
+balance must clear the floor (or the debt ceiling for a strong hand).
+`isStrongHand(state)` is true for a business plus an upgrade targeting it, or a
+business whose best placement anchors at least
+`STRONG_HAND_SYNERGY_MATCH_THRESHOLD` (2) synergy neighbours.
+
+**Reachability of the debt ceiling (`MS-0MX6025ZO0051IKZ`).** Engine legality
+(`canPurchaseBusiness`, the `play-business-from-hand` enumeration) already
+requires affordability, so no *legal* placement can by itself leave a negative
+balance: the reachable strong-hand effect is spending through the floor down to
+zero. The ceiling exists so the contract is closed for any future placement path
+(composite plays, deferred payment, discounts) and so that the bailout-loan path
+(`MS-0MVPWS9L9001PVXG`) can never be reached through placement aggression. AI
+seats still take **no proactive loans**; a loan only ever appears from a closing
+balance made negative by end-of-turn costs, and is capped by the ceiling.
+
+### Business-in-hand maintenance (AC2, MS-0MX6024GT006M5N4)
+
+Placement-first priority can only place what the hand holds, so the acquisition
+tier keeps a business available:
+
+- **Reachable-business preference** — while the hand contains **no** business
+  card, a business within `REACHABLE_BUSINESS_COST_MULTIPLE` (2×) of the seat's
+  current coins scores `cost + BUSINESS_IN_HAND_PREFERENCE_BONUS` (250) in the
+  `move-to-hand` tier, so it outranks a comparable upgrade or event acquisition.
+  Once a business is held, acquisition reverts to the plain lock-in value.
+- **Last-business discard protection** — `discardCandidates` excludes the
+  seat's last business card whenever any other card is discardable; if it is the
+  only card, it stays a candidate so the hand can still be freed.
+- The `MS-0MV5VOIV40020KXT` acquisition gates run **first** and are unchanged: an
+  unaffordable business with no income stream, and an upgrade without an owned
+  target, still score 0. "Reachable" is a preference between cards the gates
+  already admit, never a bypass.
+
+### Same-turn enabler exception
+
+`enablesBusinessPlacement(state, action)` classifies the three actions that can
+create or raise a placement in the same turn:
+
+1. a **free same-week composite play** (`play-upgrade-from-hand` /
+   `play-event-from-hand` for a card moved to hand this turn) — costs no action,
+   so the placement budget is untouched (Priority 0, selected through the
+   predicate);
+2. a **`move-to-hand` of an affordable business** while a second action
+   remains, the hand has capacity and an empty street slot is available — the
+   move spends one action and the remaining action places the card. In practice
+   a `move-to-hand` never outranks an *affordable* placement, because buying the
+   card is itself the placement (Priority 2); the classification is the shared
+   contract the business-in-hand maintenance and banking-guard slices build on;
+3. nothing else. Buying an upgrade, a held event, staff or banking consume the
+   action without creating a placement, so they never outrank a placement.
+
+Placement eligibility is unchanged: income-producing businesses are always
+eligible once affordable and legal, while a community space must still clear
+`COMMUNITY_SPACE_SCORE_PENALTY` (see *Business-preference threshold* below).
+The acquisition gates (expensive business without income, untargeted upgrade)
+are unchanged.
 
 ### Hybrid heuristic: `scoreBankOption(state, difficulty?)` (AC3)
 
@@ -85,6 +195,15 @@ Look-ahead depth and aggressiveness are gated by `state.config.difficultyName` v
 | Hard | 2 | 1.5 | Hoards hardest and looks two cards deep into each deck. |
 
 Tuning table must stay in sync with `BANKING_DIFFICULTY_PROFILES` in `MainStreetAiStrategy.ts` — changing one without the other changes observable AI behaviour.
+
+### Placement-first guard (MS-0MX6023DW001W6F1)
+
+Banking never outranks a viable business placement, nor an action that enables
+one this same turn (`enablesBusinessPlacement`). With either available the
+strategy delegates straight to the greedy chain; banking still applies whenever
+nothing placeable is in reach, so the bank cap, pipeline look-ahead and
+difficulty scaling are unchanged. "Smarter" must not mean hoarding while the
+street stands empty.
 
 ### Decision (AC2)
 
@@ -182,7 +301,7 @@ spaces use `scoreCommunitySpacePlacement`:
 from every community-space placement score. A community space must therefore
 beat an income-producing business by at least 600, so income takes priority
 over synergy-only value when the two are comparable. Because the greedy spend
-chain (`chooseGreedyAction` Priority 1 / Priority 4, and the competitive
+chain (`chooseGreedyAction` Priority 1 / Priority 2, and the competitive
 `CompetitiveGreedyStrategy` equivalent) only accepts a community space whose
 (penalised) score is **positive**, the same constant is also the minimum
 net-value bar an "empty synergy" placement must clear — which is what stops
@@ -220,6 +339,36 @@ eligibility gate. See
 below and [competitive-placement-ai-evidence.md](../dev/assets/competitive-placement-ai-evidence.md)
 for the before/after figures.
 
+### Community-space healthy-income gate (audit rejection, 2026-12-05)
+
+Manual review of the first implementation (`MS-0MX5VC4C10071IW9`) rejected it:
+the AI "collected 3 parks… These generate no income so should only be built
+when there is a healthy income already. There is zero value in having a hand
+with nothing but parks in."
+
+Community spaces have `baseIncome = 0` but still drain `ongoingCost` every
+turn (a Park costs 40/turn), so they only make sense once the street already
+earns coins. A positive synergy-anchor score is no longer sufficient on its
+own:
+
+| Rule | Where |
+|------|-------|
+| **Placement** — a community space may be placed (bought or played from hand) only when the seat's **own** per-turn income is at or above `COMMUNITY_SPACE_MIN_INCOME` (200) **and** its penalised placement score is positive | `isPlacementEligible`, `isCompetitivePlacementEligible` |
+| **Acquisition** — a community space may be moved to hand only when the healthy-income gate passes **and** the card is affordable **and** its best placement value is positive, i.e. it would be placed now, not parked | `isAcquisitionEligible` (single-player and competitive scorers) |
+| **Banking / favour enablement** — an income-less street never banks toward, or spends reputation to enable, a zero-income space | `bestVisibleBankTarget`, `bestPipelineBankTarget`, `bestEnabledFavourPlacement` |
+
+`placedIncomePerTurn(state, playerId?)` is the single measure: it sums
+`baseIncome + incomeBonus` of the seat's own occupied street slots
+(`getSlotOwnerId` in competitive play; every slot in single-player). Synergy
+income is deliberately excluded so the gate stays conservative, and parks
+contribute nothing, so they can never satisfy their own gate.
+
+Calibration: 200 is roughly one median business's base income (225 in
+`src/card-data.csv`). The gate applies to **both** modes with the same
+threshold (producer decision Q1 = C); it removes only the choices that lose
+coins outright — genuinely valuable, income-backed community placements still
+happen (`community-space-ai-scoring.test.ts`).
+
 ## Acquisition gates: expensive businesses and untargeted upgrades (MS-0MV5VOIV40020KXT)
 
 The heuristic `move-to-hand` acquisition tier values every non-event market card
@@ -233,6 +382,7 @@ is used as its acquisition score:
 |------|-------------|------|
 | Expensive business | `business` | Not taken when the card is **unaffordable** *and* the acting seat has **no income stream**. |
 | Untargeted upgrade | `upgrade` | Not taken unless the acting seat **owns the upgrade's target business at the required level**. |
+| Community space | `community-space` | Not taken unless the seat has a **healthy income stream** (`COMMUNITY_SPACE_MIN_INCOME`), the card is **affordable**, and its best placement value is **positive** — no park hoarding (audit rejection, 2026-12-05). |
 
 Definitions:
 
@@ -263,9 +413,15 @@ and therefore never select a gated `move-to-hand`.
 Behaviour that is deliberately **unchanged**: an affordable business, an
 unaffordable business for a seat that already has income, and an upgrade whose
 target the seat owns at the required level are all still taken exactly as
-before. Direct purchase paths (`buy-business`, `buy-upgrade`, `buy-event`) are
-untouched — `buy-upgrade` already requires an owned target at the required
-level.
+before. `buy-upgrade` and `buy-event` are untouched. `buy-business` is
+**not** a cheaper path: it charges the same same-turn composite price and
+action cost as the player (≥ 2 actions → discount-first listed cost + 2
+actions; ≤ 1 action → discount-first +50% premium + 1 action,
+MS-0MXAX1TY40051RS8), and the enumeration gate, `scoreBusinessAction`,
+`isPlacementRiskAffordable` / `isCompetitiveRiskAcceptable` and the Monte Carlo
+harness all resolve that one applicable price through
+`computeBusinessAcquisitionPricing()`. `buy-upgrade` already requires an owned
+target at the required level.
 
 Helpers `hasIncomeStream`, `ownsUpgradeTarget` and `isAcquisitionEligible`
 express the rule once and are reused by both scorers
@@ -273,6 +429,45 @@ express the rule once and are reused by both scorers
 `tests/main-street/ai-acquisition-gates.test.ts` (the `ai-banking-strategy`
 greedy-vs-banking scenario was re-based onto an income-bearing board so it stays
 distinguishable under the gate).
+
+## Calibration record: placement-first constants (MS-0MX6027IR009OU28)
+
+Measured with the canonical Monte Carlo profile (200 seeds, 60 turns, greedy
+strategy) against the committed baseline
+(`docs/dev/assets/monte-carlo-baseline.json`), on `55d42d13` after the
+placement-first, banking-guard, hand-maintenance and bounded-risk slices:
+
+| Difficulty | Win rate (current / baseline) | Coins per turn (current / baseline) | Delta |
+|---|---|---|---|
+| Easy | 0.930 / 0.925 | 551.0 / 561.1 | win +0.5pt, coins −1.8% |
+| Medium | 0.895 / 0.890 | 526.6 / 536.5 | win +0.6pt, coins −1.8% |
+| Hard | 0.560 / 0.560 | 337.8 / 348.6 | win 0.0pt, coins −3.1% |
+
+- **Drifted difficulties:** 0 of 3. Tolerances are win rate ±0.25 and coins ±30%
+  (`docs/dev/balance-guardrail-recommendations.md`); the largest observed drift is
+  0.005 win rate and 3.1% coins.
+- **Ladder:** Easy (0.930) ≥ Medium (0.895) ≥ Hard (0.560) — intact.
+- **Constants kept:** `PLACEMENT_LIQUIDITY_FLOOR` = 50,
+  `MAX_PLACEMENT_DEBT` = 200, `STRONG_HAND_SYNERGY_MATCH_THRESHOLD` = 2,
+  `BUSINESS_IN_HAND_PREFERENCE_BONUS` = 250, `REACHABLE_BUSINESS_COST_MULTIPLE`
+  = 2. No retune was required, so the committed baseline stands (it is **not**
+  regenerated — that needs the producer's explicit approval per the
+  drift-report-then-ask workflow).
+- **Reproduce:** `npm run balance:drift-report -- --json`.
+
+## Competitive mirror of placement-first and bounded risk (MS-0MX602708009IAZH)
+
+`CompetitiveGreedyStrategy` mirrors both single-player changes so the two AIs
+cannot drift (producer answer Q1 = C):
+
+- **Placement-first ordering** — `buy-business` is promoted above
+  `play-upgrade-from-hand` and `buy-upgrade`, so a seat's default spend grows its
+  own street rather than upgrading it or buying events.
+- **Bounded risk against the seat's own coins** — `isCompetitiveRiskAcceptable`
+  mirrors `isPlacementRiskAffordable` using `player.coins`, with
+  `isCompetitiveStrongHand` reading `player.hand` (business + matching upgrade,
+  or a synergy cluster). Community spaces keep their positive-score gate.
+- **Staff-free** — unchanged: competitive enumeration never offers staff actions.
 
 ## Competitive placement: ownership-aware (own − opponent)
 
@@ -301,7 +496,8 @@ placement value = own gain − opponent gain
   scores at or below zero.
 - **Community spaces** keep their separate placement value (above) with the
   ownership-aware neighbour term; `isCompetitivePlacementEligible` gates them
-  on `score > 0`, so an opponent-only community space is never placed.
+  on `score > 0` **and** the seat's own healthy income stream, so an
+  opponent-only — or income-less — community space is never placed.
 - **Ordinary businesses** keep their own-income/synergy valuation and their
   always-eligible gate; the opponent-benefit term is reflected in how they
   rank against alternatives.
@@ -405,6 +601,141 @@ where Hard joins. The tuning table must stay in sync with
 predicate is the exact check the engine enforces, so policy and application
 cannot diverge; joining never spends an action point; decisions for N > 2
 resolve independently per seat in seat order.
+
+## Staff hire-and-place composite (Q3-A, MS-0MWEWIP02006VNFO)
+
+A single-player AI / Monte-Carlo **business-staff** hire is a **hire-and-place
+composite**: `enumerateLegalActions` offers `hire-staff` for a business-staff
+card only with a carried legal destination (`slotIndex`, the first legal slot
+per `firstLegalStaffPlacement` — no extra RNG draw, so seeded outcomes stay
+deterministic), and `hireStaffCardAndPlace` hires the member and places it at
+that business as one action. When no legal destination exists (no matching
+business with a free employment slot, subject to the competitive ownership
+gate) the hire is **not taken at all** — an AI hire of business staff is never
+silently inert, so a Monte-Carlo run stops wasting salaries on unassigned
+members (the human player still hires unassigned and assigns later from the
+staff surface; the AI is the one path that places at hire). Management-company
+staff hires are unchanged (plain hire, no destination step). The competitive
+AI remains staff-free (unchanged).
+
+## Staff hire benefit gate (audit rejection of MS-0MX5VC4C10071IW9)
+
+A hire must deliver a **clear benefit** before the heuristic AI spends on it.
+The audit rejection of `MS-0MX5VC4C10071IW9` (2026-12-10) found the AI "took on
+staff when they had no income and no businesses to manage" — salaries are
+charged every turn (`applyStaffOngoingCosts`), so a hire on an income-less
+street is a pure coin drain that never pays for itself.
+
+`isStaffHireWorthwhile(state, action)` therefore requires **all three**:
+
+1. **A street to manage** — `placedBusinessCount(state) > 0`. Community spaces
+   do not count: they have no employees and no income of their own, so a street
+   of parks cannot unlock hiring.
+2. **An income stream** — `placedIncomePerTurn(state) > 0` (base income of the
+   seat's own businesses), so a salary can actually be paid.
+3. **Payroll the income can carry** — that income must cover
+   `totalStaffSalaryPerTurn(state)` (existing effective salaries) plus the
+   candidate's effective salary. Effective salaries come from
+   `computeStaffSalaryCost(getSalaryScopeSkills(card), ongoingCost)`, the same
+   helper the engine charges with, so an Operations Manager discount and the
+   AI's affordability check cannot diverge.
+
+The hire cost stays gated by `canPurchaseStaff` in the enumeration, and
+business-staff hires are still only enumerated with a legal destination
+(`firstLegalStaffPlacement`), so the gate adds the *benefit* test without
+duplicating either check. It is applied as a filter at the hire tier of
+`chooseGreedyAction` and as the `hire-staff` action score (a gated hire scores
+`0`, exactly like `end-turn`, so `BankingGreedyStrategy`'s best-spend
+comparison cannot choose one either). The gate is a pure function of state — no
+RNG — so seeded replays and Monte-Carlo comparability are unaffected.
+
+Behaviour observed in tests (`tests/main-street/ai-staff-hire-gate.test.ts`): a
+cash-only street, a community-space-only street, an income-less street and a
+street whose income cannot cover the added payroll all end the turn instead of
+hiring; a street whose income covers the salary still hires, for both
+business-scope and management-company staff, under both greedy strategies.
+The Monte Carlo drift and design-intent guardrails remain inside their
+recorded tolerances with the gate in place.
+
+## Civic Threads: beat and intervention policy (MS-0MWZ7C90G004G2FQ)
+
+Civic Threads adds two decisions to the AI's world: resolving a **due beat**
+and choosing whether to spend an action **steering a live thread**. Both are
+RNG-free and deterministic, so seeded replays and Monte-Carlo comparability
+survive.
+
+### Beat policy — inherited, never a new stall path
+
+A due storyline beat takes the week's incident slot and presents its choice
+through the same `state.pendingEventChoice` seam as a drawn choice card
+(`resolveStorylineBeat`, `MainStreetEngineTurnClosing.ts`). The AI therefore
+needs **no new beat path**: `resolvePendingEventChoice` → `decideEventChoice`
+(`MainStreetEngineScoring.ts`) resolves the frozen, cost-filtered presented
+list exactly as it does for any incident. `endTurnHeadless` loops that seam, so
+a headless full turn with a due beat always completes with
+`state.pendingEventChoice === null`, and competitive play resolves the one
+shared pending choice through `resolveCompetitivePendingChoice`.
+
+### Intervention policy — scored against the alternative uses of the action
+
+A live thread (`open` or `beat_due`) offers its priced options through
+`getThreadInterventionOptions` — the same draw-time compiled, condition- and
+cost-filtered list the player sees. `enumerateThreadInterventionActions`
+exposes one `intervene-thread` action per presented option to both the
+single-player and competitive enumerations (a free-intervention perk keeps
+them legal when the action budget is spent, mirroring the free Community
+Favour fallback).
+
+`scoreThreadIntervention` values an intervention as its **net value against
+letting the thread run**:
+
+| Term | Value |
+|------|-------|
+| Defusing branch (terminal successor) | `THREAD_INTERVENTION_DEFUSE_VALUE` + the arc's declared perk − the burnout scar it avoids |
+| Advancing branch (card successor) | `THREAD_INTERVENTION_ADVANCE_VALUE` (negative: the fuse moves one week closer) |
+| Declared `cost` / `extraEffect` | subtracted / added in coin-equivalent units (reputation 1:1) |
+
+The payoff magnitudes come from the declarative `storylinePayoffProfile`, so a
+new arc payoff needs no policy change (`runPayoffScoreValue`). The branch is
+resolved by the same shared `selectInterventionSuccessor` the engine uses
+(first `conditionalSuccessors` match, then the single `successorId`; **no RNG**),
+and an option that is not currently presented (unaffordable or
+condition-blocked) scores `0` — the AI can never select an intervention the
+engine would refuse for an insufficient budget.
+
+The action is only taken when it **beats its alternative uses of the action**,
+so it sits below the productive spending tiers:
+
+- single-player greedy chain: Priority 9, after placement/upgrade/acquisition/
+  close/discard and before Community Favour and hiring staff;
+- competitive chain: Priority 7, after business placement, upgrades, market
+  acquisition and held-event play, and before discard/favour.
+
+The score must be strictly positive, so an advancing branch never outranks
+ending the turn on its own.
+
+### Competitive: shared run-scoped threads, one shared pending choice
+
+Threads are **run-scoped**: `state.storylineThreads` is one shared list for the
+whole competitive run, exactly as in single-player — never duplicated per seat
+(`PlayerRecord` carries no thread state). A due beat takes the week's one
+shared incident slot and pauses the shared closing with the single
+`state.pendingEventChoice`, resolved by the same cost-aware policy. During its
+own MarketPhase the acting seat may steer that shared thread with its own
+bound wallet and action budget (`bindCompetitiveSeat` / `restoreCompetitiveSeat`),
+so an intervention spends the seat's own coins and action. Per-seat thread
+state would be new modelling and is deliberately out of scope; a demonstrated
+need is recorded as a `discovered-from` item rather than added here.
+
+### Determinism and parity
+
+The policy is deterministic: no new main-stream RNG consumer, ties broken by
+declaration order (the shared branch resolver), and a seeded run reproduces the
+same action sequence. Adding a live thread changes an AI's legal action set by
+exactly the `intervene-thread` entries and nothing else, so a seeded run can
+only differ from pre-thread behaviour where an intervention is actually taken.
+Balance movement from the AI playing the mechanic is owned by the thread
+balance-evidence child, not retuned here.
 
 ## Expected Output
 

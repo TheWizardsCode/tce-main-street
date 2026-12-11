@@ -20,6 +20,7 @@ import {
   CSV_CHECKSUM,
   getActiveCsvData,
   getActiveCsvChecksum,
+  getEventTemplates,
   GRID_SIZE,
   MARKET_TOTAL_SLOTS,
   loadTemplatesFromCsv,
@@ -40,11 +41,18 @@ import type {
   MainStreetSerializedState,
   PlayerRecord,
   OwnerTaggedSlot,
+  StorylineThread,
+  RunPayoffRecord,
+  RunPayoffShape,
   TurnStatSnapshot,
 } from './MainStreetStateTypes';
 import type { TurnOneOffAttribution } from './MainStreetEngineTypes';
 import type { StorylineOption } from './MainStreetCardsTypes';
 import { restoreActiveLoans, restorePendingLoanOffer } from './MainStreetLoans';
+import {
+  createStorylinePoolStream,
+  selectStorylinePool,
+} from './MainStreetStorylineThreads';
 import { getSlotOwnerId } from './MainStreetAdjacencyOwner';
 import { addLog } from './MainStreetStateLog';
 import { ALLOWED_START_WEEKS, BASE_HAND_CAPACITY, deriveSeatColours } from './MainStreetStateSetup';
@@ -93,6 +101,24 @@ export function serializeMainStreetState(state: MainStreetState): MainStreetSeri
       completedBySeatId: ac.completedBySeatId ?? null,
     })),
     incidentDeck: structuredClone(state.incidentDeck),
+    // Persisted arc selection: save/load, replay and the ledger must read the
+    // same set (MS-0MWZ7C3I7005JYQO AC4).
+    storylinePool: [...state.storylinePool],
+    // Live thread records (MS-0MWZ7C4HQ001STL4): plain data, persisted per
+    // record so save/load, replay and the ledger read the same lifecycle.
+    storylineThreads: (state.storylineThreads ?? []).map((thread) => ({ ...thread })),
+    // Run-scoped perks/debuffs (MS-0MWZ7C7WH00578YD): plain data, persisted so
+    // income/reputation modifiers and their visibility survive save/load. The
+    // field is omitted while no payoff exists, so a pre-payoff save keeps its
+    // exact byte shape (the seed-parity setup digest is a byte-identical gate).
+    ...((state.runPayoffs ?? []).length > 0
+      ? {
+          runPayoffs: (state.runPayoffs ?? []).map((record) => ({
+            ...record,
+            shape: { ...record.shape },
+          })),
+        }
+      : {}),
     incidentBalance: structuredClone(state.incidentBalance),
     gameResult: state.gameResult,
     endReason: state.endReason,
@@ -224,6 +250,115 @@ function applyLoanFieldDefaults(saved: Record<string, unknown>): void {
   if (!('pendingLoanOffer' in saved)) {
     saved.pendingLoanOffer = null;
   }
+}
+
+/** Valid thread status values (save data is untrusted). */
+const STORYLINE_THREAD_STATUSES = new Set([
+  'open',
+  'beat_due',
+  'resolved',
+  'burned_out',
+]);
+
+/**
+ * Restores the persisted storyline threads (MS-0MWZ7C4HQ001STL4).
+ *
+ * Additive field with a documented default: a pre-thread save carries no
+ * `storylineThreads` and loads with an empty list, so its behaviour is exactly
+ * the shipped one (AC6). Each record is validated defensively — a malformed
+ * entry is dropped rather than poisoning the fuse arithmetic or the ledger.
+ */
+function restoreStorylineThreads(raw: unknown): StorylineThread[] {
+  if (!Array.isArray(raw)) return [];
+  const restored: StorylineThread[] = [];
+  for (const entry of raw) {
+    if (!entry || typeof entry !== 'object') continue;
+    const record = entry as Record<string, unknown>;
+    const { id, stage, openedWeek, fuseLength, weeksElapsed, status, outcome } = record;
+    if (typeof id !== 'string' || id.trim() === '') continue;
+    if (typeof status !== 'string' || !STORYLINE_THREAD_STATUSES.has(status)) continue;
+    if (
+      typeof openedWeek !== 'number' || !Number.isFinite(openedWeek) ||
+      typeof fuseLength !== 'number' || !Number.isFinite(fuseLength) ||
+      typeof weeksElapsed !== 'number' || !Number.isFinite(weeksElapsed)
+    ) {
+      continue;
+    }
+    restored.push({
+      id,
+      stage: typeof stage === 'string' && stage.trim() !== '' ? stage : 'warning',
+      openedWeek,
+      fuseLength,
+      weeksElapsed,
+      status: status as StorylineThread['status'],
+      ...(typeof outcome === 'string' ? { outcome } : {}),
+    });
+  }
+  return restored;
+}
+
+/**
+ * Restores the persisted run payoffs (MS-0MWZ7C7WH00578YD).
+ *
+ * Additive field with a documented default: a pre-payoff save carries no
+ * `runPayoffs` and loads with none active (AC5), so its behaviour is exactly
+ * the shipped one. Each record is validated defensively — a malformed entry or
+ * unknown shape is dropped rather than poisoning income arithmetic.
+ */
+function restoreRunPayoffs(raw: unknown): RunPayoffRecord[] {
+  if (!Array.isArray(raw)) return [];
+  const restored: RunPayoffRecord[] = [];
+  for (const entry of raw) {
+    if (!entry || typeof entry !== 'object') continue;
+    const record = entry as Record<string, unknown>;
+    const { id, arcId, arcTitle, kind, shape, appliedWeek, appliedTurn, effectiveFromTurn, usesRemaining } = record;
+    if (typeof id !== 'string' || id.trim() === '') continue;
+    if (typeof arcId !== 'string' || arcId.trim() === '') continue;
+    if (typeof arcTitle !== 'string') continue;
+    if (kind !== 'perk' && kind !== 'debuff') continue;
+    if (typeof appliedWeek !== 'number' || !Number.isFinite(appliedWeek)) continue;
+    if (typeof appliedTurn !== 'number' || !Number.isFinite(appliedTurn)) continue;
+    if (typeof effectiveFromTurn !== 'number' || !Number.isFinite(effectiveFromTurn)) continue;
+    const restoredShape = restoreRunPayoffShape(shape);
+    if (!restoredShape) continue;
+    restored.push({
+      id,
+      arcId,
+      arcTitle,
+      kind,
+      shape: restoredShape,
+      appliedWeek,
+      appliedTurn,
+      effectiveFromTurn,
+      ...(typeof usesRemaining === 'number' && Number.isFinite(usesRemaining)
+        ? { usesRemaining: Math.max(0, Math.floor(usesRemaining)) }
+        : {}),
+    });
+  }
+  return restored;
+}
+
+/** Validates one declarative payoff shape (save data is untrusted). */
+function restoreRunPayoffShape(raw: unknown): RunPayoffShape | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const shape = raw as Record<string, unknown>;
+  if (shape.type === 'income-multiplier') {
+    const { row, multiplier } = shape;
+    if (row !== null && (typeof row !== 'number' || !Number.isFinite(row) || row < 0)) return null;
+    if (typeof multiplier !== 'number' || !Number.isFinite(multiplier) || multiplier <= 0) return null;
+    return { type: 'income-multiplier', row: row as number | null, multiplier };
+  }
+  if (shape.type === 'reputation-per-week') {
+    const { amount } = shape;
+    if (typeof amount !== 'number' || !Number.isFinite(amount)) return null;
+    return { type: 'reputation-per-week', amount };
+  }
+  if (shape.type === 'free-intervention') {
+    const { grants } = shape;
+    if (typeof grants !== 'number' || !Number.isFinite(grants) || grants < 0) return null;
+    return { type: 'free-intervention', grants: Math.floor(grants) };
+  }
+  return null;
 }
 
 /**
@@ -893,6 +1028,24 @@ export function deserializeMainStreetState(saved: MainStreetSerializedState): Ma
       };
     }),
     incidentDeck: structuredClone(saved.incidentDeck),
+    // Arc selection: an explicit selection round-trips verbatim. A legacy
+    // payload (written before the field existed) re-derives it deterministically
+    // from the same numeric seed and content via the dedicated arc-pool
+    // stream, so a resumed run has a coherent pool and never crashes. The
+    // saved deck stays authoritative for such a payload — cards already
+    // shuffled in are not retroactively removed (documented default).
+    storylinePool: Array.isArray(saved.storylinePool)
+      ? saved.storylinePool.filter((id): id is string => typeof id === 'string')
+      : selectStorylinePool(getEventTemplates(), createStorylinePoolStream(saved.numericSeed)),
+    // Live threads (MS-0MWZ7C4HQ001STL4 AC6): an absent field is a pre-thread
+    // (legacy v3) payload and loads with no live threads, preserving the
+    // shipped behaviour. Entries are untrusted save data, so each record is
+    // validated rather than trusted wholesale.
+    storylineThreads: restoreStorylineThreads(saved.storylineThreads),
+    // Run payoffs (MS-0MWZ7C7WH00578YD AC5): an absent field is a pre-payoff
+    // save and loads with none active; entries are untrusted, so each is
+    // validated rather than trusted wholesale.
+    runPayoffs: restoreRunPayoffs(saved.runPayoffs),
     incidentBalance: saved.incidentBalance
       ? structuredClone(saved.incidentBalance)
       // New-format saves always carry incidentBalance; this fallback only

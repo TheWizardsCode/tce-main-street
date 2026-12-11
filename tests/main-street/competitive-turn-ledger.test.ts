@@ -278,7 +278,7 @@ describe('competitive round ledger (MS-0MVRNV9Y8008IKGK)', () => {
 
   it('is threaded through the deferred dual-choice resume (final net, measured from before the closing)', () => {
     const state = createCompetitiveState({
-      seed: 'pause-4',
+      seed: 'pause-1',
       playerCount: 2,
       difficulty: 'Easy',
       loansEnabled: false,
@@ -637,7 +637,7 @@ describe('per-seat net, closing balances and incident/one-off deltas (MS-0MVRNW2
 
   it('keeps the day-start and incident values through the deferred dual-choice resume', () => {
     const state = createCompetitiveState({
-      seed: 'pause-4',
+      seed: 'pause-1',
       playerCount: 2,
       difficulty: 'Easy',
       loansEnabled: false,

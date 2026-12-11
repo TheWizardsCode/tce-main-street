@@ -14,6 +14,30 @@ A playable web build is published automatically to:
 See [DEPLOYMENT.md](DEPLOYMENT.md) for how the Pages site is built, released and
 verified.
 
+## Controls
+
+Left-click and drag are the primary gestures: click a card to select, buy,
+place, manage or hire, and drag a hand/market card to move or play it. A
+**right-click** on any card face opens a context menu at the cursor whose
+detail lines are the same as that card's hover tooltip. Market-row cards offer
+their single-step action (*Take to hand* for business / community-space /
+upgrade / Investment event, *Hire* for staff) only when the equivalent left
+click would accept it; a non-purchasable Incident event shows details only.
+Hand cards offer every legal per-target action — *Place at Slot N* for each
+legal empty slot, *Apply to <business>* for each legal upgrade target, *Play*
+for an Investment event, and *Discard* on every hand card. A player-owned
+street card offers *Sell* and *Close* — the same transitions as the **Manage
+Card** dialog buttons — while a sold or opponent-owned card shows details only.
+The Staff Applicant overlay card offers *Hire* and *Decline* in addition to its
+own buttons. Each Staff Pile member face offers *Move to <business>*, *Lay off*
+and *Open roster*, while the face-down Incident deck stays details-only with a
+neutral remaining-count summary. Right-click
+never behaves like a left-click (it does not select, buy, sell, manage, place,
+hire, discard or drag a card) and the browser's native context menu is
+suppressed on the game canvas only. Escape, an outside click, a window blur or
+a board repaint closes the menu without changing state. See
+[docs/game/ux-visual-audio.md](docs/game/ux-visual-audio.md).
+
 ## Auto advance turn
 
 When the player spends their last action point, a persisted **Auto advance
@@ -126,14 +150,15 @@ Eliminated seats are skipped.
 
 When that presentation finishes, a **Turn Summary** panel summarises the
 completed round — **one owner-keyed row per seat** showing businesses owned,
-income phases, ongoing expenses, the seat's incident and one-off deltas, net
+income phases, ongoing expenses, the seat's incident (its name, the card's
+authored description and its impact) and one-off deltas, net
 coin/reputation/score change and its closing coins, reputation and score — and
 the next shared day starts only when the player clicks **[ Next Turn ]**. Every
 statement line (and each supplementary context row) explains itself on **hover**
 (desktop) or **tap** (touch): the business-income lines name each business and
 its contribution, the staff / community / business cost lines name each card and
-its charge, and the Incident, One-off and Net lines spell out the effect and the
-reconciliation formula (`income + expenses + incident + one-off = net`). The
+its charge, and the Incident, One-off and Net lines spell out the incident's
+description, the effect and the reconciliation formula (`income + expenses + incident + one-off = net`). The
 one-off delta is stored only as a residual, so its tooltip shows that formula
 rather than inventing per-source detail. Tooltips are presentation-only (no
 state or RNG) and never block the panel's tabs or buttons. A 
@@ -282,17 +307,35 @@ Run the game locally in watch mode:
 npm run dev     # soft engine sync (never blocks on a dirty ./core), then Vite on http://localhost:3000
 ```
 
+The dev server binds **loopback only** (`vite`, no `--host`): it has no
+authentication, serves the app unbundled (one response per source module —
+~364 requests / ~19.5 MB per load) and exposes the `/api/transcripts` POST
+endpoint, so it is not exposed to the network by default
+(MS-0MXI6XKFM006ETN5).
+
 `npm run dev` runs `engine:dev-sync` first: a **clean** `./core` is advanced to
 the engine `dev` tip (and the pin re-staged with the gitlink), while a **dirty**
 `./core` is skipped with a warning so your engine working tree is served as-is.
 Builds use the strict `engine:sync`; see
 [docs/dev/build-and-release.md](docs/dev/build-and-release.md#dev-start-engine-dev-sync--soft-sync-never-blocks).
 
+To look at the game from another machine, serve the **built** bundle instead —
+one ~3.5 MB file per load rather than a few hundred:
+
+```bash
+npm run build
+npm run preview -- --host          # http://<host>:4173/tce-main-street/
+```
+
+The dev server is also the slow path over a network (each source module is a
+separate round trip), so `npm run preview -- --host` is not just the safer
+option, it is the one that actually loads remotely.
+
 The dev server shares the host with sibling repos, agent worktrees and test
 suites, so it can be killed by host memory/swap pressure mid-session (the
 browser shows `[vite] server connection lost` and `ERR_CONNECTION_REFUSED` for
 every card asset). Run the read-only check before starting a long session
-(`scripts/hygiene_check.sh`), keep at most one `vite --host` server per host,
+(`scripts/hygiene_check.sh`), keep at most one Vite server (dev or preview) per host,
 and follow the host-pressure hygiene runbook in
 [docs/dev/testing.md](docs/dev/testing.md#host-pressure-hygiene-runbook-ms-0mvs0fnlh003vbmw)
 for pre-flight checks, worktree hygiene and the restart/reclamation steps.

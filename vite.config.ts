@@ -9,13 +9,15 @@
  * MS-0MV8M9IAF000KPNY): the exported `CLI_TEST_FILES` + `unit-cli` project
  * (MS-0MV5PNIPO00940KG), the `unit`/`unit-cli` `sequence.groupOrder` split
  * with `unit-cli` first, the `projectCoverageReporter` guard
- * (MS-0MVK37SK5009M0NG), and the engine-checkout preflight registered as the
- * root `test.globalSetup` (MS-0MVO26G5H0054SNV). A re-scaffold drops all of
+ * (MS-0MVK37SK5009M0NG), the engine-checkout preflight registered as the
+ * root `test.globalSetup` (MS-0MVO26G5H0054SNV), and the dev-server
+ * `server.warmup` entry list (MS-0MXI3LG6M0093VNB). A re-scaffold drops all of
  * these; the guards in
  * `tests/main-street/vitest-cli-project-isolation.test.ts`,
- * `tests/main-street/testing-docs-projects.test.ts` and
- * `tests/main-street/vite-config-engine-check-guard.test.ts` fail loudly if
- * they are lost.
+ * `tests/main-street/testing-docs-projects.test.ts`,
+ * `tests/main-street/vite-config-engine-check-guard.test.ts` and
+ * `tests/main-street/vite-config-warmup-guard.test.ts` fail loudly if they are
+ * lost.
  *
  * The engine toolchain (the config-driven game-discovery plugin and the core
  * path aliases) is imported from the sibling core checkout at `./core`.
@@ -187,6 +189,29 @@ export default defineConfig(({ command, mode }) => ({
   server: {
     port: 3000,
     open: false,
+    // Dev-server warmup (MS-0MXI3LG6M0093VNB) — LOCAL SURGICAL ADDITION.
+    //
+    // A cold load of the launcher is one HTTP response per source module: 364
+    // requests / 19.5 MB measured on a cold start, dominated by `phaser.js`
+    // (6.8 MB) and the scene/engine graph. That is ~1.4 s to boot on
+    // localhost, but a remote viewer (e.g. over Tailscale) serialises those
+    // round trips and shows a blank `#1a1a2e` page until the entry graph
+    // resolves — which reads as a broken dev server.
+    //
+    // `warmup.clientFiles` makes the dev server transform these entries (and
+    // the static imports they pull in) during startup, so the browser's first
+    // request for them is already warm instead of paying the transform stall
+    // on the critical path. It removes a *server-side* stall only: transferred
+    // bytes are unchanged, so it does not speed up a slow link — use
+    // `npm run build && npm run preview -- --host` for that.
+    //
+    // Entries: the launcher entry (`main.ts`, which pulls the game registry,
+    // `createCardGame` and `GameSelectorScene`) plus the one shipped game's
+    // scene, which the registry imports and is the first thing a player sees
+    // once they pick Main Street.
+    warmup: {
+      clientFiles: ['./main.ts', './src/scenes/MainStreetScene.ts'],
+    },
     watch: {
       // Exclude dev-output trees and .worklog/ worktree checkouts from the
       // file watcher. Recursive watches into .worklog/worktrees exhaust

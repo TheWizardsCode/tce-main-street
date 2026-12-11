@@ -27,6 +27,7 @@ import {
   getAffordableBusinessCards,
   getEmptySlots,
 } from '../../src/MainStreetMarket';
+import { computeBusinessAcquisitionPricing } from '../../src/MainStreetStaffBuffs';
 import {
   CHALLENGE_BONUS_POINTS,
   createBusinessDeck,
@@ -51,9 +52,19 @@ function playGreedyTurn(state: MainStreetState): { actions: PlayerAction[]; resu
   if (affordable.length > 0 && empty.length > 0) {
     const card = affordable[0];
     const slot = empty[0];
-    const action: PlayerAction = { type: 'buy-business', cardId: card.id, slotIndex: slot };
-    executeAction(state, action);
-    actions.push(action);
+    // Gate on the applicable same-turn composite price (premium at one action,
+    // listed + two actions at ≥ 2) — the AI now pays the player's price.
+    const pricing = computeBusinessAcquisitionPricing(
+      state,
+      card.cost,
+      slot,
+      state.actionsRemaining ?? 1,
+    );
+    if (state.resourceBank.coins >= pricing.price) {
+      const action: PlayerAction = { type: 'buy-business', cardId: card.id, slotIndex: slot };
+      executeAction(state, action);
+      actions.push(action);
+    }
   }
 
   actions.push({ type: 'end-turn' });
@@ -110,6 +121,12 @@ describe('Integration: Full Turn Cycle', () => {
     expect(affordable.length).toBeGreaterThan(0);
     const card = affordable[0];
     const coinsBefore = state.resourceBank.coins;
+    const pricing = computeBusinessAcquisitionPricing(
+      state,
+      card.cost,
+      0,
+      state.actionsRemaining ?? 1,
+    );
 
     executeAction(state, {
       type: 'buy-business',
@@ -120,7 +137,8 @@ describe('Integration: Full Turn Cycle', () => {
     // Verify purchase
     expect(state.streetGrid[0]).not.toBeNull();
     expect(state.streetGrid[0]!.id).toBe(card.id);
-    expect(state.resourceBank.coins).toBe(coinsBefore - card.cost);
+    // The AI pays the player's same-turn composite price (MS-0MXAX1TY40051RS8).
+    expect(state.resourceBank.coins).toBe(coinsBefore - pricing.price);
 
     // Process end of turn (events, income, night, end check)
     const result = endTurnHeadless(state);
@@ -346,9 +364,17 @@ describe('Integration: Seeded Determinism', () => {
     if (affordable.length > 0) {
       const card = affordable[0];
       const slot = getEmptySlots(state1)[0];
-      const action: PlayerAction = { type: 'buy-business', cardId: card.id, slotIndex: slot };
-      executeAction(state1, action);
-      actions.push(action);
+      const pricing = computeBusinessAcquisitionPricing(
+        state1,
+        card.cost,
+        slot,
+        state1.actionsRemaining ?? 1,
+      );
+      if (state1.resourceBank.coins >= pricing.price) {
+        const action: PlayerAction = { type: 'buy-business', cardId: card.id, slotIndex: slot };
+        executeAction(state1, action);
+        actions.push(action);
+      }
     }
     const result1 = endTurnHeadless(state1);
 
@@ -400,10 +426,12 @@ describe('Integration: Income & Synergy', () => {
 
 describe('Integration: Incident Deck', () => {
   it('resolves the front incident card from the deck across multiple turns', () => {
-    // Seed chosen so the front deck cards are non-choice incidents: a
-    // dual-choice incident defers its result (incident null until resolved),
-    // which the deck-composition shift can reorder onto the front.
-    const state = setupMainStreetGame({ seed: 'incident-flow-4' });
+    // Seed chosen so the first two runtime draws are the front deck cards and
+    // are non-choice incidents: a dual-choice incident defers its result
+    // (incident null until resolved), which the deck-composition shift can
+    // reorder onto the front. Re-pinned for the distinct crisis beats
+    // (MS-0MX9Z9XZY002ADWV), which shifted every seeded incident stream.
+    const state = setupMainStreetGame({ seed: 'incident-flow-3' });
     state.resourceBank.coins = 100;
     state.resourceBank.reputation = 10;
 

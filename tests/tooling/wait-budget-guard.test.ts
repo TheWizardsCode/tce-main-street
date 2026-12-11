@@ -592,3 +592,136 @@ describe('the documented-wait scan fails closed on a reintroduced literal', () =
     expect(documentedWaitViolations(extractWaitCalls(source), buyWait)).toEqual([]);
   });
 });
+
+/**
+ * Migration ratchet for browser-test wait budgets (MS-0MX3K45N7003MW7O).
+ *
+ * `test.whenToExtend` above pins the *derived* budgets the shared helper hands
+ * out. This ratchet pins the files that have not adopted it yet, because a
+ * per-file `waitForCondition` that polls wall-clock cannot be validated by that
+ * guard: nothing in its signature names the cap it races, so a hand-picked
+ * literal silently stops tracking production the moment the cap is retuned.
+ *
+ * The rule is a ratchet, not a ban: the set below may only ever shrink. A new
+ * browser test must import `./helpers/browserWait` (or the core helper) instead
+ * of declaring its own poll; a migrated file is removed from the list in the
+ * same change that migrates it.
+ *
+ * Rationale: the changed-scope gate selects browser tests through the static
+ * import graph, so *any* core-state change runs them. When they were
+ * load-sensitive, that made core changes un-gateable on a busy host — the
+ * defect this item fixed for the 13 files already migrated.
+ */
+describe('browser-test wait-budget migration ratchet', () => {
+  /** Files still declaring a local wall-clock `waitForCondition`. May shrink only. */
+  const NOT_YET_MIGRATED = new Set<string>([
+  'tests/main-street/BrowserBootDiscoversBundledPacks.browser.test.ts',
+  'tests/main-street/MainStreet-hud-week.browser.test.ts',
+  'tests/main-street/MainStreetCompetitiveHud.browser.test.ts',
+  'tests/main-street/MainStreetLoanHud.browser.test.ts',
+  'tests/main-street/MainStreetNewGame.browser.test.ts',
+  'tests/main-street/MainStreetOverlay.browser.test.ts',
+  'tests/main-street/MainStreetSvgSmoke.browser.test.ts',
+  'tests/main-street/ResidentialPackPurchase.browser.test.ts',
+  'tests/main-street/activity-log-rendering.browser.test.ts',
+  'tests/main-street/card-deselect.browser.test.ts',
+  'tests/main-street/cash-line-two-tone.browser.test.ts',
+  'tests/main-street/coin-grid.browser.test.ts',
+  'tests/main-street/community-favour-ui.browser.test.ts',
+  'tests/main-street/composite-click.browser.test.ts',
+  'tests/main-street/discard-from-hand.browser.test.ts',
+  'tests/main-street/drag.browser.test.ts',
+  'tests/main-street/event-card-select-then-act.browser.test.ts',
+  'tests/main-street/event-choice-dialog-slice.browser.test.ts',
+  'tests/main-street/event-choice-dialog.browser.test.ts',
+  'tests/main-street/event-played.browser.test.ts',
+  'tests/main-street/expanded-viewport.browser.test.ts',
+  'tests/main-street/game-over-stats-column.browser.test.ts',
+  'tests/main-street/game-over.browser.test.ts',
+  'tests/main-street/hand-panel.browser.test.ts',
+  'tests/main-street/hint-removal.browser.test.ts',
+  'tests/main-street/incident-reveal.browser.test.ts',
+  'tests/main-street/income-phase-animation.browser.test.ts',
+  'tests/main-street/main-street-animators-deferred.browser.test.ts',
+  'tests/main-street/main-street-renderer-deferred.browser.test.ts',
+  'tests/main-street/manage-card-dialog.browser.test.ts',
+  'tests/main-street/market-deal-in.browser.test.ts',
+  'tests/main-street/owner-card-border.browser.test.ts',
+  'tests/main-street/pedestrians-scene-behaviour.browser.test.ts',
+  'tests/main-street/sell-demolition.browser.test.ts',
+  'tests/main-street/staff-market-row.browser.test.ts',
+  'tests/main-street/stats-chart.browser.test.ts',
+  'tests/main-street/storyline-journal.browser.test.ts',
+  'tests/main-street/synergy-formation.browser.test.ts',
+  'tests/main-street/turn-summary-dialog.browser.test.ts',
+  'tests/main-street/turn-summary-pl-overlay.browser.test.ts',
+  'tests/main-street/tutorial-offer-ordering.browser.test.ts',
+  'tests/main-street/undo-redo-button-state.browser.test.ts',
+  'tests/main-street/undo-redo.browser.test.ts',
+  'tests/main-street/upgrade-drag-drop.browser.test.ts',
+  'tests/main-street/upgrade-hand-drag-drop.browser.test.ts',
+  'tests/main-street/upgrade-hand-flow.browser.test.ts',
+  'tests/main-street/upgrade-level-up.browser.test.ts',
+  'tests/main-street/upgrade-shader-effect.browser.test.ts',
+  'tests/main-street/week-banner.browser.test.ts',
+  ]);
+
+  /** True when the file imports one of the load-tolerant wait helpers. */
+  const importsLoadTolerantHelper = (source: string): boolean =>
+    source.includes('helpers/browserWait') ||
+    source.includes('@core-tests/helpers/waitForCondition');
+
+  /** True when the file declares its own `waitForCondition`, by any syntax. */
+  const declaresLocalWait = (source: string): boolean =>
+    /\b(?:async\s+)?function\s+waitForCondition\s*\(/.test(source) ||
+    /^\s*const\s+waitForCondition\s*[:=]/m.test(source);
+
+  const browserTestFiles = (): string[] => {
+    const files: string[] = [];
+    const walk = (dir: string): void => {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) {
+          if (entry.name === 'node_modules' || entry.name.startsWith('.')) continue;
+          walk(full);
+          continue;
+        }
+        if (entry.name.endsWith('.browser.test.ts')) {
+          files.push(path.relative(REPO_ROOT, full).split(path.sep).join('/'));
+        }
+      }
+    };
+    walk(path.join(REPO_ROOT, 'tests'));
+    return files.sort();
+  };
+
+  it('no new browser test declares its own wall-clock wait', () => {
+    const violations = browserTestFiles()
+      .filter((file) => !NOT_YET_MIGRATED.has(file))
+      .filter((file) => {
+        const source = fs.readFileSync(path.join(REPO_ROOT, file), 'utf-8');
+        return declaresLocalWait(source) && !importsLoadTolerantHelper(source);
+      });
+
+    expect(
+      violations,
+      'Import `./helpers/browserWait` (or `@core-tests/helpers/waitForCondition`) ' +
+        'instead of declaring a local waitForCondition: wall-clock poll budgets are ' +
+        'load-sensitive (MS-0MX3K45N7003MW7O).',
+    ).toEqual([]);
+  });
+
+  it('the ledger only shrinks — every listed file is still un-migrated', () => {
+    const stale = [...NOT_YET_MIGRATED].filter((file) => {
+      const full = path.join(REPO_ROOT, file);
+      if (!fs.existsSync(full)) return true;
+      const source = fs.readFileSync(full, 'utf-8');
+      return !declaresLocalWait(source) || importsLoadTolerantHelper(source);
+    });
+
+    expect(
+      stale,
+      'Remove these files from NOT_YET_MIGRATED — they no longer declare a local wait:',
+    ).toEqual([]);
+  });
+});

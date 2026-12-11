@@ -58,7 +58,9 @@ describe('Competitive acceptance — end-to-end drive', () => {
       expect(run.gameResult).not.toBe('playing');
       expect(run.endReason).not.toBe('max_days_cap');
       if (run.winnerId !== null) {
-        expect(run.gameResult).toBe('win');
+        // The engine reports the human's perspective: 'win' when seat 0 won,
+        // 'loss' when an AI seat reached the threshold first.
+        expect(run.gameResult).toBe(run.winnerId === 0 ? 'win' : 'loss');
         expect(run.state.competitiveWinnerId).toBe(run.winnerId);
         expect(run.seats[run.winnerId]).toBeDefined();
       } else {

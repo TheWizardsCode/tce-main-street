@@ -22,6 +22,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import {
+  BROWSER_RUNNER_INVOCATION,
   EXPECTED_GROUP_NAMES,
   EXPECTED_SUITE_COMMANDS,
   MEASURED_WORST_CASE_SECONDS,
@@ -68,7 +69,7 @@ describe('the repository config', () => {
     );
   });
 
-  it('keeps the three-command full suite and all fourteen named groups', () => {
+  it('keeps the four-command full suite and every pinned named group', () => {
     const config = readConfig();
 
     expect(structuralProblems(config)).toEqual([]);
@@ -86,6 +87,49 @@ describe('the repository config', () => {
 
     expect([...new Set(EXPECTED_GROUP_NAMES)]).toEqual([...EXPECTED_GROUP_NAMES]);
     expect([...declared].sort()).toEqual([...EXPECTED_GROUP_NAMES].sort());
+  });
+
+  it('runs exactly the bounded suiteCommands for the engine-hub group', () => {
+    // AC2: the hub group must not drift from the deliberately bounded full
+    // suite. A hub change runs this group, so widening it here (or narrowing
+    // suiteCommands) must fail rather than silently changing the gate budget.
+    const groups = readConfig().groups as Record<string, { commands: string[] }>;
+
+    expect(groups['main-street-engine-core']).toBeDefined();
+    expect(groups['main-street-engine-core'].commands).toEqual([
+      ...EXPECTED_SUITE_COMMANDS,
+    ]);
+  });
+});
+
+describe('the pinned browser stages', () => {
+  it('routes every pinned browser entry point through the retry runner', () => {
+    // The pin is what the guard compares against, so a partial routing edit
+    // has to fail here first: every browser entry point names the runner and
+    // no browser entry point reaches vitest directly (RISE-0MX60G67X003SDYN).
+    const browserCommands = EXPECTED_SUITE_COMMANDS.filter((command) =>
+      command.includes('--project browser'),
+    );
+
+    expect(browserCommands).toHaveLength(3);
+    for (const command of browserCommands) {
+      expect(command).toContain(BROWSER_RUNNER_INVOCATION);
+      expect(command).not.toMatch(/\bvitest run\b/);
+    }
+  });
+
+  it('sizes every pinned inner bound inside timeoutPerCommand', () => {
+    const config = readConfig();
+    const budgetSeconds = config.timeoutPerCommand as number;
+
+    for (const command of EXPECTED_SUITE_COMMANDS) {
+      if (!command.includes('--project browser')) continue;
+      const bound = Number(/--timeout-ms\s+(\d+)/.exec(command)?.[1] ?? '0');
+
+      expect(bound).toBeGreaterThan(0);
+      // Seconds, because `timeoutPerCommand` is declared in seconds.
+      expect(bound / 1000).toBeLessThan(budgetSeconds);
+    }
   });
 });
 
@@ -180,7 +224,7 @@ describe('structuralProblems', () => {
     });
 
     expect(problems).toHaveLength(1);
-    expect(problems[0]).toContain('three-command full suite');
+    expect(problems[0]).toContain('four-command full suite');
   });
 
   it('reports a partial suite even when the command count is unchanged', () => {
@@ -189,7 +233,7 @@ describe('structuralProblems', () => {
       suiteCommands: ['npm --silent test', 'npx vitest run --project unit', 'true'],
     });
 
-    expect(problems[0]).toContain('three-command full suite');
+    expect(problems[0]).toContain('four-command full suite');
     expect(problems[0]).toContain('MainStreetScene.browser.test.ts');
   });
 
@@ -227,5 +271,17 @@ describe('structuralProblems', () => {
 
     expect(problems).toHaveLength(1);
     expect(problems[0]).toContain('groups must stay an object');
+  });
+
+  it('reports a dropped fourth command', () => {
+    const config = baseConfig();
+    const problems = structuralProblems({
+      ...config,
+      suiteCommands: (config.suiteCommands as string[]).slice(0, 3),
+    });
+
+    expect(problems).toHaveLength(1);
+    expect(problems[0]).toContain('four-command full suite');
+    expect(problems[0]).toContain('MainStreetContextMenu.browser.test.ts');
   });
 });

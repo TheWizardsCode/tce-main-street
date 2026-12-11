@@ -125,9 +125,9 @@
     },
     "option": {
       "type": "object",
-      "required": ["label", "successorIds", "effectPolicy"],
+      "required": ["label", "successorIds", "effectPolicy", "cost", "extraEffect", "conditionalSuccessors"],
       "additionalProperties": false,
-      "description": "One labelled player option of an arbitrary multi-outcome choice node.",
+      "description": "One labelled player option of an arbitrary multi-outcome choice node, including its declarative cost, extra effect and ordered conditional successor rules (all exported from the CSV option cell).",
       "properties": {
         "label": { "type": "string", "minLength": 1, "description": "Player-visible option label; also the stable transcript/save token." },
         "successorIds": {
@@ -139,7 +139,43 @@
           "type": "string",
           "enum": ["apply", "skip"],
           "description": "Whether the source event's own effect applies when this option is chosen (CSV-authored options are always 'apply')."
+        },
+        "cost": {
+          "type": ["object", "null"],
+          "description": "Declared affordability cost, keyed by resource (keys sorted for determinism); null when the option declares none. A real payment made in addition to the card's effect.",
+          "additionalProperties": { "type": "number" }
+        },
+        "extraEffect": {
+          "type": ["object", "null"],
+          "description": "Declared resource gain applied on resolution, keyed by resource (keys sorted for determinism); null when the option declares none. Applied independently of effectPolicy.",
+          "additionalProperties": { "type": "number" }
+        },
+        "conditionalSuccessors": {
+          "type": "array",
+          "description": "Ordered declarative successor rules (first match wins, no RNG draw); empty when the option declares none. A null successorId ends the chain.",
+          "items": { "$ref": "#/definitions/conditionalSuccessor" }
         }
+      }
+    },
+    "conditionalSuccessor": {
+      "type": "object",
+      "required": ["when", "successorId"],
+      "additionalProperties": false,
+      "description": "One ordered declarative successor rule: when {@link when} matches the current resources, {@link successorId} is pushed (null ends the chain).",
+      "properties": {
+        "when": { "$ref": "#/definitions/condition" },
+        "successorId": { "type": ["string", "null"], "description": "Successor card id pushed when the rule matches; null ends the chain." }
+      }
+    },
+    "condition": {
+      "type": "object",
+      "required": ["field", "op", "value"],
+      "additionalProperties": false,
+      "description": "A single declarative threshold condition on one resource (pure data, never an executable callback).",
+      "properties": {
+        "field": { "type": "string", "minLength": 1, "description": "Declared resource the condition tests." },
+        "op": { "type": "string", "enum": [">=", "<=", ">", "<", "=="], "description": "Comparison applied between the current resource and value." },
+        "value": { "type": "number", "description": "Numeric threshold the current resource is compared against." }
       }
     }
   }

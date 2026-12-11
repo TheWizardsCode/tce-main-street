@@ -14,6 +14,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import Phaser from 'phaser';
 
+import { destroyGameNow } from './helpers/teardown';
 import { waitForScene } from '@core-tests/helpers/waitForScene';
 import {
   getBusinessTemplates,
@@ -37,11 +38,11 @@ async function bootGame(options: { width?: number; height?: number } = {}): Prom
 }
 
 function destroyGame(game: Phaser.Game | null): void {
-  if (game) {
-    game.destroy(true, false);
-  }
-  const container = document.getElementById('game-container');
-  if (container) container.remove();
+  // Synchronous loop-stop teardown (CG-0MUE2U21C0007BKL):
+  // `game.destroy()` only *schedules* teardown, so a lingering loop under CPU
+  // contention starves the next test's input processing and its synthetic
+  // pointer events never reach the handler (MS-0MX4QYMOS0010CNL).
+  destroyGameNow(game);
 }
 
 async function waitForCondition(
@@ -70,6 +71,10 @@ function makeCashLineBiz(): BusinessCard {
     id: `cashline-biz-${tpl.id}`,
     level: 1,
     baseIncome: 2,
+    // A placed card carries the engine-computed `currentIncome`; the overlay
+    // and effective-value calculator read that (not `baseIncome`) for the
+    // rendered cash line.
+    currentIncome: 2,
     ongoingCost: 0.75,
     incomeBonus: 0,
     synergyRangeBonus: 0,

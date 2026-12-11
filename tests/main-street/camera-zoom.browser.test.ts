@@ -26,6 +26,8 @@ import { canPurchaseBusiness, getEmptySlots } from '../../src/MainStreetMarket';
 import { PREMIUM_DIALOG_DISMISSED_KEY } from '../../src/MainStreetPrefs';
 import { streetViewportRect, visibleLocalRect } from '../../src/MainStreetMapView';
 import { ROAD_COLOUR } from '../../src/scenes/MainStreetConstants';
+import { pumpFrames } from './helpers/browserWait';
+import { dismissOutOfActionsDialogIfOpen } from './helpers/out-of-actions';
 
 const GAME_W = 1280;
 const GAME_H = 720;
@@ -258,7 +260,14 @@ describe('Main Street street-map camera (browser)', () => {
     game = await bootGame();
     const scene = getScene(game);
     await waitForMarketReady(scene);
-    await wait(150);
+    // This test pins the CONTROL wiring, not the zoom tween: with the tween on,
+    // the sampled scale sits mid-flight (observed 0.5007 against an exact 0.5
+    // assertion) and the result depends on frame pacing. Reduced motion applies
+    // the zoom instantly, so the exact assertions are deterministic
+    // (MS-0MX4MJSEJ005JWK2). The tween itself is covered separately below.
+    if (scene.settingsPanel) scene.settingsPanel._reducedMotion = true;
+    // Let the HUD controls render (and become hit-testable) deterministically.
+    await pumpFrames(scene.game, 6);
 
     // The controls exist in the fixed HUD layer.
     expect((scene.hudContainer as Phaser.GameObjects.Container).list.some(
@@ -266,8 +275,9 @@ describe('Main Street street-map camera (browser)', () => {
     )).toBe(true);
 
     const zoomOut = zoomControlCenter(scene, 'ms-zoom-out');
+    await pumpFrames(scene.game, 2);
     dispatchMouse('mousedown', zoomOut.x, zoomOut.y);
-    await wait(30);
+    await pumpFrames(scene.game, 2);
     dispatchMouse('mouseup', zoomOut.x, zoomOut.y);
 
     await waitForCondition(
@@ -278,8 +288,9 @@ describe('Main Street street-map camera (browser)', () => {
     expect(scene.getStreetCameraForTest().scale).toBeCloseTo(0.5, 3);
 
     const zoomIn = zoomControlCenter(scene, 'ms-zoom-in');
+    await pumpFrames(scene.game, 2);
     dispatchMouse('mousedown', zoomIn.x, zoomIn.y);
-    await wait(30);
+    await pumpFrames(scene.game, 2);
     dispatchMouse('mouseup', zoomIn.x, zoomIn.y);
 
     await waitForCondition(
@@ -527,6 +538,10 @@ describe('Main Street street-map camera (browser)', () => {
       () => scene.uiPhase === 'placing-from-hand' && scene.pendingHandIndex === 0,
       'hand card selected',
     );
+    // Buying to hand spent the last action, so the out-of-actions dialog is
+    // open and its backdrop would swallow the synthetic slot click
+    // (MS-0MX4MJSEJ005JWK2).
+    await dismissOutOfActionsDialogIfOpen(scene);
 
     // Zoom the map out: the slot's screen position now differs from its
     // layout position, so the click only lands if input follows the camera.
@@ -543,8 +558,9 @@ describe('Main Street street-map camera (browser)', () => {
     // The camera transform actually moved the slot on screen.
     expect(Math.abs(slotCenter.x - legacyCenter.x)).toBeGreaterThan(1);
 
+    await pumpFrames(scene.game, 6);
     dispatchMouse('mousedown', slotCenter.x, slotCenter.y);
-    await wait(30);
+    await pumpFrames(scene.game, 2);
     dispatchMouse('mouseup', slotCenter.x, slotCenter.y);
 
     await waitForCondition(

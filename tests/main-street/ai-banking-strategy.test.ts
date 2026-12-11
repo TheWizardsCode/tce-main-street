@@ -187,6 +187,83 @@ describe('AC2 · deliberate hoarding behaviour', () => {
     expect(action.type).toBe('buy-upgrade');
   });
 
+  // ── Placement-first guard (MS-0MX5VC4C10071IW9 AC1) ──────
+
+  describe('placement outranks banking', () => {
+    /**
+     * A state whose bank score beats the best immediate spend: one visible
+     * unaffordable high-income target and nothing else affordable. Adding a
+     * placeable business to this surface is what the guard must react to.
+     */
+    function hoardTriggerState(seed: string): MainStreetState {
+      const state = createTestState(seed);
+      resetDecisionSurface(state, 1000);
+      state.market.cards = [
+        makeBusiness({ id: 'mega-mall', name: 'Mega Mall', cost: 5000, baseIncome: 1000 }),
+      ];
+      state.streetGrid[0] = makeBusiness({ id: 'income-biz', name: 'Income Biz', cost: 6, baseIncome: 5 });
+      return state;
+    }
+
+    it('banks when nothing is placeable (unchanged behaviour)', () => {
+      const state = hoardTriggerState('bank-no-placement');
+      expect(scoreBankOption(state)).toBeGreaterThan(0);
+
+      const action = BankingGreedyStrategy.chooseAction(state, makeRng());
+
+      expect(action.type).toBe('end-turn');
+    });
+
+    it('places an affordable business from hand instead of banking', () => {
+      const state = hoardTriggerState('bank-vs-hand-placement');
+      state.hand = [makeBusiness({ id: 'diner', name: 'Diner', cost: 50, baseIncome: 120 })];
+      expect(scoreBankOption(state)).toBeGreaterThan(0);
+
+      const action = BankingGreedyStrategy.chooseAction(state, makeRng());
+
+      expect(action.type).toBe('play-business-from-hand');
+    });
+
+    it('buys an affordable business from the market instead of banking', () => {
+      const state = hoardTriggerState('bank-vs-market-placement');
+      state.market.cards.push(makeBusiness({ id: 'florist', name: 'Florist', cost: 50, baseIncome: 120 }));
+
+      const action = BankingGreedyStrategy.chooseAction(state, makeRng());
+
+      expect(action.type).toBe('buy-business');
+      expect((action as { cardId: string }).cardId).toBe('florist');
+    });
+
+    it('does not treat a non-positive community space as a placement worth spending on', () => {
+      const state = createTestState('bank-vs-community-space');
+      resetDecisionSurface(state, 1000);
+      state.market.cards = [
+        makeBusiness({ id: 'mega-mall-2', name: 'Mega Mall', cost: 5000, baseIncome: 1000 }),
+      ];
+      // The space is affordable but carries a running cost and no value, so
+      // the business-preference gate keeps it out of the placement tier.
+      state.market.cards.push({
+        family: 'community-space',
+        id: 'cs-library',
+        name: 'Library',
+        cost: 300,
+        baseIncome: 0,
+        ongoingCost: 200,
+        synergyTypes: [],
+        maxLevel: 1,
+        description: 'Test space.',
+        level: 0,
+        incomeBonus: 0,
+        synergyRangeBonus: 0,
+        reputationBonus: 0,
+      });
+
+      const action = BankingGreedyStrategy.chooseAction(state, makeRng());
+
+      expect(action.type).not.toBe('buy-business');
+    });
+  });
+
   it('bank score is positive when the only target is unaffordable, zero when affordable', () => {
     const unaffordable = createTestState('bank-score');
     resetDecisionSurface(unaffordable, 10);
@@ -298,9 +375,15 @@ describe('AC4 · hybrid banking heuristic', () => {
     const build = (): MainStreetState => {
       const state = createTestState('pipeline-strategy');
       resetDecisionSurface(state, 15);
+      // The visible spend is an affordable, low-value *upgrade* (no owned
+      // target on the street would make it illegal, so one is placed below).
+      // It must not be a business: placement-first (MS-0MX5VC4C10071IW9 AC1)
+      // forbids banking while a business can be placed, which would make the
+      // difficulty comparison untestable.
       state.market.cards = [
-        makeBusiness({ id: 'cheap', name: 'Small Shop', cost: 5, baseIncome: 0 }),
+        makeUpgrade({ id: 'cheap-sign', name: 'Cheap Sign', cost: 3, targetBusiness: 'Bakery', incomeBonus: 1 }),
       ];
+      state.streetGrid[0] = makeBusiness({ id: 'bakery', name: 'Bakery', cost: 6, maxLevel: 2 });
       state.decks.business = [
         makeBusiness({ id: 'pipeline-target', name: 'Pipeline Plaza', cost: 20, baseIncome: 1000 }),
       ];

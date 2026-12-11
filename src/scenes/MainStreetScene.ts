@@ -26,6 +26,8 @@ import { MainStreetPedestrians } from './MainStreetPedestrians';
 import { MainStreetLifecycleManager } from './MainStreetLifecycleManager';
 import { MainStreetTutorialHints } from './MainStreetTutorialHints';
 import type { ContainerClip } from '@ui/ContainerClip';
+import { ContextMenuSceneController } from '@ui';
+import type { ContextMenuTarget } from '../MainStreetContextMenu';
 import {
   type SceneLayout,
   STREET_ROWS,
@@ -107,6 +109,23 @@ export class MainStreetScene extends CardGameScene {
     return !(this.msTurnController?.hasPendingTargeting?.() ?? false);
   }
   public tooltipManager?: TooltipManager;
+  /**
+   * Right-click context menu owner (MS-0MX5AGGUI0080HVB + MS-0MX5AGHG7002E19K):
+   * canvas-scoped native-menu suppression, the DOM overlay view, dismissal
+   * bookkeeping and the event-time request retention. Created next to the
+   * tooltip manager, `dismiss()`ed from every `refreshAll` and destroyed on
+   * scene shutdown.
+   */
+  public contextMenuController?: ContextMenuSceneController<ContextMenuTarget>;
+  /**
+   * The event-time target the open menu was built from
+   * (MS-0MX5AGI2W004EJ4H): `showCardContextMenuAt` mirrors it here so the
+   * controller's action handler can hand the same target to
+   * `dispatchContextMenuAction` without reading the controller's private
+   * request. Overwritten on every open; a stale value is unreachable because
+   * the engine only offers actions from a menu it just painted.
+   */
+  public lastContextMenuTarget?: ContextMenuTarget;
   public msRenderer!: MainStreetRenderer;
   public msAnimator!: MainStreetAnimator;
   public msTurnController!: MainStreetTurnController;
@@ -278,15 +297,23 @@ export class MainStreetScene extends CardGameScene {
   public handPanelGraphics?: Phaser.GameObjects.Graphics;
 
   /**
-   * The management-company Staff Pile container (MS-0MWBWKZ1G006IBH2):
-   * stacked card faces, count badge, portrait row and hover hit area. A
+   * The management-company Staff Pile container (MS-0MWBWKZ1G006IBH2): a
+   * compact fan of card faces, count badge and hover hit area, in the
+   * bottom-right column above the End Turn row (MS-0MWE6AULW004EATJ). A
    * root-level container at `STAFF_PILE_DEPTH` (below the hand layer),
    * rebuilt by `refreshPlayerHand` and destroyed with the scene.
    */
   public staffPileContainer?: Phaser.GameObjects.Container;
 
-  /** The pile's hover hit area (clamped to the free band left of the hand). */
+  /** The pile's hover hit area (clamped to the free band right of the hand). */
   public staffPileHitArea?: Phaser.GameObjects.Rectangle;
+
+  /**
+   * Per-member face hit areas on the Staff Pile fan (MS-0MX5AGKLE0087H5E), in
+   * draw order (newest hire last/top). Rebuilt with the pile; undefined when
+   * the pile is absent, in replay mode or when the band was clamped away.
+   */
+  public staffPileMemberHitAreas?: Phaser.GameObjects.Rectangle[];
 
   public actionContainer!: Phaser.GameObjects.Container;
 
@@ -355,6 +382,12 @@ export class MainStreetScene extends CardGameScene {
 
   // Challenge Tracker panel
   public challengeContainer!: Phaser.GameObjects.Container;
+
+  /**
+   * Civic Ledger panel (`MS-0MWZ7C5KG003EKSD`): one row per live storyline
+   * thread. Hidden entirely when no thread is live.
+   */
+  public civicLedgerContainer!: Phaser.GameObjects.Container;
 
 
   // Overlay objects
@@ -715,6 +748,11 @@ export class MainStreetScene extends CardGameScene {
   // ── Challenge Tracker ───────────────────────────────────
   public refreshChallengeTracker(...args: any[]): any {
     return (this.msRenderer as any).refreshChallengeTracker.apply(this.msRenderer, args);
+  }
+
+  // ── Civic Ledger (MS-0MWZ7C5KG003EKSD) ──────────────────
+  public refreshCivicLedger(...args: any[]): any {
+    return (this.msRenderer as any).refreshCivicLedger.apply(this.msRenderer, args);
   }
 
   // ── Street Grid ─────────────────────────────────────────
@@ -1106,6 +1144,49 @@ export class MainStreetScene extends CardGameScene {
     (this.msTurnController as any).onMoveStaffDestinationClick(slotIndex);
   }
 
+  // ── Staff Pile context-menu seams (MS-0MX5AGKLE0087H5E) ──────
+  /**
+   * Arms a staff relocation through the same turn-controller seam the roster's
+   * **Move** button uses (`onMoveStaffClick`).
+   */
+  public onMoveStaffClick(staffId: string): void {
+    (this.msTurnController as any).onMoveStaffClick(staffId);
+  }
+
+  /** Commits the armed relocation to `slotIndex` (same seam as the click). */
+  public onMoveStaffDestinationClick(slotIndex: number): void {
+    (this.msTurnController as any).onMoveStaffDestinationClick(slotIndex);
+  }
+
+  /**
+   * Opens the shared quoted lay-off confirm step for one staff member (the
+   * Staff Pile context menu's `Lay off`). Delegates to the overlay manager's
+   * `showStaffLayOffConfirm`, so the confirm and command match the roster.
+   */
+  public showStaffLayOffConfirm(staffId: string): void {
+    if (
+      this.msOverlayManager
+      && typeof (this.msOverlayManager as any).showStaffLayOffConfirm === 'function'
+    ) {
+      (this.msOverlayManager as any).showStaffLayOffConfirm(staffId);
+    }
+  }
+
+  /**
+   * Opens the Company Roster through the **same** `renderer.onOpenCompanyRoster`
+   * hand-off the pile's primary click uses, so the menu entry and a left click
+   * take the identical path.
+   */
+  public openCompanyRoster(): void {
+    const handoff = (this.msRenderer as { onOpenCompanyRoster?: () => void } | undefined)
+      ?.onOpenCompanyRoster;
+    if (handoff) {
+      handoff();
+      return;
+    }
+    this.showCompanyRoster();
+  }
+
   /** Cancels a pending staff relocation, returning to the market phase. */
   public cancelStaffMove(): boolean {
     return (this.msTurnController as any).cancelStaffMove();
@@ -1145,6 +1226,10 @@ export class MainStreetScene extends CardGameScene {
   public onHandUpgradeCardClick(...args: any[]): any {
     return (this.msTurnController as any).onHandUpgradeCardClick.apply(this.msTurnController, args);
   }
+  /** Applies a held upgrade to a street business (hand context-menu seam). */
+  public applyHandUpgradeToSlot(...args: any[]): any {
+    return (this.msTurnController as any).applyHandUpgradeToSlot.apply(this.msTurnController, args);
+  }
   public onBusinessCardClick(...args: any[]): any {
     return (this.msTurnController as any).onBusinessCardClick.apply(this.msTurnController, args);
   }
@@ -1163,6 +1248,25 @@ export class MainStreetScene extends CardGameScene {
 
   public onSellCard(...args: any[]): any {
     return (this.msTurnController as any).onSellCard.apply(this.msTurnController, args);
+  }
+
+  /**
+   * Shared street-sale seam (MS-0MX5AGJ9L000K3TO): the Manage Card dialog's
+   * `[ Sell ]` button and the `street-sell` context-menu action both call this,
+   * so the state transition, undo step, transcript entry, animation and
+   * rejection feedback can never drift between the two entry points.
+   */
+  public sellStreetSlot(...args: any[]): any {
+    return (this.msTurnController as any).sellStreetSlot.apply(this.msTurnController, args);
+  }
+
+  /**
+   * Shared street-close seam (MS-0MX5AGJ9L000K3TO): the Manage Card dialog's
+   * `[ Close ]` button and the `street-close` context-menu action both call
+   * this.
+   */
+  public closeStreetSlot(...args: any[]): any {
+    return (this.msTurnController as any).closeStreetSlot.apply(this.msTurnController, args);
   }
 
   // ── Activity Log ─────────────────────────────────────────

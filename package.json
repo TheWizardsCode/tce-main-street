@@ -1,11 +1,11 @@
 {
   "name": "tce-main-street",
-  "version": "0.1.26",
+  "version": "0.2.0",
   "private": true,
   "description": "Single-game Tableau Card Engine launcher for \"main-street\". Composes the engine checkout at ./core and builds web + Electron renderer bundles.",
   "type": "module",
   "scripts": {
-    "dev": "npm run engine:dev-sync && vite --host",
+    "dev": "npm run engine:dev-sync && vite",
     "build": "npm run engine:sync && tsc --noEmit && vite build",
     "build:electron": "npm run engine:sync && tsc --noEmit && vite build --mode electron",
     "build:release": "npm run engine:verify && tsc --noEmit && vite build",
@@ -46,6 +46,7 @@
     "package:linux": "npm run build:electron && npm run build:electron-main && electron-builder --linux --publish never",
     "package:mac": "npm run build:electron && npm run build:electron-main && electron-builder --mac --publish never",
     "balance:drift-report": "vite-node src/scripts/balance/drift-report.ts",
+    "balance:thread-metrics": "vite-node src/scripts/balance/thread-metrics-report.ts",
     "balance:synergy-diversity-report": "vite-node src/scripts/balance/synergy-diversity-report.ts",
     "test:unit": "tsx scripts/run-tests.ts --timeout-ms 720000 --project unit --project unit-cli",
     "scaffold": "tsx ./core/scripts/game-repo-scaffold.ts --game main-street --game-repo-root . --core-root ./core --only main.ts --force"

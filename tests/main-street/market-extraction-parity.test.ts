@@ -32,6 +32,7 @@ import {
   type RefreshResult,
 } from '../../src/MainStreetMarket';
 import { executeWeekStart, endTurnHeadless, executeAction } from '../../src/MainStreetEngine';
+import { computeBusinessAcquisitionPricing } from '../../src/MainStreetStaffBuffs';
 import {
   GRID_SIZE,
   MARKET_TOTAL_SLOTS,
@@ -900,7 +901,17 @@ describe('MarketOfferEngine — multi-turn market flow parity', () => {
     if (affordable.length > 0 && empty.length > 0) {
       const card = affordable[0];
       const slot = empty[0];
-      executeAction(state, { type: 'buy-business', cardId: card.id, slotIndex: slot });
+      // Gate on the applicable same-turn composite price (premium at one
+      // action, listed + two actions at ≥ 2) — MS-0MXAX1TY40051RS8.
+      const pricing = computeBusinessAcquisitionPricing(
+        state,
+        card.cost,
+        slot,
+        state.actionsRemaining ?? 1,
+      );
+      if (state.resourceBank.coins >= pricing.price) {
+        executeAction(state, { type: 'buy-business', cardId: card.id, slotIndex: slot });
+      }
     }
     endTurnHeadless(state);
   }

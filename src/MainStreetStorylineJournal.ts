@@ -9,6 +9,9 @@
  * - {@link parseStoryUpdate} / {@link buildJournal} / {@link journalIsEmpty} —
  *   journal rows derived from the activity log's "story update" lines, most
  *   recent first.
+ * - Thread narration (stage changes, resolution/burnout lines and the run-end
+ *   epilogue) is derived here and re-exported from
+ *   `MainStreetStorylineNarration` (`MS-0MWZ7C5KG003EKSD`).
  *
  * Storyline presentation is options-only: a choice card pauses resolution and
  * presents its compiled option list (the CSV `options` encoding or a
@@ -63,3 +66,21 @@ export function journalTitle(state: MainStreetState): string {
 export function storylineSummary(event: EventCard): string {
   return getMainStreetStorylineSystem().ui.storylineSummary(event);
 }
+
+// ── Thread narration: stage changes and the run-end epilogue ──
+// (MS-0MWZ7C5KG003EKSD)
+//
+// The helpers live in `MainStreetStorylineNarration` (a leaf module the week
+// tick can import without the story-line adapter) and are re-exported here so
+// the journal module stays the documented home for journal-row derivation.
+
+export {
+  appendStorylineEpilogue,
+  logStorylineStageChanges,
+  storylineArcTitle,
+  storylineBurnoutLine,
+  storylineEpilogueLine,
+  storylineEpilogueLines,
+  storylineResolvedLine,
+  storylineStageChangeLine,
+} from './MainStreetStorylineNarration';

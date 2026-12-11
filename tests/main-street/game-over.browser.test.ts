@@ -218,7 +218,7 @@ describe('MainStreet game-over feedback', () => {
     });
     expect(findOverlayText(scene, 'Game State').length).toBeGreaterThan(0);
     expect(findOverlayText(scene, 'Score threshold reached').length).toBeGreaterThan(0);
-    expect(findOverlayText(scene, 'You:').length).toBeGreaterThan(0);
+    expect(findOverlayText(scene, 'Player:').length).toBeGreaterThan(0);
   }, 30_000);
 
   it('renders every competitive seat with its failure/elimination badge', async () => {

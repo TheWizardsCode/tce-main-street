@@ -230,7 +230,10 @@ describe('MainStreetEngine', () => {
     it('should execute buy-upgrade action', () => {
       const state = createTestState();
       state.phase = 'MarketPhase';
-      state.resourceBank.coins = 1000;
+      // Fund above the most expensive upgrade (1400): the deck shuffle is
+      // seeded, and a deliberate content change can surface a pricier eligible
+      // upgrade, so the test must not depend on the draw's cost.
+      state.resourceBank.coins = 5000;
 
       // Place a target business. The single 3-card row may not contain an
       // upgrade at all (CG-0MSTOATDT009BRX2), so pick the first upgrade from

@@ -30,7 +30,7 @@ import {
   startCompetitiveDay,
 } from '../../src/scenes/MainStreetTurnControllerCompetitive';
 import { CompetitiveGreedyStrategy } from '../../src/MainStreetAiStrategy';
-import { executeAction, type PlayerAction } from '../../src/MainStreetEngine';
+import { executeAction, resolveCompetitiveLoanOffer, type PlayerAction } from '../../src/MainStreetEngine';
 import { runMonteCarlo } from '../../src/MainStreetMonteCarlo';
 
 const OPPONENTS: CompetitiveOpponentConfig[] = [
@@ -146,6 +146,11 @@ describe('Competitive save/load — mid-day round-trip', () => {
       if (restored.phase === 'MarketPhase') endHumanMarketPhase(restored);
       driveAiSeatsUntilClosing(restored);
       if (restored.gameResult !== 'playing') break;
+      // A bailout offer pauses the shared closing. The AI now pays the player's
+      // same-turn composite price, so an early acquisition can leave a seat
+      // short and raise an offer (MS-0MXAX1TY40051RS8). Settle it with the
+      // deterministic default policy so the save/load drive completes.
+      if (restored.pendingLoanOffer) resolveCompetitiveLoanOffer(restored);
       if (restored.phase === 'InvestmentResolution') runCompetitiveClosing(restored);
       days += 1;
     }

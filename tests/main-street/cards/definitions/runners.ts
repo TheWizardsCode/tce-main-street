@@ -32,6 +32,7 @@ import {
   placeStaffOnBusiness,
   resolveEvent,
 } from '../../../../src/MainStreetEngine';
+import { staffCardScope } from '../../../../src/MainStreetStaffSkills';
 import {
   playEventFromHand,
   purchaseBusiness,
@@ -355,6 +356,20 @@ export function verifyStaffCard(context: CardTestContext): void {
   const coinsBefore = state.resourceBank.coins;
   const handBefore = state.maxHandSize;
   const asserted = new Set<string>();
+
+  // Q2-A (MS-0MWE64C6B002V3SO): a business-staff hire requires a legal
+  // destination, so install a matching business (with a free employment slot)
+  // before hiring. The per-business effect checks below then move the member
+  // onto the chosen employer exactly as before.
+  if (staffCardScope(card) === 'business') {
+    const destination =
+      getAllPlacedTemplates().find(candidate => staffMatchesBusiness(staff, candidate)) ??
+      getAllPlacedTemplates()[0];
+    check(destination, `${card.name}: no business template available as a hire destination.`);
+    state.streetGrid[0] = { ...destination, employedStaff: [] } as
+      | BusinessCard
+      | CommunitySpaceCard;
+  }
 
   hireStaffCard(state, card.id);
 

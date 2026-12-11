@@ -25,16 +25,21 @@ Key terms:
 | **Successor / chain card** | The card pushed onto the incident deck when an option is chosen. |
 | **Cycle** | A chain that returns to an earlier card. Cycles are a **first-class shape** (see §6). |
 | **Pending choice** | `state.pendingEventChoice` — the drawn choice card awaiting a decision; the end-of-turn sequence is deferred until it resolves. |
+| **Thread** | `state.storylineThreads` — the live record of an arc that has opened (`{ id, stage, openedWeek, fuseLength, weeksElapsed, status, outcome? }`). One per arc per run; terminal once resolved or burned out. |
+| **Fuse** | The number of weeks a thread stays live before its beat fires. `STORYLINE_FUSE_LENGTH` (3) by default; the stage is `warning` until the final fuse week and `crisis` from then on. |
+| **Beat** | The arc's escalated card, supplied as the turn's incident when the fuse expires. Due beats pre-empt the avert rolls and the draw without touching `state.incidentDeck`. |
+| **Intervention** | A priced, state-aware MarketPhase action (`intervene-thread`) that buys a live thread's beat option early. One action plus the option's declarative `cost`. |
+| **Perk / scar** | Run-scoped payoff records (`state.runPayoffs`): a clean resolution grants one **perk**, a fuse expiry applies one **debuff** (scar). Declarative shapes (`income-multiplier`, `reputation-per-week`, `free-intervention`) only — never a new loss path or score term. |
 
 The shipped game defines five storylines:
 
 | Storyline id | Title | Choice cards |
 |--------------|-------|--------------|
 | `storyline-tax` | Tax Troubles | `evt-tax`, `evt-tax-error`, `evt-tax-inquiry` |
-| `storyline-health` | Public Health Crisis | `evt-flu-outbreak` (→ `evt-pandemic`) |
-| `storyline-economy` | Economic Downturn | `evt-recession` (→ `evt-depression` or `evt-general-strike`) |
-| `storyline-labor` | Labour Unrest | `evt-strike-service` (→ `evt-general-strike`) |
-| `storyline-restaurant` | Restaurant Renaissance | `evt-popular-menu` (→ `evt-farm-table`) |
+| `storyline-health` | Public Health Crisis | `evt-flu-outbreak`, `evt-pandemic`, `evt-hospital-overflow` |
+| `storyline-economy` | Economic Downturn | `evt-recession`, `evt-depression`, `evt-credit-crunch` |
+| `storyline-labor` | Labour Unrest | `evt-strike-service`, `evt-general-strike`, `evt-citywalkout` |
+| `storyline-restaurant` | Restaurant Renaissance | `evt-popular-menu`, `evt-farm-table`, `evt-food-scandal` |
 
 ### Player agency
 
@@ -129,6 +134,25 @@ Q4=B): the incident's own effect applies whichever option the player picks.
 `skip` remains available only through the programmatic
 `registerStorylineOptions` seam. Choice-ness is **derived** from a non-empty
 option list, so an `options`-authored row always intercepts resolution.
+
+#### Declarative cost, extra effect and conditional branches
+
+An option may also declare, in its own `options` segment, a price, a bonus and
+an ordered list of state-conditional targets. These are plain data (no
+callbacks) and are carried into the manifest, the Mermaid/SVG diagrams and the
+per-storyline detail tables:
+
+| Attribute | Compiles to | Manifest field |
+|-----------|-------------|----------------|
+| `#cost=coins:120` | a required payment, checked for affordability and paid at resolution | `cost` (`{ coins: 120 }` or `null`) |
+| `#extra=reputation:+5` | a resource gain applied after the cost, independently of `effectPolicy` | `extraEffect` (`{ reputation: 5 }` or `null`) |
+| `#when=reputation>=120>` (repeatable) | an ordered successor rule; the first matching rule wins and consumes no draw | `conditionalSuccessors` (`[{ when, successorId }]`, empty when none) |
+
+The generated manifest carries all three on every option (`null` / `[]` when
+the option declares none); `renderMermaid` annotates each edge with its
+`pay …` / `gain …` / `when … → …` summary, and the same annotation appears in
+the detail table's **Choice routing** cell. A `#when` rule with an empty
+successor (`…>`) ends the chain. See [the `options` CSV column](#the-options-csv-column-arbitrary-multi-outcome-encoding) above for the full encoding.
 
 ```ts
 // `options` cell: "Negotiate|evt-nat-a,evt-nat-b;Walk away|;Escalate|evt-nat-c"
@@ -263,6 +287,205 @@ removed in `MS-0MV8KQL820077BOS`).
 option's label is the only recorded resolution token. The shape is identical
 for player and AI.
 
+### 3.1 Arc supply and pool selection (`MS-0MWZ7C3I7005JYQO`)
+
+A run does not tell every shipped arc; it selects a small, seeded **pool** of
+town arcs at setup and composes the incident deck from that pool.
+
+- **Derived opening card.** An arc's opening card is the card the arc is drawn
+  from; escalated beats arrive later through the runtime successor push. It is
+  derived from content, never declared per arc: the candidates are the arc's
+  non-terminal cards that no other card of the arc names as a successor; a
+  cyclic arc (`storyline-tax`) has no root, so its first non-terminal card in
+  content order opens it; an arc with no non-terminal card cannot be selected.
+- **Pool size.** `STORYLINE_POOL_SIZE` (3) arcs are selected by default (the
+  parent epic's 2–3 band, capped by the number of selectable arcs). Fewer than
+  three selectable arcs selects all of them.
+- **A dedicated stream, never the main one.** Pool selection derives its own
+  seeded stream,
+  `poolSeed = (numericSeed ^ STORYLINE_POOL_MIXER) >>> 0`, and draws only from
+  it, so selection cannot perturb the main gameplay `state.rng()` sequence
+  (seed parity is preserved; only the deck composition deliberately changes).
+  The mixer `0x85ebca6b` differs from the start-week mixer, so the streams are
+  independent.
+- **Deck composition.** Every non-storyline incident is kept; for each selected
+  arc exactly one copy of its opening card is kept; an unselected arc
+  contributes nothing and escalated beats never enter the initial deck.
+  Selection therefore decides **which** arcs a run can tell, never **when** one
+  opens — the opening week stays draw-determined by the shuffled deck.
+- **Degenerate content.** A malformed or absent `options` encoding is treated as
+  terminal (rather than thrown) during selection, so setup can never crash;
+  content errors remain the validator's to report.
+
+### 3.2 Storyline threads: fuse and beat precedence (`MS-0MWZ7C4HQ001STL4`)
+
+An arc that has opened is a **thread** (`state.storylineThreads`, one record
+per arc, persisted as plain data):
+
+```ts
+{ id, stage, openedWeek, fuseLength, weeksElapsed, status, outcome? }
+// status: 'open' | 'beat_due' | 'resolved' | 'burned_out'
+```
+
+- **Opening is draw-determined.** The thread is created when one of its arc's
+  cards is drawn (`resolveIncident`), recording that week as `openedWeek`.
+  Nothing schedules an opening, and opening consumes no RNG. A settled thread
+  is terminal for the run, so an arc never reopens.
+- **The fuse is arithmetic.** `advanceWeek` ticks every running thread one week
+  (`advanceStorylineThread`); the stage is `warning` until the final fuse week
+  and `crisis` from then on. The default fuse is
+  `STORYLINE_FUSE_LENGTH = 3` weeks. The tick consumes **no** RNG, so seeded
+  replay and Monte Carlo comparability are unaffected by scheduling.
+- **A due beat takes the incident slot.** The tick that reaches the fuse marks
+  the thread `beat_due`; on the next turn's incident phase `resolveIncident`
+  checks for a due beat **before** the avert rolls and the draw. The beat's
+  escalated card (the first escalated card at the warning stage, the last in
+  content order at the crisis stage) supplies that week's incident and
+  `state.incidentDeck` is never read or mutated — so the beat is immune to
+  Risk Manager / Health & Safety averts and is still the turn's only incident.
+  Scheduling consumes no RNG.
+- **Beats reuse the choice seam.** A beat card with options creates the same
+  `pendingEventChoice` shape as a drawn choice card, so the pause, frozen
+  presented list, transcript entry, journal row and AI policy are inherited
+  unchanged. A beat card without options applies its effect immediately.
+- **Burnout.** The fuse expiring closes the thread as `burned_out`; the chosen
+  beat option refines its `outcome` label. Defusing a thread before the fuse
+  expires (`resolved`) is a priced intervention (see §3.3).
+- **Legacy saves.** The field is additive: a payload without
+  `storylineThreads` loads with no live threads and the shipped behaviour.
+
+### 3.3 Priced, state-aware interventions (`MS-0MWZ7C6RJ0013M43`)
+
+A live thread (`open` or `beat_due`) can be steered during the **MarketPhase**
+with the `intervene-thread` player action. One action plus the chosen option's
+declared `cost` buys the thread's current beat option early, so the choice is
+the player's rather than a die roll.
+
+- **The presented list is the thread's beat card.** `getThreadInterventionOptions`
+  compiles the escalated card the fuse is counting down to
+  (`storylineBeatCardFor`) with `state` supplied, so `condition` callbacks and
+the declarative `cost` affordability gate apply exactly as for a drawn choice
+  card. An option the player cannot afford is **absent** from the list
+  (`'omit'` policy), never presented disabled.
+- **The action spends one action and the cost, atomically.** `executeAction`
+  consumes the action and `applyThreadIntervention` re-checks the cost against
+  the *current* resources: an option that became unaffordable after the list was
+  presented is **refused** (thrown) with no partial state, and the action budget
+  is restored. The option is resolved through the core seam, so
+  `effectPolicy`, the declared `cost` and `extraEffect` settle exactly as on a
+  drawn choice — `extraEffect` applies independently of `effectPolicy` and is
+  reflected in the shared ledger.
+- **The branch is arithmetic, not a draw.** The option's ordered
+  `conditionalSuccessors` rules are evaluated first-match against live `coins` /
+  `reputation`, then the single `successorId` fallback; no RNG is consumed. A
+  `null` successor **defuses** the thread (`resolved`, outcome label recorded); a
+  card successor **advances** it one fuse step. `successorIds` candidate draws
+  are deliberately not used, so an intervention can never introduce run
+  randomness.
+- **Callback allowlist.** Interventions are declarative-first:
+  `STORYLINE_INTERVENTION_CALLBACK_ALLOWLIST` is empty for shipped content, and
+  the validation test over every shipped arc fails on an unlisted
+  `condition` / `successorResolver` callback (callbacks are invisible to the
+  validator, graph export and visual editor).
+- **Undo/redo.** `interveneThreadCommand` snapshots the action budget,
+  `resourceBank`, `storylineThreads`, `incidentDeck` and activity log, so undo
+  restores them exactly and redo re-applies the intervention.
+
+### 3.4 Civic Ledger HUD and narration (`MS-0MWZ7C5KG003EKSD`)
+
+The Ledger makes the live threads readable while they are still steerable.
+
+- **The panel.** `refreshCivicLedger` (`MainStreetRendererHud.ts`) draws one
+  compact row per **live** thread (`open` or `beat_due`) with the arc title, the
+  stage label (`Warning` / `Crisis`) and the weeks left on the fuse. With no
+  live thread the panel is not rendered at all, so an idle run is pixel-identical
+  to the pre-ledger HUD. The row model, the geometry and the tooltip copy are
+  pure (`MainStreetCivicLedger.ts`): remaining weeks come from
+  `storylineWeeksRemaining` and the stage from `storylineThreadStage`, so the HUD
+  can never disagree with the state that drives the beat.
+- **Where it sits.** HUD real estate is contested (the always-on storyline
+  indicator was removed for exactly this pressure, `MS-0MUYAF2AD0066XO9`), so the
+  panel borrows the free space at the **bottom of the incident-queue column**,
+  below the dynamic-height `Upcoming` panel and above the Staff Pile. It is
+  bottom-anchored to that zone, so it grows *upward* and no row count can push it
+  into the Staff Pile or the action row. `upcomingIncidentPanelHeight` is shared
+  with the queue renderer, so the two stacked panels cannot drift.
+- **Single-player only (decision).** Competitive play keeps the panel hidden: the
+  right column already carries the per-seat scoreboard and the shared HUD strip,
+  and threads are shared run state, so a seat-scoped ledger row would need a new
+  per-seat model the epic deliberately avoided. Competitive players still read
+  every stage change and beat in the shared Activity Log.
+- **Narration.** Thread narration lives in `MainStreetStorylineNarration.ts` and
+  always reuses the story-update prefix, so no new log channel is introduced and
+  `buildJournal` surfaces the lines as ordinary journal rows:
+  - every **stage change** writes exactly one line (`Crisis — 1 week left on the
+    fuse.`), from the week tick and from an intervention that advances the fuse;
+  - a clean resolution writes a settled-arc line, and a fuse expiry writes a
+    burned-out line naming the beat that landed;
+  - the **run-end epilogue** writes one line per thread the run ended with still
+    open (`the run ended with this arc at the Crisis stage (1 week left on the
+    fuse)`), so an unfinished arc reads as a story ending. It is idempotent, so a
+    re-presented game over never duplicates a row.
+
+### 3.5 Run payoff: perks and burnout scars (`MS-0MWZ7C7WH00578YD`)
+
+An arc's ending leaves a durable, run-scoped mark, so the story changes how the
+next weeks play rather than only what the player reads. Both payoffs are
+**declarative data** interpreted by pure helpers
+([`src/MainStreetStorylineThreads.ts`](../../src/MainStreetStorylineThreads.ts)),
+never a per-arc engine branch.
+
+- **Perk on clean resolution** — defusing the thread before the fuse expires
+  grants exactly one perk. **Scar on burnout** — the fuse expiring applies
+  exactly one lasting debuff. Records are keyed `${arcId}:${kind}`, so
+  resolving an arc twice can never stack the same payoff, and a payoff is
+  effective from the **turn after** it is granted (never retroactively).
+- **Three declarative shapes** cover all shipped content:
+  `income-multiplier` (`row: null` = the whole street, otherwise one street row;
+  `1.1` for a perk, `0.9` for a scar), `reputation-per-week` (a flat signed
+  reputation change each week tick) and `free-intervention` (a number of
+  interventions that spend no action). A new arc gets a payoff by adding an
+  entry to `STORYLINE_PAYOFF_PROFILES` (or inheriting
+  `STORYLINE_DEFAULT_PAYOFF_PROFILE`), never by adding an engine branch.
+- **Every magnitude is a named, tunable constant** —
+  `STORYLINE_PERK_INCOME_MULTIPLIER`, `STORYLINE_DEBUFF_INCOME_MULTIPLIER`,
+  `STORYLINE_PERK_REPUTATION_PER_WEEK`, `STORYLINE_DEBUFF_REPUTATION_PER_WEEK`
+  and `STORYLINE_PERK_FREE_INTERVENTION_GRANTS` — because reputation is score
+  and a debuff's severity moves the win rate directly.
+- **No new loss path and no new score term** — a payoff is felt only through
+  income and reputation (the shipped score is `coins + reputation + 10 ·
+  challenges`, with the loss surface unchanged at `coins < 0` or
+  `reputation <= 0` after turn 1).
+- **Visible and journalled.** Payoffs appear in the turn summary and the Civic
+  Ledger, and each grant writes one story-update row
+  (`Story update — <arc>: resolved. Run perk: <description>.`), so perks and
+  scars are readable in the journal exactly like choice outcomes.
+
+### 3.6 Saved state and determinism
+
+The thread mechanic is plain, additive run data: a save that predates it loads
+with no live threads and no payoffs and behaves exactly as shipped.
+
+| Saved field | Shape | Notes |
+|-------------|-------|-------|
+| `storylinePool` | `string[]` | The run's selected arc ids, in draw order. A save without it re-derives the pool from the saved `numericSeed` via the dedicated pool stream. |
+| `storylineThreads` | `StorylineThread[]` | `{ id, stage, openedWeek, fuseLength, weeksElapsed, status, outcome? }`. Absent in a legacy save → `[]`. |
+| `runPayoffs` | `RunPayoffRecord[]` | `{ id, arcId, arcTitle, kind, shape, appliedWeek, appliedTurn, effectiveFromTurn, usesRemaining? }`. Only written when non-empty; absent in a legacy save → no active payoff. |
+| `pendingEventChoice` | `{ event, chosenOption, resolved }` | Unresolved choice; unchanged by the thread mechanic (see §3). |
+
+**Determinism rules.** Every part of the thread mechanic is RNG-free or draws
+from a dedicated stream, so seeded replays and Monte Carlo runs stay
+byte-identical:
+
+- pool selection draws only from the derived pool stream (§3.1), never
+  `state.rng()`;
+- opening a thread records the draw and consumes no RNG;
+- the fuse tick is arithmetic (`weeksElapsed + 1`), and a due beat takes the
+  incident slot without a draw or a deck read;
+- interventions resolve by first-match arithmetic over live `coins` /
+  `reputation`, never a candidate draw;
+- payoffs are applied from persisted records, not re-drawn.
+
 ---
 
 ## 4. AI policy
@@ -351,7 +574,9 @@ the core worklog (`CG-0MVNE47TC0048WZ9`).
 
 **Cycle policy.** The validator reports cycles as **informational** findings
 (`RESULT: VALID`, exit `0`); pass `--fail-on-cycle` to treat them as errors. The
-shipped tax chain is an intentional cycle.
+shipped arcs are intentional loops: each beat routes to the next escalation
+stage and the crisis beat routes back to its opening card, so the arc stays
+live until the player resolves it.
 
 **Opt-in pre-push reminder.** `sh src/scripts/install-storylines-pre-push.sh`
 installs a **non-blocking** local pre-push reminder that runs the validator; it
@@ -368,7 +593,7 @@ validation:
 - **Validator** — reports each cycle once as an informational finding.
 - **Graph/manifest** — marks participating edges `cycle: true`; Mermaid renders
   them with `==>`.
-- **Tests** — the shipped tax cycle is pinned structurally (`chain-content`),
+- **Tests** — the shipped arc loops are pinned structurally (`chain-content`),
   behaviourally (C1 harness), and in the manifest (`storyline-graph`).
 
 ---
@@ -424,10 +649,10 @@ never drifts from the manifest.
 <!-- BEGIN GENERATED: storyline-doc-index -->
 | Storyline | Events | Document |
 |-----------|--------|----------|
-| Economic Downturn (`storyline-economy`) | 2 | [`storylines/economy.md`](./storylines/economy.md) |
-| Public Health Crisis (`storyline-health`) | 2 | [`storylines/health.md`](./storylines/health.md) |
-| Labour Unrest (`storyline-labor`) | 2 | [`storylines/labor.md`](./storylines/labor.md) |
-| Restaurant Renaissance (`storyline-restaurant`) | 2 | [`storylines/restaurant.md`](./storylines/restaurant.md) |
+| Economic Downturn (`storyline-economy`) | 3 | [`storylines/economy.md`](./storylines/economy.md) |
+| Public Health Crisis (`storyline-health`) | 3 | [`storylines/health.md`](./storylines/health.md) |
+| Labour Unrest (`storyline-labor`) | 3 | [`storylines/labor.md`](./storylines/labor.md) |
+| Restaurant Renaissance (`storyline-restaurant`) | 3 | [`storylines/restaurant.md`](./storylines/restaurant.md) |
 | Tax Troubles (`storyline-tax`) | 3 | [`storylines/tax.md`](./storylines/tax.md) |
 <!-- END GENERATED: storyline-doc-index -->
 
@@ -449,6 +674,14 @@ fan out; `—` when terminal; the player-seen labels are `Accept` / `Reject`).
 | `evt-recession` | Economic Recession | storyline-economy | — | `evt-depression, evt-general-strike` |
 | `evt-strike-service` | Service Workers Strike | storyline-labor | — | `evt-general-strike` |
 | `evt-popular-menu` | Popular Menu Item | storyline-restaurant | — | `evt-farm-table` |
+| `evt-pandemic` | Pandemic | storyline-health | — | `evt-hospital-overflow` |
+| `evt-depression` | Depression | storyline-economy | — | `evt-credit-crunch` |
+| `evt-general-strike` | General Strike | storyline-labor | — | `evt-citywalkout` |
+| `evt-farm-table` | Farm-to-Table Feature | storyline-restaurant | — | `evt-food-scandal` |
+| `evt-hospital-overflow` | Hospital Overflow | storyline-health | — | `evt-flu-outbreak` |
+| `evt-credit-crunch` | Credit Crunch | storyline-economy | — | `evt-recession` |
+| `evt-citywalkout` | Citywide Walkout | storyline-labor | — | `evt-strike-service` |
+| `evt-food-scandal` | Food Scandal | storyline-restaurant | — | `evt-popular-menu` |
 
 Since the migration to the `options` model (`MS-0MV8KQQQ90044CM5`, Q4=B) every
 CSV-authored option carries `effectPolicy: 'apply'`: choosing **Reject** no
@@ -457,9 +690,26 @@ candidate successor (randomly, when the set has more than one entry). The
 migrated content kept its recognisable branches (`evt-recession` fanning out to
 `evt-depression` **or** `evt-general-strike` demonstrates the random fan-out).
 
-Terminal escalation cards (`evt-pandemic`, `evt-depression`,
-`evt-general-strike`, `evt-farm-table`) carry a storyline id for grouping but
-are **plain incidents** — they resolve normally when drawn.
+Every escalated thread beat above also authors its interventions in the same
+`options` cell with the declarative attributes (`MS-0MWZ7CA48008JDPJ`): a priced
+branch (`#cost`/`#extra`, e.g. `Accept|#cost=coins:150`) and a state-conditional
+branch (`#when`, e.g. `Reject|evt-flu-outbreak#when=reputation>=120>`, where a
+town with at least 120 reputation defuses the beat for free and a poorer town
+escalates one fuse stage). The weak branch routes to the arc's next escalation
+stage (or back to its opening card from the crisis beat), so every arc is a
+deliberate loop (the tax cycle already shipped that way) and the flaw stays live
+until the player resolves it. No arc uses a runtime callback, so
+`STORYLINE_INTERVENTION_CALLBACK_ALLOWLIST` stays empty for content;
+`tests/main-street/storyline-content-threads.test.ts` asserts the priced and
+state-conditional branches for every arc.
+
+Each arc's escalated beat is a choice: it carries the arc's interventions, so a
+drawn beat pauses for a decision exactly as the opening card does. Every arc
+ships two escalated beats — the warning beat (`evt-tax-error`, `evt-pandemic`,
+`evt-depression`, `evt-general-strike`, `evt-farm-table`) and a distinct, worse
+crisis beat (`evt-tax-inquiry`, `evt-hospital-overflow`, `evt-credit-crunch`,
+`evt-citywalkout`, `evt-food-scandal`), so an ignored warning visibly escalates
+instead of repeating the same choice card.
 
 ---
 

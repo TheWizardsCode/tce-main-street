@@ -13,13 +13,212 @@ are defined in `vite.config.ts`:
 npm test                                                              # unit-cli + unit, one invocation
 npx vitest run --project unit                                         # unit suite only
 npx vitest run --project unit-cli                                     # serialized CLI suite
-npx vitest run --project browser                                      # full browser suite
-npx vitest run --project browser tests/e2e/<name>.browser.test.ts     # a single file
+npx tsx core/scripts/vitest-run-with-retry.ts --project browser --timeout-ms 2400000   # full browser suite
+npx tsx core/scripts/vitest-run-with-retry.ts --project browser --timeout-ms 2400000 \
+  tests/e2e/<name>.browser.test.ts                                    # a single browser file
 ```
 
 Every one of these invocations — including the changed-scope gate's direct
 `npx vitest run <files>` calls — passes through the **engine-checkout
 preflight** first (below).
+
+### Browser stages route through the retry runner
+
+Every browser invocation goes through the engine retry runner:
+
+```bash
+npx tsx core/scripts/vitest-run-with-retry.ts --project browser --timeout-ms 2400000 <files…>
+```
+
+That includes the three browser `suiteCommands` stages, **every** group command
+that carries `--project browser`, and single-file runs. A bare
+`npx vitest run --project browser …` is **not** a gate command any more
+(`RISE-0MX60G67X003SDYN`): it bypasses the retry-once policy and the drop
+classification, which is the whole point of routing.
+
+Why it is routed:
+
+- **A dropped browser WebSocket is a transport artefact, not a code failure.**
+  Under host contention Chromium's WebSocket to Vitest closes mid-run and
+  Vitest 4 prints an aborted summary (`Test Files   (N)` with an empty passed
+  count, plus `Errors  1 error`) whose only "failure" evidence is `❯ <frame>`
+  stack lines. Unrouted, the suite parser invented frame-named failures and the
+  gate reported `test_failure` for a green tree.
+- **Retry once, then accept only a transient-shaped result.** The runner
+  re-runs the stage exactly once when the output carries the browser-drop
+  signature (`core@8b8261c9` and later, which recognises the aborted
+  `Test Files (N)` + `Errors` shape).
+- **The verdict line is machine-readable.** Every run logs
+  `[vitest-runner] attempts=… status=… outcome=… args="…"`, e.g.
+  `[vitest-runner] attempts=1 status=0 outcome=clean` for a first-try pass or
+  `attempts=2 status=0 outcome=accepted-transient` for a recovered drop. A
+  recovered drop also surfaces as the `retry_discarded_failures` notice with no
+  per-test failures — never as a code failure.
+- **The masking guard stays closed.** A genuine assertion failure that rides
+  along with the drop signature still fails: a new `AssertionError:` block with
+  no transient signature makes the runner refuse the retry (`attempts=1
+  status=1 outcome=failed`). Both directions are pinned by
+  `tests/infra/browser-suite-retry-routing.test.ts` and
+  `tests/infra/vitest-retry-runner-shape.test.ts`.
+
+### Changed-scope selections get the same runner (MS-0MX4RNW9S000AGDF)
+
+`implement.py finish` runs the test skill at `--scope changed`: it maps the
+change set to test files and emits **one** command per tooling. Declared
+`groups` win that mapping and their `commands` are used verbatim — so a
+browser test file only reaches the retry runner when a group covers it.
+
+That gap was real: 65 of the 107 browser test files sat in no group, so
+selecting one emitted a plain `node_modules/.bin/vitest run <file>` — no retry
+for the transient module-fetch boot failure and no hang bound, which is why the
+same file could be red in the finish gate and green under `npm test`.
+
+Now **every** `tests/**/*.browser.test.ts` file is listed by exactly one
+`browser-retry-*` group whose command routes through the retry runner, in
+buckets of at most nine files so the 2400 s inner bound still covers a
+contended run. `tests/tooling/browser-runner-routing.test.ts` enforces both
+halves of the invariant: a browser test file in no group's `paths`, and any
+group command that reaches a browser test file without
+`core/scripts/vitest-run-with-retry.ts --project browser --timeout-ms <n>` (or
+with an inner bound at or above `timeoutPerCommand`), fails the suite with an
+actionable message. Adding a browser test therefore means adding it to a
+`browser-retry-*` bucket — the guard catches the omission. Adding or renaming a
+*group* is still the two-file change described under
+[the timeout is per command](#the-timeout-is-per-command-and-shared-with-git-push).
+
+The same file pins the runner's masking contract on the surface the gate
+actually uses: a module-fetch-only failure is retried once and its green retry
+returned, while a genuine `AssertionError` (alone, or alongside the
+module-fetch text) is never retried and never accepted, and a module-fetch
+failure that persists on both attempts keeps its failing status.
+
+### The changed-scope routing gap is closed (MS-0MX9IMS13006ZNW9)
+
+The remaining gap had two independent causes, and a repo-local fix now closes
+each one:
+
+1. **A repo-declared runner template (`MS-0MX94D6YF0090Z3A`).** Without a
+   `vitestCommandTemplate`, the selector's file-level fallback emits a plain
+   `vitest run <files>` command. `.pi/test-config.json` now declares
+   `npx tsx core/scripts/vitest-run-with-retry.ts {args} --timeout-ms 2400000`,
+   so **every** file-level selection — browser *and* unit — routes through the
+   retry runner with an inner hang bound. The selector substitutes `{args}` with
+   `--project browser|unit <files>` per bucket, which is why the template must
+   not embed `--project` itself.
+2. **A declared group for the import-graph hubs (`main-street-engine-core`).**
+   A source file that maps to browser tests only by import graph and matches no
+   group's `paths` still falls back to the file-level command. In the incident
+   behind `MS-0MX9IMS13006ZNW9`, three changed files
+   (`src/MainStreetEngine.ts`, `src/MainStreetEngineActions.ts`,
+   `src/MainStreetStorylineThreads.ts`) each matched no group and mapped to
+   **479 test files, 79 of them `*.browser.test.ts`**. The
+   `main-street-engine-core` group lists the six hub modules
+   (`MainStreetEngine.ts`, `MainStreetEngineActions.ts`,
+   `MainStreetStoryline.ts`, `MainStreetStorylineThreads.ts`,
+   `MainStreetEngineTypes.ts`, `MainStreetCommands.ts`) in its `paths`, and its
+   `commands` are exactly the bounded `suiteCommands`.
+
+**Why the hubs run the bounded full suite.** The browser project is serial
+(`fileParallelism: false`) and a browser file costs roughly 9–137 s depending
+on contention, so 79 serial browser files need **711–10 823 s** — and at the
+contended 129–137 s per file the incident actually ran at, ≈10 200–10 800 s.
+The file-level bulk therefore cannot fit the 3600 s
+`timeoutPerCommand` budget — batching does not overlap a serial project and a
+larger inner bound cannot rescue it — so the hub change runs the deliberately
+bounded `suiteCommands` instead (see
+[the bounded full suite](#why-the-bounded-full-suite-does-not-run-every-browser-file-ms-0mx4qymos0010cnl)).
+This is also why the template's inner bound (2 400 000 ms = 2400 s) stays
+strictly below `timeoutPerCommand`.
+
+`tests/tooling/browser-runner-routing.test.ts` pins both layers:
+`evaluateCommandTemplate` fails when the template is missing, blank, lacks
+`{args}`, names no retry runner, embeds `--project`, or carries an absent,
+non-positive or over-budget `--timeout-ms`; `evaluateChangedScopeRouting` fails
+when any pinned `EXPECTED_ENGINE_HUB_MODULES` entry matches no group's `paths`.
+
+**Adding a hub module.** When a source module is shown to map to a large browser
+closure (measure it by replaying `changed_scope_selection` on a change set that
+contains it), add it to two places in the same change:
+
+1. the `main-street-engine-core` group's `paths` in `.pi/test-config.json`;
+2. the `EXPECTED_ENGINE_HUB_MODULES` pin in
+   `tests/tooling/test-config-timeout-guard.ts`.
+
+The pin and the group cannot drift: the guard fails when a pinned hub matches no
+group's `paths`. Widening the group's `commands` beyond the bounded
+`suiteCommands` is likewise a deliberate two-file change (the config plus the
+group's command pin in the guard).
+
+**Changing the runner template.** Edit `vitestCommandTemplate` in
+`.pi/test-config.json` and keep the guard's contract: the template must carry
+the `{args}` placeholder, must name `core/scripts/vitest-run-with-retry.ts`,
+must **not** embed `--project` (the selector injects it per bucket), and its
+inner `--timeout-ms` must be positive and **strictly below** `timeoutPerCommand`
+(currently 3600 s). `evaluateCommandTemplate` fails the unit suite on any
+violation, so a config edit cannot silently re-introduce an un-routed command.
+
+### Why the bounded full suite does not run every browser file (MS-0MX4QYMOS0010CNL)
+
+The declared full suite (`suiteCommands`) is deliberately bounded to `npm test`
+plus three end-to-end browser stages — the scene boot
+(`MainStreetScene.browser.test.ts`), the console-error sweep
+(`main-street-no-console-errors.browser.test.ts`) and the context menu
+(`MainStreetContextMenu.browser.test.ts`). It does **not** run every one of the
+107 browser files: the browser project is serial and a single file is roughly
+9–137 s under contention, so running all of them on every full-suite gate would
+add the whole browser suite to every audit.
+
+The browser files outside that bounded set — including the six from
+`MS-0MX4QYMOS0010CNL` (`cash-line-two-tone`, `income-phase-animation`,
+`hud-total-counting-live`, `peek`, `MainStreetAutoAdvanceTurn`,
+`hand-drag-post-refresh`) — are kept from rotting silently by two mechanisms
+instead:
+
+1. **Group coverage is mandatory.** Every browser file is in a
+   `browser-retry-*` (or equivalent) group, and
+   `tests/tooling/browser-runner-routing.test.ts` fails the suite when one is
+   left out — a new browser file cannot slip past.
+2. **Changed-scope selection runs the group.** The changed-scope gate walks the
+   static import graph, so any change to the core state modules these files
+   exercise selects their group and runs it through the retry runner (see
+   [above](#changed-scope-selections-get-the-same-runner-ms-0mx4rnw9s000agdf)).
+   The six files were red precisely because that selection ran them while the
+   routing bypassed the retry runner; both defects are now fixed.
+
+That is why the six files stay out of `suiteCommands` rather than being added
+to the bounded full suite: they run on every change that can affect them, with
+the same runner the CI stages use. The tests themselves pin their fixtures to
+the production contract (per-file causes are recorded on
+`MS-0MX4QYMOS0010CNL`) and the load-tolerant wait budgets are ratcheted by
+`tests/tooling/wait-budget-guard.test.ts`.
+
+### Sizing the inner `--timeout-ms` bound
+
+The routed stage carries its own wall-clock bound, `--timeout-ms 2400000`
+(2400 s, 40 min), because the browser project is serial: a single file is
+roughly 9–137 s depending on contention, and the largest group
+(`main-street-overlay-dialogs`) runs nine browser files.
+
+- **Measured, not guessed.** On this host on 2026-12-02 the whole
+  `main-street-overlay-dialogs` group — 16 unit files plus its nine browser
+  files through the runner — took **85.3 s** and reported `9 passed (9)` /
+  `64 passed (64)` with `[vitest-runner] attempts=1 status=0
+  outcome=clean`. The contended soak envelope recorded elsewhere in this file
+  is 129–137 s **per browser file**, i.e. ≈1170–1235 s for a nine-file group —
+  still inside 2400 s.
+- **Below the outer budget.** `timeoutPerCommand` is 3600 s
+  (`tests/tooling/test-config-timeout-guard.ts`), so the 2400 s inner bound
+  never fights the gate's own budget; `tests/infra/browser-suite-retry-routing.test.ts`
+  and the guard test both assert the inequality.
+
+### Low-level escape hatch
+
+When a browser stage hangs and you need per-file detail, the low-level form
+remains available **for diagnosis only** — it is never a gate command:
+
+```bash
+npx vitest run --project browser tests/e2e/<name>.browser.test.ts
+```
 
 The `browser` project runs serially (`fileParallelism: false`) because the
 headless Chromium/GPU context is shared; keep browser tests free of cross-file
@@ -119,12 +318,13 @@ npx vitest run --project unit tests/main-street/main-ts-scaffold-drift.test.ts  
 npm run engine:check                                 # composed ./core at the pin
 npm run build                                        # engine:sync + tsc + vite build
 npm test                                             # unit + unit-cli
-npx vitest run --project browser tests/main-street/MainStreetScene.browser.test.ts
-npx vitest run --project browser tests/e2e/main-street-no-console-errors.browser.test.ts
+npx tsx core/scripts/vitest-run-with-retry.ts --project browser --timeout-ms 2400000 tests/main-street/MainStreetScene.browser.test.ts
+npx tsx core/scripts/vitest-run-with-retry.ts --project browser --timeout-ms 2400000 tests/e2e/main-street-no-console-errors.browser.test.ts
+npx tsx core/scripts/vitest-run-with-retry.ts --project browser --timeout-ms 2400000 tests/main-street/MainStreetContextMenu.browser.test.ts
 ```
 
-`/skill:test` runs the three commands declared in `.pi/test-config.json`
-(`suiteCommands`: `npm test` plus the two browser files above), so it is the
+`/skill:test` runs the four commands declared in `.pi/test-config.json`
+(`suiteCommands`: `npm test` plus the three browser files above), so it is the
 source of the audit-accepted full-suite evidence. The WebGL reference file is
 additionally run as its own group: `/skill:test --group webgl-clipping-browser`.
 
@@ -208,9 +408,10 @@ up empty, or a group dropped part-way — it prints and fails the run:
 ```
 
 A zero-file project can therefore never report green. Because the guard is
-spec-driven, filtered runs stay quiet: `npx vitest run --project browser
-<one file>`, `--changed` and `--shard` only "expect" the files their filters
-selected.
+spec-driven, filtered runs stay quiet: a single-file run (routed through the
+runner, e.g. `npx tsx core/scripts/vitest-run-with-retry.ts --project browser
+--timeout-ms 2400000 <one file>`), `--changed` and `--shard` only "expect" the
+files their filters selected.
 
 The guard is a config-level reporter, so an explicit `--reporter=` on the
 command line **replaces** the configured list (that is Vitest's behaviour, not
@@ -491,6 +692,95 @@ the proof. Run at minimum:
 and the under-load profile when touching a wait or its cap:
 `/skill:test --type soak-load`.
 
+### The browser-local helper: derive, then follow frames (MS-0MX3K45N7003MW7O)
+
+Two gaps remained after the budget model landed, and together they made *any*
+core-state change un-gateable on a busy host — because `changed_scope_selection`
+walks the static import graph, so changing `src/MainStreetStateTypes.ts` selects
+essentially the whole browser suite:
+
+1. **Most files still polled wall-clock.** `Date.now()` + `setTimeout` advances
+   while Phaser's frames starve, so the poll outruns the very thing it awaits.
+2. **Interactions were gated on fixed sleeps.** The pointer/phase tests did
+   `await wait(150); expect(scene.uiPhase).toBe('market')`. On a loaded host the
+   queued keyboard/pointer event had not been processed in 150 ms, the phase was
+   still `placing-from-hand`, and the assertion failed on a correct scene (the
+   failure even printed a healthy `game loop frame=2205`).
+
+Use `tests/main-street/helpers/browserWait.ts`, which reuses the core budget
+model and adds frame-aware polling plus an optional deterministic pump:
+
+```ts
+import {
+  pumpFrames,
+  waitForSceneCondition,
+  waitForCondition,
+} from './helpers/browserWait';
+
+// 1. Derive the budget (never a bare literal). `capMs` is preferred; a raw
+//    `timeoutMs` is still widened by the starvation margin, never used verbatim.
+await waitForCondition(() => scene.state.market.cards.length > 0, {
+  capMs: MARKET_REFILL_CAP_MS,
+  label: 'market row populated',
+});
+
+// 2. Wait for the effect instead of sleeping before an assertion.
+window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+await waitForSceneCondition(
+  game,
+  () => scene.uiPhase === 'market' && scene.pendingHandIndex === null,
+  { label: 'Escape cancels targeting and returns to the market phase' },
+);
+
+// 3. Guarantee frames were rendered before a real pointer click. A millisecond
+//    delay cannot guarantee that any frame ran; stepping the loop guarantees it.
+await pumpFrames(game, 4);
+await clickAt(point.x, point.y);
+```
+
+Rules of thumb:
+
+- **Never** gate an assertion or an interaction on a fixed `wait(ms)`; wait for
+  the state the next step depends on.
+- Pass `pump`/use `waitForSceneCondition` when you hold the game, so a starved
+  host advances the loop instead of merely waiting longer.
+- Prefer `pumpFrames` over "give the renderer a beat" before synthetic input.
+- A wait whose message does not name the condition is a triage dead end; always
+  pass `label`.
+
+### The migration ratchet
+
+`tests/tooling/wait-budget-guard.test.ts` pins the files that still declare
+their own wall-clock `waitForCondition` in a ledger that **may only shrink**:
+
+- a *new* browser test that declares a local poll fails the guard — import
+  `./helpers/browserWait` (or the core helper) instead;
+- migrating a file requires removing it from the ledger in the same change.
+
+The guard is deliberately a ratchet rather than a ban: the remaining legacy
+copies carry hand-picked literals that no signature can validate, so forcing a
+big-bang migration would red-line the unit suite. Shrinking the ledger file by
+file is the intended path.
+
+### Confirmation windows must be frame-driven, not wall-clock
+
+A "stable" reading that only re-samples on a timer is load-sensitive for the
+same reason a wall-clock poll is: the timer keeps firing while
+`requestAnimationFrame` starves, so three identical wall-clock samples can
+confirm a value the deferred rebuild is about to replace. The click-select drag
+suite (`tests/main-street/hand-drag-post-refresh.browser.test.ts`) hit this on a
+host at ~1× oversubscription (load average 10-17 on 16 cores): its hand-container
+stability check slept 250 ms between samples, returned a container the SVG
+prewarm then destroyed, and the drag engaged on a destroyed object while the
+file was green in isolation (MS-0MXADA5FI0079PO8). It now pumps one frame before
+each sample and routes every wait through `./helpers/browserWait`, with the
+post-drop waits deriving their budget from `DRAG_TRANSFER_DURATION_MAX_MS`.
+
+So when a helper confirms stability, pump the loop between samples; when it
+waits for an outcome, derive the budget and pump (see
+[above](#the-browser-local-helper-derive-then-follow-frames-ms-0mx3k45n7003mw7o)).
+
+
 ## Proving browser-wait reliability: the soak profiles
 
 Browser waits in `tests/main-street/MainStreetScene.browser.test.ts` are paced by
@@ -541,6 +831,11 @@ test-only override. `SOAK_BURNERS` overrides the burner count: the default is
 `$(nproc)`, and a **smaller** count is the documented probe for a host whose
 ambient load already exceeds one runnable task per core (see the measured
 envelope below). A real evidence run states the burner count it used.
+
+The `--load` self-test identifies the burners **this soak started** by
+parentage (they are children of the soak script) instead of counting every
+`yes` process on the host, so a burner started by a concurrently running
+suite neither satisfies nor breaks the teardown assertion.
 
 ### Measured envelope (2026-10-24, 16-core host)
 
@@ -641,6 +936,68 @@ own label and derived budget (`Timed out waiting for <label> after <budget>ms
 Soak before suspecting the envelope: `/skill:test --type soak` on the quiet host
 is the cheap disproof of flakiness, and a single labelled timeout below ≈2×
 oversubscription is a real red gate.
+
+#### Recorded recurrence: transfer wait at ≈1.1-2.4× load (2026-12-06)
+
+MS-0MXC6BDYE001U694 recorded the transfer wait timing out on a shared host:
+
+```
+Error: Timed out waiting for business bought to hand after 13500ms
+(cap 1500ms); screenshot also timed out. Machine load average ~18-38 …
+```
+
+That is the `business bought to hand` wait from the table above (13 500 ms =
+1 500 ms `DRAG_TRANSFER_DURATION_MAX_MS` + 12 000 ms transfer starvation
+margin), and the recorded load straddles the ≈2× ceiling (≈31): at its high end
+the timeout is inside the measured envelope. The **screenshot also timed out**
+is the renderer-freeze symptom that separates host weather from a scene stall —
+a scene-side stall still lets the page capture a screenshot. The full browser
+file then re-ran green later the same day (2026-12-06, 23:56 UTC) and again on
+the quiet host (2026-12-09: full suite through `/skill:test`, 0 failures), so
+the item was closed as load-flaky with no code change: a behavioural regression
+would have reproduced on the quiet re-run. The 13 500 ms budget is already 9×
+the cap it races, and a frozen renderer is unbounded in wall-clock terms, so no
+derived budget can cover it — this sits inside the
+[accepted design limit](#measured-envelope-2026-10-24-16-core-host). A future
+recurrence recorded *wholly* below the ceiling with a responsive page still
+follows rule 2: fix in code, do not re-run away.
+
+#### Recorded recurrence: Turn Summary dialog wait at ≈1.1-2.4× load (2026-12-06)
+
+MS-0MXC6BGUK0052GU2 — filed from the same `2026-12-06` agent full-suite run as
+the item above — recorded the *end-of-turn gate* wait timing out instead of a
+transfer wait:
+
+```
+Error: Timed out waiting for Turn Summary dialog after end-of-turn presentation
+ after 40000ms (cap 16000ms). Machine load average ~18-38 with concurrent suites
+ from other repos.
+```
+
+That is the `Turn Summary dialog after end-of-turn presentation` wait from the
+table above (40 000 ms = 16 000 ms `INCOME_COLLECTION_CAP_MS` + 24 000 ms
+end-of-turn starvation margin), and the recorded load straddles the ≈2× ceiling
+(≈31) — the dialog wait is the one recorded to break first, from ≈28.6 upwards
+(see the re-measured table), so at the high end of that range the timeout is
+inside the measured envelope.
+
+On the quiet host (2026-12-09, load average 2.75 at the start, ≈0.17×
+oversubscription) the same tree is green: the `browser-retry-full-suite-browser`
+group through `/skill:test` passed 70/70 in 131 s with the target test
+`allows pressing Enter to end the turn when legal` finishing the whole Enter →
+Turn Summary → day-advance sequence in 11 450 ms, and the full suite through
+`/skill:test` then passed with 0 failures (216 s). The item was therefore closed
+as load-flaky with no code change: a behavioural regression would have
+reproduced on the quiet re-run.
+
+No test-side widening is available here either: 40 000 ms of wait budget plus
+the 20 000 ms scene-boot allowance is the 60 000 ms browser `testTimeout`
+exactly, and the animation chain in front of the dialog (income choreography and
+incident reveal) is deliberately scene-clock paced because that pacing is a
+shipped feature (`MS-0MVMKEU2000639TG` AC5). The dialog wait therefore sits
+inside the [accepted design limit](#measured-envelope-2026-10-24-16-core-host)
+at sustained ≈2× oversubscription, and a failure recorded *wholly* below the
+ceiling still follows rule 2.
 
 ## Prerequisites: Playwright Chromium
 
@@ -796,7 +1153,7 @@ rounded up to a whole minute) and is enforced by
 `tests/tooling/test-config-timeout-guard.test.ts` — lowering the config below
 the floor fails the suite, so the config, the guard and this paragraph cannot
 drift apart. The same guard pins the **shape** of the config: the
-three-command full suite and every named `groups` entry in
+four-command full suite and every named `groups` entry in
 `EXPECTED_GROUP_NAMES`. Adding a group is therefore a two-file change — the
 config **and** the pin — and forgetting the pin fails the guard rather than
 silently shrinking the targeted-scope mechanism (`MS-0MVZGAEF6004Q8XD`).
@@ -805,6 +1162,27 @@ silently shrinking the targeted-scope mechanism (`MS-0MVZGAEF6004Q8XD`).
 (`event-choice-dialog.browser.test.ts`, `event-choice-dialog-slice.browser.test.ts`);
 before that group existed they were in no group at all, so neither the pinned
 full suite nor changed scope ever selected them.
+`main-street-renderer-hud-layout` (added with its pin by `MS-0MWCL3W0O0016P9K`)
+covers the five renderer/HUD/layout modules that previously sat in no group
+(`src/scenes/MainStreetRendererStaffPile.ts`, `src/scenes/MainStreetHudTooltips.ts`,
+`src/MainStreetFormatting.ts`, `src/MainStreetStaffBuffs.ts`,
+`src/scenes/MainStreetLayoutAdapter.ts`), both layout fixtures (`src/layouts/**`,
+so a brand-new fixture is covered without another config change) and the two
+layout test files (`tests/main-street/MainStreetLayoutAnchors.browser.test.ts`,
+`tests/main-street/tutorial-layout-resolution.test.ts`) — before it, a slice
+that touched only `MainStreetHudTooltips.ts` (or `MainStreetFormatting.ts`,
+`MainStreetStaffBuffs.ts` or `MainStreetRendererStaffPile.ts`) fell back to the
+full suite, or was short-circuited onto an unrelated group's single suite by
+the group pick.
+
+The fifteen `browser-retry-*` groups (MS-0MX4RNW9S000AGDF) are the same
+mechanism applied to runner routing rather than suite selection: together they
+name every `tests/**/*.browser.test.ts` file in a group whose command routes
+through `core/scripts/vitest-run-with-retry.ts`, so a changed-scope browser
+selection cannot fall back to a plain `vitest run`. Adding one is still the
+two-file change above; `tests/tooling/browser-runner-routing.test.ts` fails when
+a browser test file is left out. See
+[Changed-scope selections get the same runner](#changed-scope-selections-get-the-same-runner-ms-0mx4rnw9s000agdf).
 
 ### Queue wait is separate from test time
 
@@ -827,14 +1205,66 @@ subset can be selected. Declaring `suiteCommands` no longer disables that
 selection — it defines the **full** suite only (`SA-0MVL7YOMJ006UMDO`, shipped
 in v0.1.25).
 
-Verified against this tree on 2026-11-03 (the installed test skill's
-`changed_scope_selection`):
+Verified against this tree on 2026-11-13 (the installed test skill's
+`changed_scope_selection`; selection only — no suites executed):
 
-| Changed file | Selection | Reported reason |
+| Changed files | Selection | Reported reason |
 |---|---|---|
-| `tests/tooling/test-config-timeout-guard.test.ts` | `node_modules/.bin/vitest run tests/tooling/test-config-timeout-guard.test.ts` | selected 1 affected test file(s) |
-| `src/scenes/MainStreetScene.ts` | `npx vitest run --project browser tests/main-street/webgl-renderer-clipping.browser.test.ts` | matched group `webgl-clipping-browser` |
+| `tests/tooling/test-config-timeout-guard.test.ts` | `competitive-turn-summary`'s unit + browser commands (its unit command includes `test-config-timeout-guard.test.ts` itself) | matched group `competitive-turn-summary` |
+| `tests/main-street/cash-line-two-tone.browser.test.ts` | `npx tsx core/scripts/vitest-run-with-retry.ts --project browser --timeout-ms 2400000` over the four `browser-retry-income-and-cash` files | matched group `browser-retry-income-and-cash` |
+| `tests/main-street/MainStreetScene.browser.test.ts` | the retry runner over `MainStreetScene`, `MainStreetContextMenu` and `main-street-no-console-errors` (its `browser-retry-full-suite-browser` bucket) | matched group `browser-retry-full-suite-browser` |
+| `src/scenes/MainStreetScene.ts` | `npx tsx core/scripts/vitest-run-with-retry.ts --project browser --timeout-ms 2400000 tests/main-street/webgl-renderer-clipping.browser.test.ts` | matched group `webgl-clipping-browser` |
+| `src/scenes/MainStreetRendererStaffPile.ts`, `src/scenes/MainStreetHudTooltips.ts`, `src/MainStreetFormatting.ts` or `src/MainStreetStaffBuffs.ts` (each alone) | `main-street-renderer-hud-layout`'s unit + browser commands (staff-pile, HUD-tooltip, formatting, staff-buff and layout suites) | matched group `main-street-renderer-hud-layout` |
+| `src/layouts/main-street.layout.json` + `src/scenes/MainStreetLayoutAdapter.ts` + `tests/main-street/MainStreetLayoutAnchors.browser.test.ts` + `tests/main-street/tutorial-layout-resolution.test.ts` | `main-street-renderer-hud-layout`'s commands, which include **both** changed test files | matched group `main-street-renderer-hud-layout` |
+| `src/scenes/MainStreetScene.ts` + `src/scenes/MainStreetRendererStaffPile.ts` + `tests/main-street/staff-pile-renderer.test.ts` | `npx tsx core/scripts/vitest-run-with-retry.ts --project browser --timeout-ms 2400000 tests/main-street/webgl-renderer-clipping.browser.test.ts` + `node_modules/.bin/vitest run tests/main-street/staff-pile-renderer.test.ts` | matched group `webgl-clipping-browser` + 1 changed test file(s) outside the group |
+| `src/scenes/MainStreetLayoutAdapter.ts` (alone) or a layout fixture alone | `npx tsx core/scripts/vitest-run-with-retry.ts --project browser --timeout-ms 2400000 tests/main-street/hand-bottom-anchor.browser.test.ts` (imports and asserts both layout fixtures) | matched group `hand-bottom-anchor-browser` (tie on one changed file, fewest-commands tie-break) |
 | `docs/dev/testing.md` | full suite | no changed source or test files |
+
+**Group + file-level union (`SA-0MWA7OD8O001945I`, shipped).** A matched
+group no longer silently drops changed test files: any changed file outside
+the winning group's `paths` is unioned back in from the file-level selector
+(the `+ N changed test file(s) outside the group` reason), as the renderer
+slice row shows — `staff-pile-renderer.test.ts` is selected alongside
+`webgl-clipping-browser`'s suite. Before the union shipped, that slice ran
+only `webgl-renderer-clipping.browser.test.ts`, which is exactly how a
+knowingly-wrong layout-anchor assertion once passed the gate
+(`MS-0MWBWKZ1G006IBH2`). The broader union across *all* matching groups at
+once is `SA-0MVEJIHIG003WTH9` (open, medium); today the pick is still one
+group, with only the file-level selector unioned in.
+
+**Group inventory.** `.pi/test-config.json` declares 31 named `groups`
+(pinned by `EXPECTED_GROUP_NAMES` in `tests/tooling/test-config-timeout-guard.ts`,
+so every one of them has a matching entry there):
+
+- `hand-bottom-anchor-browser`, `tutorial-browser`, `main-street-hud-count`,
+  `deselect-toggle-browser`, `hand-drag-post-refresh`, `upgrade-drag-browser`,
+  `main-street-overlay-dialogs`, `hand-panel-browser`,
+  `pedestrians-scene-visibility-browser`, `loan-hud-browser`,
+  `help-settings-panels-browser`, `event-choice-dialogs-browser`,
+  `webgl-clipping-browser`, `competitive-turn-summary`,
+  `main-street-renderer-hud-layout`
+- the fifteen `browser-retry-*` buckets that give **every** browser test file a
+  runner-routed command (`MS-0MX4RNW9S000AGDF`, see
+  [Changed-scope selections get the same runner](#changed-scope-selections-get-the-same-runner-ms-0mx4rnw9s000agdf)):
+  `browser-retry-full-suite-browser`, `browser-retry-e2e`,
+  `browser-retry-boot-and-packs`, `browser-retry-scene-lifecycle`,
+  `browser-retry-scene-overlays`, `browser-retry-hud-and-log`,
+  `browser-retry-cards`, `browser-retry-hand-and-clicks`,
+  `browser-retry-income-and-cash`, `browser-retry-renderer-deferred`,
+  `browser-retry-game-over-and-turn`, `browser-retry-staff-and-market`,
+  `browser-retry-upgrade-and-undo`, `browser-retry-tutorial`,
+  `browser-retry-banner-and-events`
+- `main-street-engine-core` — the import-graph hub group
+  (`MS-0MX9IMS13006ZNW9`): its `paths` are the six engine hub modules and its
+  `commands` are exactly the bounded `suiteCommands`, so a hub change runs the
+  bounded full suite instead of an un-gateable 479-file/79-browser bulk (see
+  [above](#the-changed-scope-routing-gap-is-closed-ms-0mx9ims13006znw9)).
+
+The first fifteen were added by `MS-0MWCL3W0O0016P9K` and earlier items for the
+renderer/HUD/layout modules (see the config-guard section above); the
+`browser-retry-*` buckets exist purely so a browser selection can never fall
+back to a plain `vitest run` command, and `main-street-engine-core` closes the
+source-side gap for import-graph hubs (`MS-0MX9IMS13006ZNW9`).
 
 The fallback states why it fell back ("no changed files", "no changed source
 or test files", "no matching group") rather than giving a generic list, so a

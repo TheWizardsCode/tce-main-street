@@ -33,6 +33,7 @@ import {
   type BusinessCard,
   type UpgradeCard,
 } from '../../src/MainStreetCards';
+import { dismissOutOfActionsDialogIfOpen } from './helpers/out-of-actions';
 
 const GAME_W = 1280;
 const GAME_H = 720;
@@ -422,6 +423,13 @@ describe('Main Street upgrade hand-first click flow (browser)', () => {
       () => scene.state.hand.some((c: any) => c.id === upgrade.id) && scene.uiPhase === 'market',
       'upgrade resting in hand',
     );
+    // Moving the card to hand spent the only action, so the out-of-actions
+    // dialog opened. It is an overlay and the scene gives an open overlay
+    // priority over Escape by design (MainStreetLifecycleManagerLifecycle's
+    // cancel handle returns early while overlayObjects is non-empty), so the
+    // test must leave the dialog the way a player does before testing the
+    // cancel path (MS-0MX3YLNK900234BE).
+    await dismissOutOfActionsDialogIfOpen(scene);
     scene.onHandUpgradeCardClick(0);
     expect(scene.uiPhase).toBe('placing-from-hand');
     expect(scene.pendingHandIndex).toBe(0);

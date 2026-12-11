@@ -7,7 +7,7 @@
  * @module
  */
 
-import { buyAndPlaceBusiness, hireStaffCard, takeLoan } from './MainStreetEngineCommands';
+import { buyAndPlaceBusiness, hireStaffCard, hireStaffCardAndPlace, takeLoan } from './MainStreetEngineCommands';
 import { evaluateChallengesAfterAction } from './MainStreetChallenges';
 import { applyCompetitiveEventEffects } from './MainStreetEngineEvents';
 import { PlayerAction } from './MainStreetEngineTypes';
@@ -18,6 +18,9 @@ import { hasPeekCapableStaff } from './MainStreetStaffSkills';
 import { recordOneOffAttribution } from './MainStreetOneOffAttribution';
 import type { MainStreetState } from './MainStreetState';
 import { addLog, syncResourceBankToLedger, describeEventEffects, classifyEffect } from './MainStreetState';
+import { computeBusinessAcquisitionPricing } from './MainStreetStaffBuffs';
+import { applyThreadIntervention } from './MainStreetStoryline';
+import { consumeFreeIntervention, hasFreeIntervention } from './MainStreetStorylineThreads';
 
 /**
  * Validates and executes a player action during the MarketPhase.
@@ -89,15 +92,37 @@ function dispatchPlayerAction(
       }
     }
     case 'buy-business': {
-      const hadBanked = (state.bankedActions ?? 0) > 0;
-      consumeAction(state);
+      // Composite-parity pricing (MS-0MXAX1TY40051RS8): the AI's single-turn
+      // market→street acquisition must charge exactly what the player's
+      // same-turn take-and-place charges. Resolve the composite decision from
+      // the PRE-consumption action count (mirroring the player drag): ≥ 2
+      // actions → 2 actions at the discount-first listed cost; ≤ 1 action → 1
+      // action at the discount-first +50% premium. `purchaseBusiness` is
+      // handed the already-resolved final price, so this path keeps its
+      // established "Placed …" log and one-off attribution.
+      const card = state.market.cards.find(c => c.id === action.cardId);
+      const pricing = card
+        ? computeBusinessAcquisitionPricing(
+            state,
+            card.cost,
+            action.slotIndex,
+            state.actionsRemaining ?? 1,
+          )
+        : { actions: 1, premiumApplies: true, price: 0 };
+      // Exact pre-action snapshot so a failed 1-or-2-action acquisition restores
+      // the budget and the banked-action decrement precisely (an incremental
+      // restore would over-credit `bankedActions` when two actions are spent).
+      const actionsBefore = state.actionsRemaining;
+      const bankedBefore = state.bankedActions ?? 0;
       try {
-        return purchaseBusiness(state, action.cardId, action.slotIndex);
+        for (let i = 0; i < pricing.actions; i += 1) consumeAction(state);
+        // Charge the exact applicable composite price resolved above
+        // (premium at 1 action, listed at ≥ 2). `purchaseBusiness` keeps its
+        // established "Placed …" log and one-off attribution.
+        return purchaseBusiness(state, action.cardId, action.slotIndex, pricing.price);
       } catch (e) {
-        state.actionsRemaining += 1;
-        if (hadBanked) {
-          state.bankedActions = Math.min(2, (state.bankedActions ?? 0) + 1);
-        }
+        state.actionsRemaining = actionsBefore;
+        state.bankedActions = bankedBefore;
         throw e;
       }
     }
@@ -131,6 +156,14 @@ function dispatchPlayerAction(
       const hadBanked = (state.bankedActions ?? 0) > 0;
       consumeAction(state);
       try {
+        // Q3-A hire-and-place composite (MS-0MWEWIP02006VNFO): a business-
+        // staff hire carries the destination slot, so the member is hired and
+        // placed at it in the same action/turn. The composite path validates
+        // the destination first so a stale/invalid slot can never leave a
+        // half-hired member.
+        if (action.slotIndex !== undefined && action.slotIndex !== null) {
+          return hireStaffCardAndPlace(state, action.cardId, action.slotIndex);
+        }
         return hireStaffCard(state, action.cardId);
       } catch (e) {
         state.actionsRemaining += 1;
@@ -306,6 +339,35 @@ function dispatchPlayerAction(
       // throw inside takeLoan with a user-facing reason and mutate nothing.
       takeLoan(state, action.optionIndex);
       return null;
+    }
+    case 'intervene-thread': {
+      // Priced, state-aware intervention (MS-0MWZ7C6RJ0013M43): one action plus
+      // the chosen option's declarative cost. Consumed atomically like every
+      // other action-spending case, so an unaffordable/unknown intervention —
+      // which throws before mutating resources or thread state — leaves the
+      // budget exactly as it was (AC1: refused, not merely hidden).
+      //
+      // A free-intervention perk (MS-0MWZ7C7WH00578YD) substitutes for the
+      // action: the grant is only spent after the intervention succeeds, so a
+      // refused intervention never burns it.
+      const free = hasFreeIntervention(state.runPayoffs ?? [], state.turn);
+      const hadBanked = (state.bankedActions ?? 0) > 0;
+      if (!free) consumeAction(state);
+      try {
+        applyThreadIntervention(state, action.threadId, action.optionLabel);
+        if (free) {
+          state.runPayoffs = consumeFreeIntervention(state.runPayoffs ?? [], state.turn);
+        }
+        return null;
+      } catch (e) {
+        if (!free) {
+          state.actionsRemaining += 1;
+          if (hadBanked) {
+            state.bankedActions = Math.min(2, (state.bankedActions ?? 0) + 1);
+          }
+        }
+        throw e;
+      }
     }
     default:
       throw new Error(`Unknown action type: ${(action as PlayerAction).type}`);

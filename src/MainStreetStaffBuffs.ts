@@ -42,7 +42,7 @@
 
 import type { SynergyType, StaffCard } from './MainStreetCards';
 import type { SpecializationSkill } from './MainStreetStaffSkills';
-import { deserializeSkillIds } from './MainStreetStaffSkills';
+import { deserializeSkillIds, staffCardScope } from './MainStreetStaffSkills';
 import { roundInt } from './MainStreetDifficulty';
 import type { MainStreetState } from './MainStreetState';
 import type { GridDims } from './MainStreetAdjacencyGeometry';
@@ -244,6 +244,12 @@ function resolveCardSkills(card: StaffCard): SpecializationSkill[] {
  * True when a staff card is business staff: it carries an `employedAtSlot`
  * link. Management-company staff have no slot (the two-type model's runtime
  * determinant — GDD D.4.2/D.4.8; no persisted type field).
+ *
+ * This is the **effect-side** test — buff aggregation and salary scope stay
+ * keyed on the employment link (MS-0MWEWIJGU005FWYI AC4). Display surfaces
+ * (roster, Staff Pile) classify by card type via {@link staffCardScope}, so a
+ * hired-but-unassigned business-staff member is never shown as
+ * management-company staff even though this test has no slot to see.
  */
 export function isBusinessStaffCard(card: StaffCard): boolean {
   return card.employedAtSlot !== undefined;
@@ -252,16 +258,20 @@ export function isBusinessStaffCard(card: StaffCard): boolean {
 /**
  * The management-company staff among the given members, in card order.
  *
- * Membership is the two-type model's own test — `!isBusinessStaffCard(card)`
- * — so nothing else (a persisted flag, a card-name list) can disagree with
- * the engine about who belongs to the management company
- * (MS-0MWBWKZ1G006IBH2).
+ * Display membership is the **card-type rule** (`staffCardScope`, the card
+ * template's `handSlotsAdded`/`actionsPerTurn` marker): a member held under
+ * game rules as business staff is classified by its template even before it
+ * is assigned, so a hired-but-unassigned business-staff member (business
+ * template, **no** `employedAtSlot`) is never surfaced as management-company
+ * staff (MS-0MWEWIJGU005FWYI). Effect aggregation stays on the
+ * employment-keyed `isBusinessStaffCard` test
+ * ({@link getStreetScopeSkills}, {@link getSalaryScopeSkills}).
  *
  * @param cards Staff members to filter (e.g. `state.staffCards`).
- * @returns Members with no `employedAtSlot`, in card order.
+ * @returns Members whose card type is management-company, in card order.
  */
 export function selectManagementCompanyStaff(cards: readonly StaffCard[]): StaffCard[] {
-  return cards.filter(card => !isBusinessStaffCard(card));
+  return cards.filter(card => staffCardScope(card) === 'management-company');
 }
 
 /**
@@ -786,6 +796,65 @@ export function computeBusinessPurchasePremium(
   slotIndex?: number,
 ): number {
   return Math.ceil(computeEffectiveBusinessPurchaseCost(state, listedCost, slotIndex) * 1.5 * 2) / 2;
+}
+
+/**
+ * Applicable price and action cost of a same-turn market→street business or
+ * community-space acquisition.
+ *
+ * @property price          Coins actually charged for the acquisition.
+ * @property actions        Daily actions the acquisition consumes (1 or 2).
+ * @property premiumApplies Whether the +50% composite premium applies.
+ */
+export interface BusinessAcquisitionPricing {
+  price: number;
+  actions: number;
+  premiumApplies: boolean;
+}
+
+/**
+ * Resolve the applicable same-turn market→street acquisition price and action
+ * cost from the **pre-consumption** action budget.
+ *
+ * This is the single shared source of truth for the player's drag/click
+ * composite and the AI/harness `buy-business` action, so the charge, the
+ * affordability/legality gate, the AI valuation and the Monte Carlo harness
+ * can never drift:
+ *
+ *  - **≥ 2 actions available** — the move+place composite consumes 2 actions
+ *    and charges the discount-first listed cost
+ *    (`computeEffectiveBusinessPurchaseCost`).
+ *  - **exactly 1 action available** — the placement has no action left, so a
+ *    single action is consumed at the discount-first +50% premium
+ *    (`computeBusinessPurchasePremium`).
+ *
+ * The decision mirrors the player drag's
+ * `premiumApplies = actionsRemaining <= 1` resolution
+ * (`MainStreetTurnControllerDragDrop.ts`). Callers must pass the action count
+ * **before** any action is consumed.
+ *
+ * Pure: never mutates state and consumes no RNG.
+ *
+ * @param state            Current game state.
+ * @param listedCost       Listed card cost.
+ * @param slotIndex        Target placement slot (enables the adjacency
+ *                         discount).
+ * @param actionsRemaining Pre-consumption daily action count.
+ */
+export function computeBusinessAcquisitionPricing(
+  state: MainStreetState,
+  listedCost: number,
+  slotIndex: number | undefined,
+  actionsRemaining: number,
+): BusinessAcquisitionPricing {
+  const premiumApplies = actionsRemaining <= 1;
+  return {
+    premiumApplies,
+    actions: premiumApplies ? 1 : 2,
+    price: premiumApplies
+      ? computeBusinessPurchasePremium(state, listedCost, slotIndex)
+      : computeEffectiveBusinessPurchaseCost(state, listedCost, slotIndex),
+  };
 }
 
 /**

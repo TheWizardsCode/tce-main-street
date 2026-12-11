@@ -44,6 +44,33 @@ function allStaffInstances(state: MainStreetState): StaffCard[] {
   return [...deck, ...row];
 }
 
+/**
+ * Ensures a business-staff member has a legal destination before hiring
+ * (Q2-A, MS-0MWE64C6B002V3SO: a business-staff hire is refused when there is
+ * nowhere for the member to work). Places a business matching the staff's
+ * first allowed business type at slot 0; management-company staff are skipped.
+ */
+function ensureStaffDestination(state: MainStreetState, staff: StaffCard): void {
+  if (staffCardScope(staff) !== 'business') return;
+  const name = staff.allowedBusinessTypes?.[0] ?? 'General Business';
+  state.streetGrid[0] = {
+    family: 'business',
+    id: 'hire-destination-0',
+    name,
+    cost: 0,
+    baseIncome: 0,
+    synergyTypes: [name] as never,
+    maxLevel: 0,
+    level: 0,
+    incomeBonus: 0,
+    synergyRangeBonus: 0,
+    reputationBonus: 0,
+    description: 'hire-destination fixture',
+    ongoingCost: 0,
+    employedStaff: [],
+  } as never;
+}
+
 function skillIdsOf(cards: StaffCard[]): string[][] {
   return cards.map(c => c.specializationSkillIds ?? []);
 }
@@ -140,6 +167,7 @@ describe('I3: game-start skill assignment (CG-0MT4WXSWG0023VR0)', () => {
     // Regardless of which staff we hire, its skills stay put.
     if (visible.length > 0) {
       const target = visible[0];
+      ensureStaffDestination(state, target);
       hireStaffCard(state, target.id);
       const hired = state.staffCards.find(c => c.id === target.id)!;
       expect(hired.specializationSkillIds).toEqual(target.specializationSkillIds);
@@ -172,6 +200,7 @@ describe('I3: game-start skill assignment (CG-0MT4WXSWG0023VR0)', () => {
     state.phase = 'MarketPhase';
     const row = state.market.cards.filter(c => c.family === 'staff') as StaffCard[];
     if (row.length > 0) {
+      ensureStaffDestination(state, row[0]);
       hireStaffCard(state, row[0].id);
     }
     endTurnHeadless(state);
