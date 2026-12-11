@@ -81,6 +81,17 @@ export {
   computeChainDepthStats,
   computeCycleStats,
   computeChoiceWinRateDelta,
+  STORYLINE_WIN_RATE_BAND,
+  STORYLINE_UNRESOLVED_STATUSES,
+  STORYLINE_GAME_LOSS_REASONS,
+  STORYLINE_HARNESS_CAP_REASON,
+  computeArcOpenRate,
+  computeUnresolvedAtEndRate,
+  computeFuseStageDistribution,
+  computePerkDebuffIncidence,
+  computeStorylineThreadMetrics,
+  computeWinRateDeltaVsBaseline,
+  computeLossSurface,
 } from './storyline-metrics';
 export type {
   StorylineFireStat,
@@ -90,6 +101,14 @@ export type {
   StorylineCycleStat,
   CycleStatsResult,
   ChoiceWinRateDeltaResult,
+  ArcOpenRunStat,
+  ArcOpenRateResult,
+  UnresolvedAtEndResult,
+  FuseStageDistributionResult,
+  PerkDebuffIncidenceResult,
+  StorylineThreadMetricsResult,
+  WinRateDeltaVsBaselineResult,
+  LossSurfaceResult,
 } from './storyline-metrics';
 
 export { compareMetrics } from './comparison';

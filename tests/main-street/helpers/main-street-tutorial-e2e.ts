@@ -898,6 +898,24 @@ export async function clickStreetSlotExpectRejected(
 export async function clickEndTurn(scene: Phaser.Scene, autoAdvance = true): Promise<void> {
   const s = scene as any;
   if (s.uiPhase !== 'market') { s.uiPhase = 'market'; }
+  // Dismiss any open modal overlay before ending the turn. The post-action
+  // out-of-actions trigger (MS-0MW3O2NBM001CLKW) legitimately opens its
+  // "No Actions Left" dialog during the tutorial's end-turn steps (e.g. T8,
+  // T11, T14): moving a card to hand spends the day's last action and then
+  // advances the tutorial to an end-turn step, which the trigger treats as an
+  // allowed end-turn context. The real player ends the turn through that
+  // dialog's [ End Turn ] button — which dismisses the overlay AND calls
+  // s.endTurn() — so the helper mirrors that teardown instead of leaving the
+  // full-screen input-blocking backdrop (depth 199) to swallow the next
+  // synthetic street-slot pointer click (CG-0MSN8ZZX2000B9UP guard).
+  try {
+    if (Array.isArray(s.overlayObjects) && s.overlayObjects.length > 0) {
+      for (const obj of s.overlayObjects) {
+        try { obj?.destroy?.(); } catch (_) { /* already gone */ }
+      }
+      s.overlayObjects = [];
+    }
+  } catch (_) { /* presentation-only teardown */ }
   const stepBefore = getStepIndex(scene);
   const turnBefore = s.state?.turn ?? 0;
   try { s.endTurn(); } catch (_) { /* ignore */ }

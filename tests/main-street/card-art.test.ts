@@ -301,11 +301,14 @@ describe('CG-0MUBVL4H80061B1E — CSV drift guard', () => {
   ]);
 
   /** Baseline of art-less cards: may only shrink as the producer's art lands.
+   *  84 after the 2026-12-05 four crisis-beat addition (MS-0MX9Z9XZY002ADWV):
+   *  each new crisis beat ships without dedicated art and uses the generic
+   *  fallback until the producer supplies a 1024×1024 sprite.
    *  80 after the 2026-10-08 Investor staff addition (MS-0MTISBYLS009936W): the
    *  new staff card ships without dedicated art and uses the generic fallback
    *  until the producer supplies a 1024×1024 sprite (MS-0MUOSUM7200624OB).
    *  Was 79 after the 2026-09-29 Charity Shop addition (MS-0MUAYBAHW007RMSL). */
-  const BASELINE_UNRESOLVED_CARDS = 80;
+  const BASELINE_UNRESOLVED_CARDS = 84;
 
   it('maps every unique card name in card-data.csv', () => {
     const names = uniqueCardNames();

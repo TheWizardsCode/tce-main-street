@@ -2,12 +2,14 @@ import { createSeededRng } from '@core-engine';
 import { setupMainStreetGame, createCompetitiveState, seedToNumber, type MainStreetState } from './MainStreetState';
 import { executeAction, executeWeekStart, executeCompetitiveWeekStart, endCompetitiveMarketTurn, resolveCompetitiveClosingPhases, resolveCompetitivePendingChoice, resolveCompetitivePendingPiggyback, processEndOfTurn, projectPiggybackEventReward, piggybackJoinFullyCost, resolvePendingLoanOffer, resolveCompetitiveLoanOffer, type PlayerAction } from './MainStreetEngine';
 import { canPurchaseEvent, getAffordableBusinessCards, getAffordableUpgradeCards, getEmptySlots } from './MainStreetMarket';
+import { computeBusinessAcquisitionPricing } from './MainStreetStaffBuffs';
 import { GreedyStrategy, BankingGreedyStrategy, RandomStrategy, MainStreetAiPlayer, resolveAiEventChoice, bindCompetitiveSeat, restoreCompetitiveSeat, CompetitiveGreedyStrategy, decidePiggybackForAllSeats, type MainStreetAiStrategy } from './MainStreetAiStrategy';
 import { DIFFICULTY_NAMES } from './MainStreetDifficulty';
 import type { DifficultyName } from './MainStreetDifficulty';
 import { getBaseTypeId, getEventTemplates } from './MainStreetCards';
 import { getStorylineOptions } from './MainStreetStoryline';
 import type { BusinessCard, CommunitySpaceCard, EventCard } from './MainStreetCardsTypes';
+import type { RunPayoffRecord, StorylineThread } from './MainStreetStateTypes';
 import { computeSynergyBonus } from './MainStreetAdjacencyScoring';
 import { getSlotOwnerId } from './MainStreetAdjacencyOwner';
 import {
@@ -102,6 +104,35 @@ export interface MonteCarloRunSummary {
    * Populated as a single shallow copy of the non-null slot card IDs.
    */
   finalGrid?: string[];
+  /**
+   * Seeded storyline (arc) pool selected for the run at setup
+   * (`state.storylinePool`), in draw order.
+   *
+   * Optional for backward compatibility with stored summaries and test
+   * fixtures predating the Enhanced Storylines epic; absent means the run
+   * summary carries no arc-pool capture and the thread metrics degrade to
+   * `null`. Present (even empty) means the capture was wired for the batch.
+   */
+  storylinePool?: string[];
+  /**
+   * Persisted storyline threads at run end (`state.storylineThreads`), one
+   * record per arc that opened. Captured as shallow copies so a summary can
+   * never alias live engine state.
+   *
+   * Optional for the same backward-compatibility reason as
+   * {@link MonteCarloRunSummary.storylinePool}; absent means the thread
+   * metrics degrade to `null`.
+   */
+  storylineThreads?: StorylineThread[];
+  /**
+   * Run-scoped perks and burnout debuffs active at run end
+   * (`state.runPayoffs`). Captured as shallow copies.
+   *
+   * Optional for the same backward-compatibility reason as
+   * {@link MonteCarloRunSummary.storylinePool}; absent means the payoff
+   * incidence metric degrades to `null`.
+   */
+  runPayoffs?: RunPayoffRecord[];
 }
 
 export interface MonteCarloMetrics {
@@ -189,7 +220,18 @@ function chooseMarketGreedyActions(state: MainStreetState): PlayerAction[] {
   if (affordable.length > 0 && emptySlots.length > 0) {
     const card = affordable[0];
     const slot = emptySlots[0];
-    actions.push({ type: 'buy-business', cardId: card.id, slotIndex: slot });
+    // Gate on the same applicable composite price the engine will charge, so
+    // the legacy planner never plans an acquisition it cannot afford (the run
+    // loop swallows executeAction throws — MS-0MXAX1TY40051RS8).
+    const pricing = computeBusinessAcquisitionPricing(
+      state,
+      card.cost,
+      slot,
+      state.actionsRemaining ?? 1,
+    );
+    if (state.resourceBank.coins >= pricing.price) {
+      actions.push({ type: 'buy-business', cardId: card.id, slotIndex: slot });
+    }
   }
 
   actions.push({ type: 'end-turn' });
@@ -229,9 +271,18 @@ export function chooseDemoGreedyActions(state: MainStreetState): PlayerAction[] 
 
   for (const card of affordable) {
     if (emptySlots.length === 0) break;
-    if (state.resourceBank.coins < card.cost) break;
-    if (!spendAction()) break;
-    const slot = emptySlots.shift()!;
+    // Stop when no action remains; the composite resolves its price/action
+    // cost from the remaining budget (premium at 1, listed + 2 at ≥ 2).
+    if (actionBudget <= 0) break;
+    const slot = emptySlots[0];
+    const pricing = computeBusinessAcquisitionPricing(state, card.cost, slot, actionBudget);
+    // Gate on the applicable price, not the listed cost — the legacy run loop
+    // swallows executeAction throws, so an over-priced plan would otherwise be
+    // silently skipped (MS-0MXAX1TY40051RS8).
+    if (state.resourceBank.coins < pricing.price) break;
+    if (actionBudget < pricing.actions) break;
+    actionBudget -= pricing.actions;
+    emptySlots.shift();
     actions.push({ type: 'buy-business', cardId: card.id, slotIndex: slot });
     break;
   }
@@ -633,6 +684,9 @@ function simulateSeed(
     finalGrid: state.streetGrid
       .filter((slot): slot is BusinessCard | CommunitySpaceCard => slot !== null)
       .map(card => toTemplateCardId(card.id)),
+    storylinePool: [...state.storylinePool],
+    storylineThreads: (state.storylineThreads ?? []).map(thread => ({ ...thread })),
+    runPayoffs: (state.runPayoffs ?? []).map(payoff => ({ ...payoff })),
   };
 }
 

@@ -44,6 +44,7 @@ export type {
   PendingEventChoice,
   PendingPiggyback,
   PendingPiggybackDecision,
+  StorylineThread,
   LoanOption,
   ActiveLoan,
   PendingLoanOffer,

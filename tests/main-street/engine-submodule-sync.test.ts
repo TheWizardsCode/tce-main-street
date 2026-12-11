@@ -374,9 +374,15 @@ describe('package.json — engine script composition is scaffold-owned (MS-0MVZJ
     renderPackageJson('main-street', coreManifest, './core', pkg.version),
   ) as { scripts: Record<string, string> };
 
-  it('runs the soft engine sync before the dev server, exactly as the template renders it', () => {
-    expect(pkg.scripts.dev).toBe('npm run engine:dev-sync && vite --host');
-    expect(pkg.scripts.dev).toBe(rendered.scripts.dev);
+  it('runs the soft engine sync before the dev server, loopback-only (MS-0MXI6XKFM006ETN5)', () => {
+    // Local surgical deviation from the scaffold template: the launcher drops the
+    // template's trailing `--host` so the unauthenticated, unbundled dev server stays
+    // on loopback; remote viewing goes through `npm run preview -- --host` instead
+    // (`tests/main-street/dev-serve-hosts-guard.test.ts` pins that half). Comparing
+    // against the template minus exactly that suffix keeps the parity guard sharp —
+    // any *other* drift between this repo and the template still fails here.
+    expect(pkg.scripts.dev).toBe(rendered.scripts.dev.replace(/ --host$/, ''));
+    expect(pkg.scripts.dev).toBe('npm run engine:dev-sync && vite');
   });
 
   it('exposes engine:dev-sync (soft) alongside the strict engine:sync / engine:verify pair', () => {

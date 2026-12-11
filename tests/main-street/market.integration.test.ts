@@ -11,7 +11,7 @@
  */
 import { describe, it, expect } from 'vitest';
 
-import { setupMainStreetGame, type MainStreetState } from '../../src/MainStreetState';
+import { setupMainStreetGame, seedToNumber, type MainStreetState } from '../../src/MainStreetState';
 import { createSeededRng } from '@core-engine';
 import {
   refillMarket,
@@ -30,11 +30,25 @@ import {
   createUpgradeDeck,
 } from '../../src/MainStreetCards';
 import { getPreset } from '../../src/MainStreetDifficulty';
+import { computeBusinessAcquisitionPricing } from '../../src/MainStreetStaffBuffs';
 
 // ── Helpers ─────────────────────────────────────────────────
 
 function createState(seed: string): MainStreetState {
   return setupMainStreetGame({ seed });
+}
+
+/**
+ * Number of storyline incident instances removed at setup by the arc-pool
+ * selection (MS-0MWZ7C3I7005JYQO): every storyline instance is dropped from
+ * the initial incident deck except the selected openings (one each). The
+ * removed cards arrive later through the runtime successor push, so card
+ * conservation counts them separately.
+ */
+function removedStorylineInstances(state: MainStreetState): number {
+  const multiplier = getPreset(undefined).positiveIncidentMultiplier;
+  const fullDeck = createEventDeck(3, undefined, createSeededRng(seedToNumber(state.seed)), multiplier);
+  return fullDeck.filter((c) => c.storylineId).length - state.storylinePool.length;
 }
 
 /** Returns true if there are duplicate ids in the given array. */
@@ -57,7 +71,18 @@ function playGreedyTurn(state: MainStreetState): void {
   if (affordable.length > 0 && empty.length > 0) {
     const card = affordable[0];
     const slot = empty[0];
-    executeAction(state, { type: 'buy-business', cardId: card.id, slotIndex: slot });
+    // Gate on the applicable same-turn composite price (premium at one action,
+    // listed + two actions at ≥ 2) — the AI now pays the player's price
+    // (MS-0MXAX1TY40051RS8).
+    const pricing = computeBusinessAcquisitionPricing(
+      state,
+      card.cost,
+      slot,
+      state.actionsRemaining ?? 1,
+    );
+    if (state.resourceBank.coins >= pricing.price) {
+      executeAction(state, { type: 'buy-business', cardId: card.id, slotIndex: slot });
+    }
   }
   endTurnHeadless(state);
 }
@@ -173,7 +198,7 @@ describe('Market Refill Integration (Expanded Pool)', () => {
       const inDeck = state.decks.event.length;
       const inQueue = state.incidentDeck.length;
       const investmentEvents = state.market.cards.filter(c => c.family === 'event').length;
-      expect(inDeck + inQueue + investmentEvents).toBe(totalEventCards);
+      expect(inDeck + inQueue + investmentEvents).toBe(totalEventCards - removedStorylineInstances(state));
     });
 
     it('upgrade deck has correct count (templates x 2 copies minus market)', () => {

@@ -8,7 +8,7 @@
  * - {@link formatEndReason} — a plain-language end-reason headline derived
  *   from `state.endReason`, naming the failing seat in competitive mode.
  * - {@link buildGameOverPlayerRows} — one row per player (single-player
- *   synthesises the sole `You` row from the shared wallet), reusing the
+ *   synthesises the sole `Player` row from the shared wallet), reusing the
  *   competitive scoreboard model and adding failure/elimination badges.
  * - {@link buildGameOverChallengeSummary} — the run's completed / active
  *   challenges.
@@ -23,6 +23,7 @@
  */
 
 import type { EndReason, MainStreetState, PlayerRecord, TurnStatSnapshot } from '../MainStreetState';
+import { getSeatDisplayLabel } from '../MainStreetAdjacencyOwner';
 import {
   buildCompetitiveScoreboard,
   type CompetitiveScoreboardBadge,
@@ -138,12 +139,12 @@ function badgeForPlayer(
   return badgeForWallet(player.coins, player.reputation, player.eliminated === true, turn);
 }
 
-/** Synthesises the sole `You` row for a single-player state. */
+/** Synthesises the sole `Player` row for a single-player state. */
 function singlePlayerRow(state: MainStreetState): CompetitiveScoreboardRow {
   const { coins, reputation } = state.resourceBank;
   return {
     playerId: 0,
-    label: 'You',
+    label: getSeatDisplayLabel(0),
     coins: Math.round(coins),
     reputation: Math.round(reputation),
     score: Math.round(state.finalScore),
@@ -159,7 +160,7 @@ function singlePlayerRow(state: MainStreetState): CompetitiveScoreboardRow {
  * Competitive states reuse {@link buildCompetitiveScoreboard} (reading each
  * `PlayerRecord` directly, never the shared scratch bank) and attach a
  * failure/elimination badge. Single-player states have no `players[]`, so the
- * one `You` row is synthesised from the shared wallet and `finalScore`.
+ * one `Player` row is synthesised from the shared wallet and `finalScore`.
  */
 export function buildGameOverPlayerRows(state: MainStreetState): CompetitiveScoreboardRow[] {
   const players = state.players;

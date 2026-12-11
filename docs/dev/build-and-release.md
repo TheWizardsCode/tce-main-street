@@ -98,7 +98,7 @@ then on.
 
 ## Dev start (`engine:dev-sync`) — soft sync, never blocks
 
-`npm run dev` runs `npm run engine:dev-sync` before `vite --host`
+`npm run dev` runs `npm run engine:dev-sync` before `vite`
 (`MS-0MVZJ3JLG0074ACP`). It is the same engine-owned script in **soft mode**
 (`core/scripts/engine-sync.mjs sync --soft`), with exactly one difference:
 
@@ -110,6 +110,17 @@ then on.
 - **Clean `./core` → identical to `engine:sync`.** It advances the checkout to
   the tracked branch tip and, when the pin exists, rewrites and stages the pin
   with the gitlink.
+
+Loopback bind (`MS-0MXI6XKFM006ETN5`): the dev script ends at `vite`, with no
+`--host` — the dev server is unauthenticated, exposes the `/api/transcripts`
+POST endpoint, and serves the app unbundled (one response per source module,
+~364 requests / ~19.5 MB per load), so it is not exposed to the network by
+default. To view the game from another machine, build and serve the bundle with
+`npm run preview -- --host` (see [DEPLOYMENT.md](../../DEPLOYMENT.md)). The only
+local deviation from the scaffold-rendered `dev` script is that dropped
+`--host`; `tests/main-street/dev-serve-hosts-guard.test.ts` pins it and
+`tests/main-street/engine-submodule-sync.test.ts` still compares this repo's
+script to the template's.
 
 Consequences to keep in mind:
 
@@ -179,8 +190,8 @@ descendant of it.
 |---|---|---|
 | `npm run dev` | tracked branch tip when `./core` was clean (soft sync), otherwise the current checkout | `engine:dev-sync` soft guard — warns and continues on a dirty submodule |
 | `npm test` (Vitest `unit` + `unit-cli`), and a full-suite run via `/skill:test` | the checkout present in `./core` — the preflight must accept it (pin, or a descendant of the pin) | preflight fail → run aborts |
-| changed-scope gate (`npx vitest run <files>`, run by `implement.py finish`) | the checkout present in `./core` — same preflight | preflight fail → run aborts |
-| browser-project runs (`npx vitest run --project browser …`) | the checkout present in `./core` — same preflight | preflight fail → run aborts |
+| changed-scope gate (run by `implement.py finish`) — a browser selection routes through `core/scripts/vitest-run-with-retry.ts --project browser …`, any other selection is a plain `npx vitest run <files>` | the checkout present in `./core` — same preflight | preflight fail → run aborts |
+| browser-project runs (`npx tsx core/scripts/vitest-run-with-retry.ts --project browser …`, every declared browser stage) | the checkout present in `./core` — same preflight | preflight fail → run aborts |
 | `npm run build` / `build:electron` / the implement.py finish build step | engine dev head **after** `engine:sync` (the pin follows it) | `engine:sync` dirty guard |
 | `npm run build:release` / `engine:verify` | **detached at the pin** after `engine:verify` | `engine:verify` pin match + dirty guard |
 | freshly created worktree | whatever gitlink its branch recorded, **until** `engine:sync` runs | the preflight fails such a test run loudly, naming the composed SHA, the pin SHA and the exact remediation |

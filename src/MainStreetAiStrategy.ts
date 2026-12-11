@@ -19,8 +19,14 @@
 import type { AiStrategyBase } from '@ai';
 import { AiPlayer as AiPlayerBase, pickRandom, pickBest } from '@ai';
 import { recordMainStreetEvent } from './MainStreetTranscript';
-import { hasPeekCapableStaff } from './MainStreetStaffSkills';
-import { computePurchaseCostDiscount, computeEffectiveBusinessPurchaseCost } from './MainStreetStaffBuffs';
+import { hasPeekCapableStaff, staffCardScope } from './MainStreetStaffSkills';
+import {
+  computePurchaseCostDiscount,
+  computeEffectiveBusinessPurchaseCost,
+  computeBusinessAcquisitionPricing,
+  computeStaffSalaryCost,
+  getSalaryScopeSkills,
+} from './MainStreetStaffBuffs';
 import { syncResourceBankToLedger, type MainStreetState, type PlayerRecord } from './MainStreetState';
 import { BASE_HAND_CAPACITY } from './MainStreetStateSetup';
 import {
@@ -40,6 +46,9 @@ import {
   type PlayEventFromHandAction,
   type CommunityFavourAction,
   type CloseBusinessAction,
+  type DiscardFromHandAction,
+  type InterveneThreadAction,
+  canPlaceStaffCardOnBusiness,
 } from './MainStreetEngine';
 import {
   canPurchaseBusiness,
@@ -58,9 +67,18 @@ import { isDurationEventCard } from './MainStreetCards';
 import { eventSynergyTargets, matchesEventSynergyTargets } from './MainStreetEventSynergy';
 import { computeProportionalCoinLoss, computeTaxAuditRate } from './MainStreetStaffBuffs';
 import type { DifficultyName } from './MainStreetDifficulty';
-import { computeSynergyBonus, computeSynergyRepBonus, getSlotOwnerId } from './MainStreetAdjacency';
+import { computeSynergyBonus, computeSynergyRepBonus, getSlotOwnerId, neighbors } from './MainStreetAdjacency';
 import { computeScore, effectiveWinThreshold } from './MainStreetEngine';
 import { projectEventCoinDelta } from './MainStreetEngineScoring';
+import { getThreadInterventionOptions } from './MainStreetStoryline';
+import {
+  hasFreeIntervention,
+  isStorylineInterventionLive,
+  selectInterventionSuccessor,
+  storylinePayoffProfile,
+  storylineThreadFor,
+} from './MainStreetStorylineThreads';
+import type { RunPayoffShape } from './MainStreetStateTypes';
 
 // ── Scoring constants ───────────────────────────────────────
 
@@ -168,6 +186,30 @@ export function aiPlanningHorizon(state: MainStreetState): number {
  * `docs/dev/assets/community-space-ai-evidence.md`.
  */
 export const COMMUNITY_SPACE_SCORE_PENALTY = 600;
+
+/**
+ * Minimum per-turn income a seat must already be earning before it may place
+ * or acquire a community space (audit rejection of `MS-0MX5VC4C10071IW9`,
+ * 2026-12-05).
+ *
+ * Community spaces generate no income (`baseIncome = 0`) yet drain coins
+ * every turn (`ongoingCost`), so a street with no — or only thin — income
+ * cannot carry one: a Park costing 40 coins/turn on an income-less street is
+ * a net loss that never pays for itself. "Healthy income" is therefore
+ * defined as per-turn income at or above this constant, and the gate applies
+ * to **both** placement and acquisition, so a hand is never filled with
+ * parks the street cannot support ("zero value in a hand with nothing but
+ * parks in" — the reviewer's words).
+ *
+ * Calibration: the median business base income in the released card pool is
+ * 225 (`src/card-data.csv`), so 200 is roughly one productive business's
+ * output — a street that can afford to maintain a community space while it
+ * anchors synergy. Synergy income is deliberately **not** counted
+ * ({@link placedIncomePerTurn} sums base income + upgrade bonus only), so the
+ * gate stays conservative and cannot be satisfied by the very synergy a
+ * space would need a profitable neighbour to create.
+ */
+export const COMMUNITY_SPACE_MIN_INCOME = 200;
 
 /** Gross and net horizon value of a placement ({@link communitySpacePlacementValueAt}). */
 interface PlacementValue {
@@ -280,6 +322,7 @@ function communitySpacePlacementValueAt(
   horizon: number,
   penalty: number,
   playerId?: number,
+  purchaseCost?: number,
 ): PlacementValue {
   const grid = state.streetGrid;
   const placed = [...grid];
@@ -308,7 +351,10 @@ function communitySpacePlacementValueAt(
     : neighbourSynergyGain(grid, placed, slotIndex, bonusPerNeighbor);
   const gross = (ownIncome + neighbourIncome + ownReputation) * horizon;
   const runningCost = (card.ongoingCost ?? 0) * horizon;
-  const cost = computeEffectiveBusinessPurchaseCost(state, card.cost);
+  // The buy-business path passes the applicable same-turn composite price so
+  // the score agrees with the charge (MS-0MXAX1TY40051RS8). Hand placements
+  // (cost-at-play) keep the discount-first listed cost.
+  const cost = purchaseCost ?? computeEffectiveBusinessPurchaseCost(state, card.cost);
   return { gross, net: gross - cost - runningCost - penalty };
 }
 
@@ -355,6 +401,7 @@ export function scoreCommunitySpacePlacement(
   slotIndex: number,
   horizon: number,
   playerId?: number,
+  purchaseCost?: number,
 ): number {
   return communitySpacePlacementValueAt(
     state,
@@ -363,6 +410,7 @@ export function scoreCommunitySpacePlacement(
     horizon,
     COMMUNITY_SPACE_SCORE_PENALTY,
     playerId,
+    purchaseCost,
   ).net;
 }
 
@@ -467,6 +515,9 @@ export function bestVisibleBankTarget(
     const effectiveCost = Math.max(0, card.cost - purchaseDiscount);
     if (effectiveCost <= coins) continue; // already affordable — not a banking target
     if (card.family === 'community-space') {
+      // Audit rejection (2026-12-05): an income-less street neither places
+      // nor banks for a zero-income space, so it can never become a target.
+      if (!hasHealthyIncomeStream(state)) continue;
       // Community spaces use their own placement value (AC2): neighbour synergy
       // and reputation minus running cost, then the business-preference penalty.
       const value = bestCommunitySpacePlacementValue(
@@ -506,6 +557,9 @@ export function bestVisibleBankTarget(
     if (effectiveCost <= coins) continue;
     if (emptyCount === 0) continue;
     if (card.family === 'community-space') {
+      // Audit rejection (2026-12-05): only a street that already earns a
+      // healthy income may bank toward a zero-income space.
+      if (!hasHealthyIncomeStream(state)) continue;
       const value = bestCommunitySpacePlacementValue(
         state,
         card as CommunitySpaceCard,
@@ -593,6 +647,9 @@ function bestPipelineBankTarget(
     const effectiveCost = Math.max(0, card.cost - purchaseDiscount);
     if (effectiveCost <= coins) return;
     if (emptyCount === 0) return;
+    // Audit rejection (2026-12-05): a community space is never a bank target
+    // on an income-less street (mirrors the placement/acquisition gate).
+    if (!hasHealthyIncomeStream(state)) return;
     // Community spaces use their own placement value (AC2/AC3): neighbour
     // synergy + reputation − running cost − the business-preference penalty.
     const value = bestCommunitySpacePlacementValue(
@@ -724,6 +781,9 @@ export interface MainStreetAiStrategy extends AiStrategyBase {
  *     per-turn reputation) for a reputation boost (MS-0MURC6XO8005W57D); only
  *     enumerated when the close yields a positive reputation change, so the AI
  *     never gratuitously closes a reputation-positive card
+ *   - `intervene-thread`: one per presented option on every live storyline
+ *     thread (MS-0MWZ7C90G004G2FQ); omitted when the option's declared cost is
+ *     unaffordable, like every other priced presentation
  *   - `end-turn`: always included
  *
  * Every action returned here is guaranteed to be accepted by `executeAction`.
@@ -735,6 +795,10 @@ export function enumerateLegalActions(state: MainStreetState): PlayerAction[] {
   const actions: PlayerAction[] = [];
   const hand = state.hand ?? [];
   const emptySlots = getEmptySlots(state);
+  // Live storyline threads are run-scoped (shared in competitive play too), so
+  // the same presented intervention list serves both enumerations
+  // (MS-0MWZ7C90G004G2FQ).
+  const interventionActions = enumerateThreadInterventionActions(state);
 
   // ── Community Favour (CG-0MSTOATDQ005XDET) ────────────────
   // A FREE once-per-turn resource exchange (does not consume
@@ -770,6 +834,10 @@ export function enumerateLegalActions(state: MainStreetState): PlayerAction[] {
   if ((state.actionsRemaining ?? 1) <= 0) {
     return [
       ...actions,
+      // A free-intervention perk (MS-0MWZ7C7WH00578YD) substitutes for the
+      // action, so an intervention stays legal after the budget is spent —
+      // exactly like the free Community Favour fallback above.
+      ...(hasFreeIntervention(state.runPayoffs ?? [], state.turn) ? interventionActions : []),
       ...sameWeekCompositeUpgradeActions(state),
       ...sameWeekCompositeEventActions(state),
       { type: 'end-turn' },
@@ -777,10 +845,17 @@ export function enumerateLegalActions(state: MainStreetState): PlayerAction[] {
   }
 
   // ── buy-business (direct buy-and-place, pays immediately) ──
+  // The same-turn acquisition now charges the player's composite price, so
+  // the gate must use the applicable price (premium at 1 action, listed + 2
+  // actions at ≥ 2) rather than the bare listed cost
+  // (MS-0MXAX1TY40051RS8).
+  const acquisitionActions = state.actionsRemaining ?? 1;
   for (const card of state.market.cards) {
     if (card.family !== 'business' && card.family !== 'community-space') continue;
     for (const slotIndex of emptySlots) {
-      const result = canPurchaseBusiness(state, card.id, slotIndex);
+      const result = canPurchaseBusiness(state, card.id, slotIndex, {
+        actionsRemaining: acquisitionActions,
+      });
       if (result.legal) {
         actions.push({ type: 'buy-business', cardId: card.id, slotIndex });
       }
@@ -830,6 +905,15 @@ export function enumerateLegalActions(state: MainStreetState): PlayerAction[] {
   // Staff cards are hired straight from the general market row
   // (CG-0MT3KZOBZ005IRYE); never moved to the hand. Skip staff already
   // employed (same template) — one employee per role.
+  //
+  // Q3-A hire-and-place composite (MS-0MWEWIP02006VNFO): a BUSINESS-staff
+  // hire carries its chosen legal destination (`slotIndex`) so the member is
+  // placed at a business in the same action; when no legal destination exists
+  // the hire is not taken at all, so an AI hire is never silently inert (a
+  // Delivery Driver parked in the management company, wasting its salary).
+  // The destination is chosen deterministically (first legal slot) and no rng
+  // is drawn here, so seeded Monte-Carlo outcomes stay deterministic.
+  // Management-company staff hires stay as today (no destination step).
   const employedStaffTemplates = new Set(
     state.staffCards.map(s => s.id.replace(/-\d+$/, '')),
   );
@@ -839,7 +923,12 @@ export function enumerateLegalActions(state: MainStreetState): PlayerAction[] {
   for (const card of staffCards) {
     if (employedStaffTemplates.has(card.id.replace(/-\d+$/, ''))) continue;
     const result = canPurchaseStaff(state, card.id);
-    if (result.legal) {
+    if (!result.legal) continue;
+    if (staffCardScope(card) === 'business') {
+      const destination = firstLegalStaffPlacement(state, card);
+      if (destination === undefined) continue; // no legal destination — skip
+      actions.push({ type: 'hire-staff', cardId: card.id, slotIndex: destination });
+    } else {
       actions.push({ type: 'hire-staff', cardId: card.id });
     }
   }
@@ -923,10 +1012,45 @@ export function enumerateLegalActions(state: MainStreetState): PlayerAction[] {
     actions.push({ type: 'peek-incident-deck' });
   }
 
+  // ── intervene-thread (MS-0MWZ7C90G004G2FQ) ───────────────
+  // One action plus the option's declared cost steers one live thread; the
+  // greedy chain only takes it when its net value beats the alternatives, so
+  // it sits below the productive spending tiers (see chooseGreedyAction).
+  actions.push(...interventionActions);
+
   // ── end-turn ──────────────────────────────────────────────
   actions.push({ type: 'end-turn' });
 
   return actions;
+}
+
+/**
+ * Returns the first street-grid slot at which the given business-staff
+ * market card could legally be placed once hired (Q3-A hire-and-place,
+ * MS-0MWEWIP02006VNFO).
+ *
+ * Reuses the single shared placement predicate
+ * {@link canPlaceStaffCardOnBusiness} (business-type match, free employment
+ * slot, competitive ownership gate) so no second business-type or ownership
+ * check is introduced. The choice is deterministic — the lowest-index legal
+ * slot — and draws no `state.rng`, so seeded Monte-Carlo outcomes stay
+ * deterministic (baseline deltas are only the intended Q3-A consequence).
+ *
+ * @param state Current game state (read-only by convention).
+ * @param card  A business-staff card from the general market row.
+ * @returns The chosen destination slot, or `undefined` when no legal
+ *          destination exists (the hire is skipped).
+ */
+export function firstLegalStaffPlacement(
+  state: MainStreetState,
+  card: StaffCard,
+): number | undefined {
+  for (let slot = 0; slot < state.streetGrid.length; slot++) {
+    if (canPlaceStaffCardOnBusiness(state, card, slot).legal) {
+      return slot;
+    }
+  }
+  return undefined;
 }
 
 // ── RandomStrategy ──────────────────────────────────────────
@@ -970,6 +1094,10 @@ function bestEnabledFavourPlacement(
     let reward: number;
     let netValue: number;
     if (card.family === 'community-space') {
+      // Audit rejection (2026-12-05): a zero-income space only counts as the
+      // placement a favour exchange enables on a street that already earns a
+      // healthy income — the placement gate must not be bypassed here.
+      if (!hasHealthyIncomeStream(state)) return;
       const value = bestCommunitySpacePlacementValue(
         state,
         card,
@@ -1169,6 +1297,155 @@ function hasIncomeStream(state: MainStreetState, playerId?: number): boolean {
 }
 
 /**
+ * Per-turn base income the acting seat earns from its own placed businesses —
+ * the measure behind the community-space healthy-income gate (audit rejection
+ * of `MS-0MX5VC4C10071IW9`, 2026-12-05).
+ *
+ * Sums `baseIncome + incomeBonus` of every occupied street slot the seat
+ * owns: in single-player (N=1) every placed card belongs to the acting seat,
+ * and in competitive play only slots with `getSlotOwnerId === playerId`
+ * count. Community spaces contribute 0 (base income 0), so they can never
+ * satisfy their own gate; upgrades' income bonus is permanent and included.
+ *
+ * @param state    Current game state (read-only by convention).
+ * @param playerId Owner index; defaults to the active player.
+ * @returns Per-turn base income in coins.
+ */
+export function placedIncomePerTurn(
+  state: MainStreetState,
+  playerId?: number,
+): number {
+  const competitive = isCompetitiveMode(state);
+  const pid = playerId ?? state.activePlayerId ?? 0;
+  let total = 0;
+  for (let i = 0; i < state.streetGrid.length; i++) {
+    const card = state.streetGrid[i];
+    if (!card) continue;
+    if (competitive && getSlotOwnerId(state, i) !== pid) continue;
+    total += (card.baseIncome ?? 0) + (card.incomeBonus ?? 0);
+  }
+  return total;
+}
+
+/**
+ * Whether the seat's street is income-healthy enough to support a community
+ * space: per-turn income at or above {@link COMMUNITY_SPACE_MIN_INCOME}
+ * (see {@link placedIncomePerTurn}).
+ *
+ * @param state    Current game state (read-only by convention).
+ * @param playerId Owner index; defaults to the active player.
+ * @returns `true` when the seat earns a healthy income stream.
+ */
+export function hasHealthyIncomeStream(
+  state: MainStreetState,
+  playerId?: number,
+): boolean {
+  return placedIncomePerTurn(state, playerId) >= COMMUNITY_SPACE_MIN_INCOME;
+}
+
+// ── Staff hiring benefit gate (audit rejection of MS-0MX5VC4C10071IW9) ──
+
+/**
+ * Number of businesses the acting seat has placed on its street — the
+ * management surface a staff hire needs (audit rejection of
+ * `MS-0MX5VC4C10071IW9`, 2026-12-10: "the AI took on staff when they had no
+ * income and no businesses to manage").
+ *
+ * Community spaces are not counted: they have no employees to manage and no
+ * income for a salary to be paid out of, so a street of parks alone must not
+ * unlock hiring. Ownership follows {@link placedIncomePerTurn}: competitive
+ * play counts only the acting seat's slots, single-player counts them all.
+ *
+ * @param state    Current game state (read-only by convention).
+ * @param playerId Owner index; defaults to the active player.
+ * @returns Count of placed business (non-community-space) cards.
+ */
+export function placedBusinessCount(
+  state: MainStreetState,
+  playerId?: number,
+): number {
+  const competitive = isCompetitiveMode(state);
+  const pid = playerId ?? state.activePlayerId ?? 0;
+  let total = 0;
+  for (let i = 0; i < state.streetGrid.length; i++) {
+    const card = state.streetGrid[i];
+    if (!card || card.family !== 'business') continue;
+    if (competitive && getSlotOwnerId(state, i) !== pid) continue;
+    total++;
+  }
+  return total;
+}
+
+/**
+ * Total per-turn payroll of the seat's already-employed staff, using the same
+ * effective-salary helper the engine charges with (`computeStaffSalaryCost`
+ * over `getSalaryScopeSkills`), so an Operations Manager discount is reflected
+ * and the AI's affordability check cannot diverge from the real deduction
+ * (`applyStaffOngoingCosts`).
+ *
+ * @param state Current game state (read-only by convention).
+ * @returns Sum of effective per-turn salaries in coins.
+ */
+export function totalStaffSalaryPerTurn(state: MainStreetState): number {
+  return (state.staffCards ?? []).reduce(
+    (sum, member) =>
+      sum + computeStaffSalaryCost(getSalaryScopeSkills(member), member.ongoingCost ?? 0),
+    0,
+  );
+}
+
+/**
+ * Whether hiring `action`'s staff member delivers a **clear benefit** to the
+ * AI seat, rather than an unaffordable drain (audit rejection of
+ * `MS-0MX5VC4C10071IW9`, 2026-12-10).
+ *
+ * A hire clears the gate only when all three hold:
+ *
+ *  1. **There is a street to manage** — at least one placed *business*
+ *     ({@link placedBusinessCount}); community spaces alone never qualify.
+ *  2. **The street earns income** — `placedIncomePerTurn > 0`; a seat with no
+ *     income cannot pay a salary, so every hire would be a pure coin drain.
+ *  3. **The salary is covered by that income** — the seat's per-turn income
+ *     must cover its existing per-turn payroll plus the candidate's effective
+ *     salary ({@link totalStaffSalaryPerTurn}), so staff never cost more than
+ *     the street earns.
+ *
+ * The hire cost itself is already gated by `canPurchaseStaff` in the
+ * enumeration, and business-staff hires are only enumerated with a legal
+ * destination (`firstLegalStaffPlacement`), so this predicate adds the
+ * *benefit* test without duplicating either check. It is applied as a filter
+ * at the hire tier of {@link chooseGreedyAction} and as the hire's action
+ * score, so neither the greedy chain nor `BankingGreedyStrategy`'s best-spend
+ * comparison can choose a gated hire. Deterministic and RNG-free, so seeded
+ * replays are unaffected.
+ *
+ * @param state  Current game state (read-only by convention).
+ * @param action A `hire-staff` action from the market row.
+ * @returns `true` when the hire is worth taking.
+ */
+export function isStaffHireWorthwhile(
+  state: MainStreetState,
+  action: HireStaffAction,
+): boolean {
+  const card = state.market.cards.find(c => c.id === action.cardId);
+  if (!card || card.family !== 'staff') return false;
+
+  // 1. A street with no business has nothing for staff to manage.
+  if (placedBusinessCount(state) === 0) return false;
+
+  // 2. A seat without income cannot carry a salary at all.
+  const income = placedIncomePerTurn(state);
+  if (income <= 0) return false;
+
+  // 3. Payroll (existing + candidate, effective salaries) must fit in income.
+  const salary = computeStaffSalaryCost(
+    getSalaryScopeSkills(card),
+    card.ongoingCost ?? 0,
+  );
+  return income >= totalStaffSalaryPerTurn(state) + salary;
+}
+
+/**
  * Whether the acting seat owns a valid target business for `card` — a placed
  * business it owns named `targetBusiness` at exactly `requiredLevel`, still
  * below `maxLevel` (MS-0MV5VOIV40020KXT).
@@ -1224,7 +1501,7 @@ function ownsUpgradeTarget(
  */
 function isAcquisitionEligible(
   state: MainStreetState,
-  card: { family?: string; cost?: number },
+  card: { family?: string; cost?: number; id?: string },
   playerId?: number,
 ): boolean {
   if (card.family === 'business') {
@@ -1235,6 +1512,28 @@ function isAcquisitionEligible(
   }
   if (card.family === 'upgrade') {
     return ownsUpgradeTarget(state, card as UpgradeCard, playerId);
+  }
+  if (card.family === 'community-space') {
+    // Audit rejection (2026-12-05): a community space is never *hoarded*.
+    // Taking one to hand is only worth the day's action when the street
+    // already earns a healthy income, the card is affordable, and its best
+    // penalised placement value is positive — i.e. it would be placed now
+    // rather than parked in a hand full of zero-income parks.
+    if (!hasHealthyIncomeStream(state, playerId)) return false;
+    if (card.cost === undefined || card.id === undefined) return false;
+    const marketCard = state.market.cards.find(c => c.id === card.id);
+    if (!marketCard || marketCard.family !== 'community-space') return false;
+    if (computeEffectiveBusinessPurchaseCost(state, card.cost) > acquisitionCoins(state, playerId)) return false;
+    const horizon = isCompetitiveMode(state)
+      ? aiCompetitivePlanningHorizon(state, playerId)
+      : aiPlanningHorizon(state);
+    const value = bestCommunitySpacePlacementValue(
+      state,
+      marketCard as CommunitySpaceCard,
+      horizon,
+      COMMUNITY_SPACE_SCORE_PENALTY,
+    );
+    return value !== null && value.net > 0;
   }
   return true;
 }
@@ -1253,6 +1552,196 @@ function isAcquisitionEligible(
  *   acquisition gates ({@link isAcquisitionEligible}); a gated card scores 0
  *   so the caller's `> 0` check never selects it (MS-0MV5VOIV40020KXT).
  */
+/**
+ * How far above the seat's coin balance a business still counts as
+ * *reachable* for hand maintenance: within this multiple the AI holds the card
+ * so it can place it once the shortfall is earned
+ * (`MS-0MX6024GT006M5N4`, parent AC2).
+ *
+ * Calibration evidence: the canonical greedy Monte Carlo set is run with the
+ * constant at 2; a business at most twice the current balance is reachable
+ * within the planning horizon (`aiPlanningHorizon`), while a farther target is
+ * the hoarding the acquisition gate (`MS-0MV5VOIV40020KXT`) exists to stop.
+ */
+export const REACHABLE_BUSINESS_COST_MULTIPLE = 2;
+
+/**
+ * Coin-equivalent bonus added to a reachable business's acquisition score
+ * while the seat holds no business card at all.
+ *
+ * Placement-first priority can only place what the hand contains
+ * (`MS-0MX5VC4C10071IW9` AC2), so a hand with no business is worth fixing even
+ * when another card's listed cost is a little higher. The bonus is large
+ * enough to outrank any single comparable acquisition (an eligible upgrade or
+ * event) but is only applied when the hand is business-less — once a business
+ * is held, acquisition reverts to the plain lock-in value. Calibration
+ * (`MS-0MX6027IR009OU28`): the canonical set stays inside every guardrail with
+ * the bonus at 250, so it needs no retune.
+ */
+export const BUSINESS_IN_HAND_PREFERENCE_BONUS = 250;
+
+/**
+ * Coin reserve the AI must keep after a placement, by default
+ * (`MS-0MX6024YP001NC7A`, parent AC3, producer answer Q2 = B).
+ *
+ * A business whose net heuristic value is zero or negative may still be
+ * placed while the balance left behind stays at or above this floor — the
+ * "take a risk" bound. Debt is never taken on this path.
+ *
+ * Calibration evidence (`MS-0MX6027IR009OU28`, drift report on
+ * `55d42d13`): with the floor at 50 coins the canonical 200-seed / 60-turn set
+ * drifts +0.5pt win rate (Easy), +0.6pt (Medium) and 0.0pt (Hard) against the
+ * committed baseline, and coins/turn falls 1.8-3.1% — all far inside the
+ * +/-0.25 win-rate and 30% coin tolerances, so no retune was required. The
+ * floor is roughly half a day's typical income, so a placement can spend down a
+ * thin wallet but always leaves enough for the next market row.
+ */
+export const PLACEMENT_LIQUIDITY_FLOOR = 50;
+
+/**
+ * Maximum debt (negative coin balance) a *strong hand* may take on
+ * (`MS-0MX6025ZO0051IKZ`, parent AC3 strong-hand exception).
+ *
+ * The resulting balance must stay at or above `-MAX_PLACEMENT_DEBT`; beyond it
+ * the placement is refused, so a single risky turn can never reach bankruptcy.
+ * The bailout loan path (`MS-0MVPWS9L9001PVXG`) covers the temporary negative
+ * balance in the meantime. Calibration evidence (`MS-0MX6027IR009OU28`): no
+ * legal placement path can currently breach it (engine legality requires
+ * affordability), and the canonical Monte Carlo set shows no bailout-driven
+ * drift, so the ceiling stays at 200 coins.
+ */
+export const MAX_PLACEMENT_DEBT = 200;
+
+/**
+ * Synergy matches a business placement must anchor to count as a *strong
+ * synergistic cluster* for the strong-hand exception (parent AC3, definition
+ * of **strong hand** in `MS-0MX5VC4C10071IW9`).
+ *
+ * Calibration evidence: two matching neighbours is the smallest cluster the
+ * community-space scoring treats as genuinely anchored
+ * (`MS-0MUX8J9KJ005ZKDW`), so the exception cannot fire on a lone card. The
+ * canonical Monte Carlo set (`MS-0MX6027IR009OU28`) stays inside every guardrail
+ * with this threshold, so it needs no retune.
+ */
+export const STRONG_HAND_SYNERGY_MATCH_THRESHOLD = 2;
+
+/**
+ * Best number of synergy matches a card would anchor anywhere on the street.
+ *
+ * Counts, for every empty slot, the placed neighbours sharing at least one
+ * `synergyTypes` entry with *card*, and returns the best count.
+ *
+ * @param state Current game state (read-only).
+ * @param card  Card being considered for placement.
+ * @returns The largest neighbour match count across empty slots (0 when
+ *          nothing matches or no slot is free).
+ */
+function bestSynergyMatchCount(
+  state: MainStreetState,
+  card: BusinessCard,
+): number {
+  const cardTypes = new Set(card.synergyTypes ?? []);
+  if (cardTypes.size === 0) return 0;
+  let best = 0;
+  for (let slot = 0; slot < state.streetGrid.length; slot += 1) {
+    if (state.streetGrid[slot] !== null) continue;
+    let count = 0;
+    for (const neighbourIndex of neighbors(slot)) {
+      const neighbour = state.streetGrid[neighbourIndex];
+      if (!neighbour) continue;
+      if ((neighbour.synergyTypes ?? []).some(type => cardTypes.has(type))) {
+        count += 1;
+      }
+    }
+    if (count > best) best = count;
+  }
+  return best;
+}
+
+/**
+ * Whether placing a card costing *cost* coins stays inside the AI's risk
+ * bounds (`MS-0MX6024YP001NC7A`, parent AC3).
+ *
+ * The default path may spend a business's cost only while the balance left
+ * behind stays at or above {@link PLACEMENT_LIQUIDITY_FLOOR}; a
+ * {@link isStrongHand strong hand} relaxes the floor to the debt ceiling
+ * (`-MAX_PLACEMENT_DEBT`), which is the producer-agreed exception.
+ *
+ * Note that engine legality already requires affordability, so a purchase can
+ * never by itself push the balance negative — the ceiling is a defensive bound
+ * that keeps any future placement path (composite plays, discounts, deferred
+ * payment) inside the same contract.
+ *
+ * @param state Current game state (read-only).
+ * @param cost  Coins the placement would spend.
+ * @returns `true` when the resulting balance is acceptable for this hand.
+ */
+export function isPlacementRiskAffordable(
+  state: MainStreetState,
+  cost: number,
+): boolean {
+  const remaining = state.resourceBank.coins - cost;
+  const floor = isStrongHand(state) ? -MAX_PLACEMENT_DEBT : PLACEMENT_LIQUIDITY_FLOOR;
+  return remaining >= floor;
+}
+
+/**
+ * Whether the hand is *strong* for risk purposes (`MS-0MX6024YP001NC7A`,
+ * parent AC3).
+ *
+ * A strong hand is the producer-agreed exception to the no-debt rule: the AI
+ * may risk a negative coin balance (covered by the bailout loan) up to
+ * {@link MAX_PLACEMENT_DEBT} to finish a placement that materially improves its
+ * street. It is true when the hand holds either
+ *
+ *  - (a) a business **and an upgrade targeting it** (`targetBusiness` matches
+ *    the business's `name`), or
+ *  - (b) a business whose best placement anchors at least
+ *    {@link STRONG_HAND_SYNERGY_MATCH_THRESHOLD} synergy neighbours.
+ *
+ * Community spaces never make a hand strong: they are not businesses.
+ *
+ * @param state Current game state (read-only).
+ * @returns `true` when the hand qualifies for the debt-taking exception.
+ */
+export function isStrongHand(state: MainStreetState): boolean {
+  const hand = state.hand ?? [];
+  const businesses = hand.filter(
+    (card): card is BusinessCard => card.family === 'business',
+  );
+  if (businesses.length === 0) return false;
+  const upgrades = hand.filter(
+    (card): card is UpgradeCard => card.family === 'upgrade',
+  );
+  const hasMatchingUpgrade = businesses.some(business =>
+    upgrades.some(upgrade => upgrade.targetBusiness === business.name),
+  );
+  if (hasMatchingUpgrade) return true;
+  return businesses.some(
+    business =>
+      bestSynergyMatchCount(state, business) >=
+      STRONG_HAND_SYNERGY_MATCH_THRESHOLD,
+  );
+}
+
+/** Whether the seat currently holds at least one business card. */
+function holdsBusinessCard(state: MainStreetState): boolean {
+  return (state.hand ?? []).some(card => card.family === 'business');
+}
+
+/**
+ * Whether *card* is affordable now, or close enough to be *reachable* — within
+ * {@link REACHABLE_BUSINESS_COST_MULTIPLE} times the seat's current coins.
+ */
+export function isReachableBusinessCard(
+  state: MainStreetState,
+  card: { cost: number },
+): boolean {
+  const coins = state.resourceBank.coins;
+  if (card.cost <= coins) return true;
+  return coins > 0 && card.cost <= coins * REACHABLE_BUSINESS_COST_MULTIPLE;
+}
+
 function scoreMarketAcquisition(
   state: MainStreetState,
   action: MoveToHandAction | BuyEventAction,
@@ -1262,8 +1751,51 @@ function scoreMarketAcquisition(
   }
   const card = state.market.cards.find(c => c.id === action.cardId);
   if (!card) return 0;
+  // The MS-0MV5VOIV40020KXT gates run first and are unchanged: an unaffordable
+  // business with no income stream, or an upgrade without an owned target,
+  // still scores 0 and is never taken.
   if (!isAcquisitionEligible(state, card)) return 0;
+  // Business-in-hand maintenance (parent AC2): while the hand holds no
+  // business, a reachable business outranks any comparable acquisition so the
+  // placement-first chain always has something to place.
+  if (
+    card.family === 'business' &&
+    !holdsBusinessCard(state) &&
+    isReachableBusinessCard(state, card)
+  ) {
+    return card.cost + BUSINESS_IN_HAND_PREFERENCE_BONUS;
+  }
   return card.cost;
+}
+
+/**
+ * Discard candidates for a full hand, protecting the seat's last business card
+ * (`MS-0MX6024GT006M5N4`, parent AC2).
+ *
+ * The discard tier values freeing a hand slot against the reputation paid, and
+ * previously could pick the last business card as the cheapest card to let go
+ * — leaving placement-first with nothing to place. The last business card is
+ * therefore excluded whenever any other card is discardable; if it is the only
+ * card left, it stays a candidate so the hand can still be freed.
+ *
+ * @param state        Current game state (read-only).
+ * @param legalActions Enumerated legal actions.
+ * @returns The `discard-from-hand` candidates to rank.
+ */
+export function discardCandidates(
+  state: MainStreetState,
+  legalActions: PlayerAction[],
+): DiscardFromHandAction[] {
+  const discards = legalActions.filter(
+    a => a.type === 'discard-from-hand',
+  ) as DiscardFromHandAction[];
+  const hand = state.hand ?? [];
+  const businessCount = hand.filter(card => card.family === 'business').length;
+  if (businessCount > 1) return discards;
+  const withoutLastBusiness = discards.filter(
+    a => hand[a.handIndex]?.family !== 'business',
+  );
+  return withoutLastBusiness.length > 0 ? withoutLastBusiness : discards;
 }
 
 /**
@@ -1323,7 +1855,42 @@ function isPlacementEligible(
     family = (state.hand ?? [])[action.handIndex]?.family;
   }
   if (family !== 'community-space') return true;
-  return score > 0;
+  // Audit rejection (2026-12-05): a community space is only eligible on a
+  // street that already earns a healthy income, on top of the positive-score
+  // gate — however valuable its synergy anchor, it may not be built while the
+  // street has no income of its own.
+  return hasHealthyIncomeStream(state) && score > 0;
+}
+
+/**
+ * Whether a business placement must be accepted even though its naive net
+ * score is non-positive (`MS-0MX6025H8003L6KB`, parent AC3, producer Q2 = B).
+ *
+ * `aiPlanningHorizon` discounts future income late in a run, so a genuinely
+ * useful marginal business can score at or below zero. The AI therefore takes
+ * such a placement while the balance left behind stays at or above
+ * {@link PLACEMENT_LIQUIDITY_FLOOR} (or, for a {@link isStrongHand strong hand},
+ * inside {@link MAX_PLACEMENT_DEBT}) — see
+ * {@link isPlacementRiskAffordable}.
+ *
+ * Community spaces are deliberately excluded: they keep their positive-score
+ * gate (`COMMUNITY_SPACE_SCORE_PENALTY`, MS-0MUX8J9KJ005ZKDW), so this change
+ * only ever admits income-producing businesses.
+ *
+ * @param state Current game state (read-only).
+ * @param card  Business/community-space card being placed.
+ * @param score The naive net placement score.
+ * @returns `true` when the placement is acceptable under bounded risk.
+ */
+function isRiskAcceptablePlacement(
+  state: MainStreetState,
+  card: BusinessCard | CommunitySpaceCard,
+  score: number,
+  price: number = computeEffectiveBusinessPurchaseCost(state, card.cost),
+): boolean {
+  if (score > 0) return true;
+  if (card.family !== 'business') return false;
+  return isPlacementRiskAffordable(state, price);
 }
 
 /**
@@ -1342,6 +1909,55 @@ export const RandomStrategy: MainStreetAiStrategy = {
 };
 
 // ── Greedy spending routine ─────────────────────────────────
+
+/**
+ * Whether *action* directly enables a business placement that can still be
+ * taken this turn — the same-turn enabler exception to placement-first.
+ *
+ * Placement-first (`MS-0MX5VC4C10071IW9` AC1) means an affordable, legally
+ * placeable business outranks every action that does not create or raise a
+ * placement. Three kinds of action can:
+ *
+ *  - a **free same-week composite play** (`play-upgrade-from-hand` /
+ *    `play-event-from-hand` for a card moved to hand this turn) costs no
+ *    action, so it lifts value *and* leaves the placement budget intact
+ *    (CG-0MT40HTYN008TJ6Q, CG-0MTH5CC4H003Q4B3);
+ *  - a **move-to-hand of an affordable business** when a second action remains
+ *    to spend on placing it, and the hand has capacity for it;
+ *  - (nothing else — buying an upgrade, playing a held event, hiring staff or
+ *    banking consume the action without creating a placement.)
+ *
+ * @param state  Current game state (read-only).
+ * @param action Candidate action to classify.
+ * @returns `true` when taking *action* leaves a business placement reachable
+ *          in the same turn.
+ */
+export function enablesBusinessPlacement(
+  state: MainStreetState,
+  action: PlayerAction,
+): boolean {
+  if (action.type === 'play-upgrade-from-hand') {
+    return isFreeSameWeekUpgradePlay(state, action.handIndex);
+  }
+  if (action.type === 'play-event-from-hand') {
+    return isFreeSameWeekEventPlay(state, action.handIndex);
+  }
+  if (action.type === 'move-to-hand') {
+    // The move spends one action; a placement must remain affordable *after*
+    // it, so require a second action, an empty slot and a free hand slot.
+    if ((state.actionsRemaining ?? 0) < 2) return false;
+    if (!state.streetGrid.some(slot => slot === null)) return false;
+    const hand = state.hand ?? [];
+    if (hand.length >= (state.maxHandSize ?? 3)) return false;
+    const card = state.market.cards.find(c => c.id === action.cardId);
+    if (!card || card.family !== 'business') return false;
+    // Reachable, not merely present: the placement must be affordable and the
+    // acquisition gates (MS-0MV5VOIV40020KXT) must accept the card.
+    if (state.resourceBank.coins < card.cost) return false;
+    return isAcquisitionEligible(state, card);
+  }
+  return false;
+}
 
 /**
  * Selects the best *free* same-week composite play (upgrade apply or event
@@ -1370,19 +1986,33 @@ function pickFreeCompositePlay(
 /**
  * Shared greedy spending routine following the PRD M3 priority chain:
  *
- *   0. Free same-week composite play (no action cost)
+ *   0. Free same-week composite play (no action cost — a same-turn enabler)
  *   1. Play an affordable business from hand (best synergy placement)
- *   2. Play an affordable upgrade from hand
- *   3. Buy an upgrade (highest income gain per coin)
- *   4. Buy a business (best synergy placement)
+ *   2. Buy a business (best synergy placement; promoted ahead of upgrades)
+ *   3. Play an affordable (action-costing) upgrade from hand
+ *   4. Buy an upgrade (highest income gain per coin)
  *   5. Spend the action on the best market acquisition
  *   6. Play a held Investment event with positive ROI
  *   7. Close a nuisance street card for a reputation boost
  *      (MS-0MURC6XO8005W57D)
  *   8. Discard from a full hand
- *   9. Community Favour fallback
- *  10. Hire staff
- *  11. End turn
+ *   9. Steer a live storyline thread when the intervention's net value is
+ *      positive (MS-0MWZ7C90G004G2FQ)
+ *  10. Community Favour fallback
+ *  11. Hire staff
+ *  12. End turn
+ *
+ * **Placement-first ordering (`MS-0MX5VC4C10071IW9` AC1).** Business placement
+ * is the chain's default intent: an affordable business is played from hand or
+ * bought from the market *before* any action that does not itself enable a
+ * placement this turn (upgrade apply or purchase, market acquisition, staff,
+ * banking). The only actions allowed ahead of a placement are the free
+ * same-week composite play at Priority 0, and — when no placement is directly
+ * available — an enabling acquisition in the acquisition tier, both classified
+ * by {@link enablesBusinessPlacement}. A `move-to-hand` never outranks an
+ * affordable placement: buying the card *is* the placement, so the direct buy
+ * wins; the move classification matters only when the direct purchase is
+ * unavailable.
  *
  * This is the pure greedy baseline: it never banks actions with budget still
  * available. {@link BankingGreedyStrategy} layers the hoarding gate on top
@@ -1409,10 +2039,15 @@ const chooseGreedyAction = (
     // Priority 0: a free same-week composite play (upgrade apply or event
     // play) consumes no action, so it is taken before anything that spends
     // the budget — the rest of the day's plays stay available
-    // (CG-0MT40HTYN008TJ6Q, CG-0MTH5CC4H003Q4B3).
-    const freeComposite = pickFreeCompositePlay(state, legalActions, rng);
-    if (freeComposite) {
-      return freeComposite;
+    // (CG-0MT40HTYN008TJ6Q, CG-0MTH5CC4H003Q4B3). Classified as a same-turn
+    // enabler: it can only raise a placement, never displace one.
+    const enablingFreePlays = legalActions.filter(
+      a =>
+        (a.type === 'play-upgrade-from-hand' || a.type === 'play-event-from-hand') &&
+        enablesBusinessPlacement(state, a),
+    );
+    if (enablingFreePlays.length > 0) {
+      return pickBest(enablingFreePlays, a => scoreAction(state, a), rng);
     }
 
     // Priority 1: play an affordable business from hand (cost-at-play) with
@@ -1420,33 +2055,62 @@ const chooseGreedyAction = (
     // their score clears the business-preference penalty (AC2/AC3).
     const handBusinessActions = (legalActions.filter(
       a => a.type === 'play-business-from-hand',
-    ) as PlayBusinessFromHandAction[]).filter(a =>
-      isPlacementEligible(state, a, scorePlayBusinessFromHandAction(state, a)),
-    );
+    ) as PlayBusinessFromHandAction[]).filter(a => {
+      const card = (state.hand ?? [])[a.handIndex] as
+        | BusinessCard
+        | CommunitySpaceCard
+        | undefined;
+      if (!card) return false;
+      const score = scorePlayBusinessFromHandAction(state, a);
+      // Community spaces keep their positive-score gate; a business may be
+      // placed at non-positive value while it stays inside the liquidity bound
+      // (MS-0MX6025H8003L6KB).
+      return isPlacementEligible(state, a, score) && isRiskAcceptablePlacement(state, card, score);
+    });
     if (handBusinessActions.length > 0) {
       return pickBest(handBusinessActions, a => scorePlayBusinessFromHandAction(state, a), rng);
     }
 
-    // Priority 2: play an affordable upgrade from hand (cost-at-play). Upgrades
+    // Priority 2: buy business for best synergy placement (direct, immediate
+    // pay) — promoted ahead of every upgrade/staff/acquisition tier so a
+    // placeable business is the default spend (MS-0MX5VC4C10071IW9 AC1).
+    // Community spaces only qualify when their score clears the
+    // business-preference penalty (AC2/AC3).
+    const businessActions = (legalActions.filter(a => a.type === 'buy-business') as BuyBusinessAction[])
+      .filter(a => {
+        const card = state.market.cards.find(c => c.id === a.cardId);
+        // `buy-business` is enumerated only for business / community-space
+        // cards, so narrowing here is safe (and keeps the risk gate typed).
+        if (!card || (card.family !== 'business' && card.family !== 'community-space')) {
+          return false;
+        }
+        const score = scoreBusinessAction(state, a);
+        const cardPricing = computeBusinessAcquisitionPricing(
+          state,
+          card.cost,
+          a.slotIndex,
+          state.actionsRemaining ?? 1,
+        );
+        return (
+          isPlacementEligible(state, a, score) &&
+          isRiskAcceptablePlacement(state, card, score, cardPricing.price)
+        );
+      });
+    if (businessActions.length > 0) {
+      return pickBest(businessActions, a => scoreBusinessAction(state, a), rng);
+    }
+
+    // Priority 3: play an affordable upgrade from hand (cost-at-play). Upgrades
     // held from a previous day consume the daily action; the free same-week
     // composite was already handled by Priority 0 above.
     if (handUpgradeActions.length > 0) {
       return pickBest(handUpgradeActions, a => scorePlayUpgradeFromHandAction(state, a), rng);
     }
 
-    // Priority 3: buy upgrades (highest income gain per coin)
+    // Priority 4: buy upgrades (highest income gain per coin)
     const upgradeActions = legalActions.filter(a => a.type === 'buy-upgrade') as BuyUpgradeAction[];
     if (upgradeActions.length > 0) {
       return pickBest(upgradeActions, a => scoreUpgradeAction(state, a), rng);
-    }
-
-    // Priority 4: buy business for best synergy placement (direct, immediate
-    // pay). Community spaces only qualify when their score clears the
-    // business-preference penalty (AC2/AC3).
-    const businessActions = (legalActions.filter(a => a.type === 'buy-business') as BuyBusinessAction[])
-      .filter(a => isPlacementEligible(state, a, scoreBusinessAction(state, a)));
-    if (businessActions.length > 0) {
-      return pickBest(businessActions, a => scoreBusinessAction(state, a), rng);
     }
 
     // Priority 5: spend this week's action on the best market acquisition.
@@ -1495,7 +2159,9 @@ const chooseGreedyAction = (
     // Discarding costs the card's coin value in reputation, so only take it
     // when the capacity benefit outweighs the reputation loss; prefer the
     // lowest-cost card when several are worth discarding (CG-0MTQ7KUVF009ELQK).
-    const discardActions = legalActions.filter(a => a.type === 'discard-from-hand');
+    // The seat's last business card is protected while anything else can be
+    // discarded (parent AC2, {@link discardCandidates}).
+    const discardActions = discardCandidates(state, legalActions);
     if (discardActions.length > 0) {
       const best = pickBest(discardActions, a => scoreAction(state, a), rng);
       if (scoreAction(state, best) > 0) {
@@ -1503,7 +2169,24 @@ const chooseGreedyAction = (
       }
     }
 
-    // Priority 9: Community Favour fallback (CG-0MSTOATDQ005XDET).
+    // Priority 9: steer a live storyline thread (MS-0MWZ7C90G004G2FQ).
+    // A priced intervention costs the day's action, so it is only taken when
+    // its net value is positive and no productive placement/upgrade/acquisition
+    // beat it to the budget — "spend only when it beats its alternative uses
+    // of the action". `scoreThreadIntervention` returns 0 for any option that
+    // is not currently presented (unaffordable/condition-blocked), so this tier
+    // can never reach an intervention the engine would refuse.
+    const interventionActions = legalActions.filter(
+      a => a.type === 'intervene-thread',
+    ) as InterveneThreadAction[];
+    if (interventionActions.length > 0) {
+      const bestIntervention = pickBest(interventionActions, a => scoreAction(state, a), rng);
+      if (scoreAction(state, bestIntervention) > 0) {
+        return bestIntervention;
+      }
+    }
+
+    // Priority 10: Community Favour fallback (CG-0MSTOATDQ005XDET).
     // A FREE once-per-turn exchange, reached only when nothing more
     // productive is available (no purchases/plays/moves). Only fires when
     // the best favour action is genuinely value-creating (score > 1:
@@ -1522,20 +2205,52 @@ const chooseGreedyAction = (
       }
     }
 
-    // Priority 10: hire staff from the market row (CG-0MT3KZOBZ005IRYE).
+    // Priority 11: hire staff from the market row (CG-0MT3KZOBZ005IRYE).
     // Reached when no more productive purchase/play/move is available.
     // Hiring adds hand capacity and staff perks (GM actions, Accountant
-    // refresh discount, ...), which beats ending the day early.
-    const hireActions = legalActions.filter(
+    // refresh discount, ...), which beats ending the day early — but only
+    // when it has a clear benefit: a street to manage, income, and payroll
+    // the income can carry (audit rejection of MS-0MX5VC4C10071IW9,
+    // 2026-12-10; see {isStaffHireWorthwhile}).
+    const hireActions = (legalActions.filter(
       a => a.type === 'hire-staff',
-    ) as HireStaffAction[];
+    ) as HireStaffAction[]).filter(a => isStaffHireWorthwhile(state, a));
     if (hireActions.length > 0) {
       return pickBest(hireActions, a => scoreAction(state, a), rng);
     }
 
-    // Priority 11: end turn
+    // Priority 12: end turn
     return { type: 'end-turn' };
 };
+
+/**
+ * A business placement the greedy chain would actually take this turn.
+ *
+ * Mirrors the Priority 1 / Priority 2 filters of {@link chooseGreedyAction}:
+ * the action must be legal (already true for an enumerated action) *and*
+ * placement-eligible, so a community space whose score does not clear
+ * {@link COMMUNITY_SPACE_SCORE_PENALTY} is never treated as a placement.
+ *
+ * @param state  Current game state (read-only).
+ * @param action Candidate action to classify.
+ * @returns `true` for a viable `play-business-from-hand` / `buy-business`.
+ */
+function isViableBusinessPlacement(
+  state: MainStreetState,
+  action: PlayerAction,
+): boolean {
+  if (action.type === 'buy-business') {
+    return isPlacementEligible(state, action, scoreBusinessAction(state, action));
+  }
+  if (action.type === 'play-business-from-hand') {
+    return isPlacementEligible(
+      state,
+      action,
+      scorePlayBusinessFromHandAction(state, action),
+    );
+  }
+  return false;
+}
 
 // ── GreedyStrategy ──────────────────────────────────────────
 
@@ -1570,6 +2285,13 @@ export const GreedyStrategy: MainStreetAiStrategy = {
  *
  * At bank cap (2) or with no actions remaining the bank option scores 0, so
  * the cap needs no special case (AC4).
+ *
+ * **Placement-first guard (`MS-0MX5VC4C10071IW9` AC1).** Banking never outranks
+ * a viable business placement, nor an action that enables one this same turn
+ * ({@link enablesBusinessPlacement}): with either available the strategy
+ * delegates straight to the greedy chain. "Smarter" must not mean "hoarding
+ * while the street stands empty" — banking only pays when nothing placeable is
+ * in reach (`MS-0MX6023DW001W6F1`).
  */
 export const BankingGreedyStrategy: MainStreetAiStrategy = {
   name: 'BankingGreedy',
@@ -1582,6 +2304,17 @@ export const BankingGreedyStrategy: MainStreetAiStrategy = {
     const freeComposite = pickFreeCompositePlay(state, legalActions, rng);
     if (freeComposite) {
       return freeComposite;
+    }
+
+    // Placement-first (MS-0MX5VC4C10071IW9 AC1): never bank an action away
+    // while a business can be placed, or while an action can set one up this
+    // turn. Banking stays available whenever neither exists, so the bank cap,
+    // pipeline look-ahead and difficulty scaling are untouched.
+    const placementAvailable = legalActions.some(
+      a => isViableBusinessPlacement(state, a) || enablesBusinessPlacement(state, a),
+    );
+    if (placementAvailable) {
+      return chooseGreedyAction(state, rng, legalActions);
     }
 
     // Deliberate hoarding: bank only when the expected value of the banked
@@ -1769,8 +2502,24 @@ function scoreBusinessAction(
   if (!card) return 0;
 
   const horizon = aiPlanningHorizon(state);
+  // Charge the same applicable composite price the engine will deduct
+  // (premium at 1 action, listed + 2 actions at ≥ 2) so valuation cannot
+  // disagree with the charge (MS-0MXAX1TY40051RS8).
+  const pricing = computeBusinessAcquisitionPricing(
+    state,
+    card.cost,
+    action.slotIndex,
+    state.actionsRemaining ?? 1,
+  );
   if (card.family === 'community-space') {
-    return scoreCommunitySpacePlacement(state, card, action.slotIndex, horizon);
+    return scoreCommunitySpacePlacement(
+      state,
+      card,
+      action.slotIndex,
+      horizon,
+      undefined,
+      pricing.price,
+    );
   }
 
   // Simulate placement: shallow-clone the grid and insert the new card
@@ -1784,7 +2533,7 @@ function scoreBusinessAction(
     state.config.synergyBonusPerNeighbor,
   );
 
-  return (card.baseIncome + projectedSynergyBonus) * horizon - computeEffectiveBusinessPurchaseCost(state, card.cost);
+  return (card.baseIncome + projectedSynergyBonus) * horizon - pricing.price;
 }
 
 /**
@@ -1885,6 +2634,142 @@ function scorePlayEventFromHandAction(
   return projectEventCoinDelta(state, card) + card.reputationDelta - card.cost;
 }
 
+// ── Storyline thread policy (MS-0MWZ7C90G004G2FQ) ──────────
+//
+// Beats need no new AI path: a due beat supplies the week's incident through
+// the ordinary `pendingEventChoice` seam, so `decideEventChoice` (cost-aware,
+// RNG-free) already resolves it in headless and competitive runs. The only new
+// decision is whether to spend an action steering a live thread, which lives
+// here so the greedy chain can value it against its alternative uses.
+
+/**
+ * Coin-equivalent value of defusing a thread before its fuse expires: it earns
+ * the arc's run perk and avoids its burnout scar, and it keeps the escalated
+ * beat out of the week's incident slot.
+ */
+export const THREAD_INTERVENTION_DEFUSE_VALUE = 400;
+
+/**
+ * Value of an intervention branch that advances the fuse instead of ending the
+ * arc. Advance is a real (if small) setback — the thread is one week closer to
+ * its beat — so a branch that only advances never outranks ending the turn on
+ * its own; it can still pay when its declared `extraEffect` is generous.
+ */
+export const THREAD_INTERVENTION_ADVANCE_VALUE = -150;
+
+/** Coin-equivalent value of one free-intervention grant (one saved action). */
+export const THREAD_INTERVENTION_GRANT_VALUE = 200;
+
+/**
+ * Coin-equivalent value of one run payoff shape (`MS-0MWZ7C7WH00578YD`).
+ *
+ * Interpreted from the same declarative data the engine applies, so a new arc
+ * payoff profile needs no policy change. Reputation and coins are both worth
+ * one final-score point, so the magnitudes stay comparable to the other
+ * action scores.
+ *
+ * @param shape   The declarative payoff shape.
+ * @param horizon The AI planning horizon (weeks a per-week effect is valued over).
+ */
+export function runPayoffScoreValue(shape: RunPayoffShape, horizon: number): number {
+  switch (shape.type) {
+    case 'income-multiplier':
+      // Percentage income swing expressed in coin-equivalent units.
+      return Math.round((shape.multiplier - 1) * 1000);
+    case 'reputation-per-week':
+      return shape.amount * horizon;
+    case 'free-intervention':
+      return Math.max(0, shape.grants) * THREAD_INTERVENTION_GRANT_VALUE;
+    default:
+      return 0;
+  }
+}
+
+/**
+ * Scores steering one live storyline thread with the chosen intervention
+ * option (MS-0MWZ7C90G004G2FQ).
+ *
+ * The score is the option's **net value against letting the thread run**:
+ *
+ *   score = branch value + (extraEffect − cost)
+ *
+ * where `branch value` is {@link THREAD_INTERVENTION_DEFUSE_VALUE} plus the
+ * arc's declared perk and minus the burnout scar it avoids for a branch that
+ * ends the arc, and {@link THREAD_INTERVENTION_ADVANCE_VALUE} for a branch
+ * that only advances the fuse. The declared `cost` is what the option spends and
+ * `extraEffect` is what it grants, both in coin-equivalent units (reputation
+ * valued 1:1, matching the final score).
+ *
+ * The option must come from {@link getThreadInterventionOptions} — the same
+ * draw-time filtered list the player sees — so an unaffordable or
+ * condition-blocked option scores 0 and is never chosen; resolution can then
+ * never throw for an insufficient budget. The branch is selected by the shared
+ * declarative resolver, so the policy reads exactly the state the engine will
+ * read, and no RNG is drawn.
+ *
+ * @param state   Current game state (read-only). In competitive mode the acting
+ *                seat's wallet must be bound onto `state` (`bindCompetitiveSeat`).
+ * @param action  The intervention action to score.
+ * @param horizon Planning horizon for per-week payoff values (defaults to the
+ *                single-player horizon).
+ * @returns Numeric score (higher is better); 0 when the thread is settled or
+ *          the option is not currently presented.
+ */
+export function scoreThreadIntervention(
+  state: MainStreetState,
+  action: InterveneThreadAction,
+  horizon: number = aiPlanningHorizon(state),
+): number {
+  const thread = storylineThreadFor(state.storylineThreads ?? [], action.threadId);
+  if (!thread || !isStorylineInterventionLive(thread)) return 0;
+  const option = getThreadInterventionOptions(state, action.threadId).find(
+    (candidate) => candidate.label === action.optionLabel,
+  );
+  // Not presented (unaffordable or condition-blocked): never a legal choice.
+  if (!option) return 0;
+  const branch = selectInterventionSuccessor(state, option);
+  const profile = storylinePayoffProfile(thread.id);
+  const branchValue =
+    branch.successorId === null
+      ? THREAD_INTERVENTION_DEFUSE_VALUE +
+        runPayoffScoreValue(profile.perk, horizon) -
+        runPayoffScoreValue(profile.debuff, horizon)
+      : THREAD_INTERVENTION_ADVANCE_VALUE;
+  const cost = (option.cost?.coins ?? 0) + (option.cost?.reputation ?? 0);
+  const extra =
+    (option.extraEffect?.coins ?? 0) + (option.extraEffect?.reputation ?? 0);
+  return branchValue + extra - cost;
+}
+
+/**
+ * Every intervention the presented list offers on a live thread.
+ *
+ * Threads are **run-scoped**, including in competitive play (one shared
+ * `storylineThreads` list, never per-seat copies), so both single-player and
+ * competitive enumeration use this helper. The option list is the same
+ * draw-time compiled list the player sees, so a priced the seat cannot pay is
+ * absent rather than offered and then refused.
+ *
+ * @param state Current game state (read-only).
+ * @returns One `intervene-thread` action per presented option, thread order.
+ */
+export function enumerateThreadInterventionActions(
+  state: MainStreetState,
+): InterveneThreadAction[] {
+  const actions: InterveneThreadAction[] = [];
+  for (const thread of state.storylineThreads ?? []) {
+    if (!isStorylineInterventionLive(thread)) continue;
+    for (const option of getThreadInterventionOptions(state, thread.id)) {
+      actions.push({
+        type: 'intervene-thread',
+        threadId: thread.id,
+        optionLabel: option.label,
+      });
+    }
+  }
+  return actions;
+}
+
 // ── Public Scoring API ──────────────────────────────────────
 
 /**
@@ -1899,6 +2784,9 @@ function scorePlayEventFromHandAction(
  *   - `close-business`: the card's reputation consequence in coin-equivalent
  *                     value minus the card's lost income over the horizon
  *                     (MS-0MURC6XO8005W57D)
+ *   - `intervene-thread`: net value of steering a live storyline thread
+ *                     ({@link scoreThreadIntervention}), 0 when the
+ *                     intervention is not presented (MS-0MWZ7C90G004G2FQ)
  *   - `end-turn`:     0 (baseline / fallback)
  *
  * `horizon` is the AI planning horizon derived from the distance to the
@@ -1945,13 +2833,18 @@ export function scoreAction(state: MainStreetState, action: PlayerAction): numbe
       return 0;
     case 'close-business':
       return scoreCloseBusinessAction(state, action);
+    case 'intervene-thread':
+      return scoreThreadIntervention(state, action);
     // Action economy actions (CG-0MSTOF1N5005PK2R). Minimal scoring for now;
     // the AI strategy child (CG-0MSX41S7I009MMZN) refines budget-aware scoring.
     case 'buy-and-place':
       return scoreBusinessAction(state, { type: 'buy-business', cardId: action.cardId, slotIndex: action.slotIndex });
     case 'hire-staff':
-      // Net value of expanded hand slots vs. cost + ongoing cost (rough estimate).
-      return 2;
+      // Net value of expanded hand slots vs. cost + ongoing cost (rough
+      // estimate) — but a hire with no clear benefit scores 0, exactly like
+      // ending the day, so it is never chosen as a spend (audit rejection of
+      // MS-0MX5VC4C10071IW9, 2026-12-10; see {isStaffHireWorthwhile}).
+      return isStaffHireWorthwhile(state, action) ? 2 : 0;
     case 'peek-incident-deck':
       // Staff peek skill (CG-0MSXOW6GN008ZSMN): foresight is mildly useful,
       // but a greedy heuristic cannot exploit the revealed card, so it scores
@@ -2291,6 +3184,10 @@ export function enumerateCompetitiveLegalActions(
   const maxHandSize = state.maxHandSize ?? 3;
   const emptySlots = competitiveEmptySlots(state);
   const actions: PlayerAction[] = [];
+  // Threads are run-scoped: the acting seat sees (and may steer) the same
+  // shared thread list as every other seat, using its own bound wallet
+  // (MS-0MWZ7C90G004G2FQ).
+  const interventionActions = enumerateThreadInterventionActions(state);
 
   // ── Community Favour (FREE once-per-turn fallback) ────────
   if (state.phase === 'MarketPhase' && !state.favourUsedThisTurn) {
@@ -2306,6 +3203,9 @@ export function enumerateCompetitiveLegalActions(
   if (budget <= 0) {
     return [
       ...actions,
+      // A free-intervention perk pays for the intervention instead of the
+      // action, so it stays legal with no budget left.
+      ...(hasFreeIntervention(state.runPayoffs ?? [], state.turn) ? interventionActions : []),
       ...competitiveSameWeekUpgradeActions(state, player),
       ...competitiveSameWeekEventActions(state, player),
       { type: 'end-turn' },
@@ -2313,10 +3213,20 @@ export function enumerateCompetitiveLegalActions(
   }
 
   // ── buy-business (direct buy-and-place) ───────────────────
+  // Charge the applicable composite price (premium at 1 action, listed + 2
+  // actions at ≥ 2) and gate on it, so the seat never enumerates an
+  // acquisition it cannot afford at the charged price (MS-0MXAX1TY40051RS8).
+  const acquisitionActions = state.actionsRemaining ?? budget;
   for (const card of state.market.cards) {
     if (card.family !== 'business' && card.family !== 'community-space') continue;
-    if (coins < computeEffectiveBusinessPurchaseCost(state, card.cost)) continue;
     for (const slotIndex of emptySlots) {
+      const pricing = computeBusinessAcquisitionPricing(
+        state,
+        card.cost,
+        slotIndex,
+        acquisitionActions,
+      );
+      if (coins < pricing.price) continue;
       actions.push({ type: 'buy-business', cardId: card.id, slotIndex });
     }
   }
@@ -2385,6 +3295,11 @@ export function enumerateCompetitiveLegalActions(
       actions.push({ type: 'discard-from-hand', handIndex });
     });
   }
+
+  // intervene-thread: the acting seat may steer a shared live thread with its
+  // own bound wallet (MS-0MWZ7C90G004G2FQ). Enumerated below the spending tiers,
+  // see the priority chain in `CompetitiveGreedyStrategy`.
+  actions.push(...interventionActions);
 
   actions.push({ type: 'end-turn' });
   return actions;
@@ -2482,6 +3397,10 @@ export function scoreCompetitiveAction(
     }
     case 'community-favour':
       return competitiveFavourScore(state, player, action.direction);
+    case 'intervene-thread':
+      // Shared run-scoped thread, acting seat's bound wallet: value it against
+      // the seat's own competitive planning horizon (MS-0MWZ7C90G004G2FQ).
+      return scoreThreadIntervention(state, action, horizon);
     case 'hire-staff':
     case 'peek-incident-deck':
       // Not enumerated for competitive play; score 0 so a stray call can
@@ -2558,11 +3477,27 @@ function competitiveBusinessScore(
     | undefined;
   if (!card) return 0;
   const actingPlayerId = playerId ?? state.activePlayerId ?? 0;
+  // Charge the same applicable composite price the engine will deduct
+  // (premium at 1 action, listed + 2 actions at ≥ 2) so valuation cannot
+  // disagree with the charge (MS-0MXAX1TY40051RS8).
+  const pricing = computeBusinessAcquisitionPricing(
+    state,
+    card.cost,
+    slotIndex,
+    state.actionsRemaining ?? 1,
+  );
   // Community spaces keep the separate (ownership-aware) placement value in
   // competitive mode too, so the two scoring paths cannot diverge (AC2,
   // competitive mirror).
   if (card.family === 'community-space') {
-    return scoreCommunitySpacePlacement(state, card, slotIndex, horizon, actingPlayerId);
+    return scoreCommunitySpacePlacement(
+      state,
+      card,
+      slotIndex,
+      horizon,
+      actingPlayerId,
+      pricing.price,
+    );
   }
   const simulatedGrid = [...state.streetGrid];
   simulatedGrid[slotIndex] = card;
@@ -2584,7 +3519,7 @@ function competitiveBusinessScore(
   );
   return (
     (card.baseIncome + projectedSynergy) * horizon -
-    computeEffectiveBusinessPurchaseCost(state, card.cost) -
+    pricing.price -
     opponent * horizon
   );
 }
@@ -2860,7 +3795,66 @@ function isCompetitivePlacementEligible(
     family = (player.hand ?? [])[action.handIndex]?.family;
   }
   if (family !== 'community-space') return true;
-  return score > 0;
+  // Audit rejection (2026-12-05): mirror the single-player gate — the seat's
+  // own street must already earn a healthy income, and the (ownership-aware)
+  // score must clear the business-preference penalty.
+  return hasHealthyIncomeStream(state, player.playerId) && score > 0;
+}
+
+/**
+ * Competitive counterpart of {@link isStrongHand}: whether the acting seat's
+ * own hand qualifies for the risk exception (`MS-0MX602708009IAZH`).
+ *
+ * Mirrors the single-player predicate — a business plus an upgrade targeting it,
+ * or a business whose best placement anchors
+ * {@link STRONG_HAND_SYNERGY_MATCH_THRESHOLD} synergy neighbours — but reads the
+ * seat's `player.hand` rather than the shared `state.hand`.
+ */
+function isCompetitiveStrongHand(
+  state: MainStreetState,
+  player: PlayerRecord,
+): boolean {
+  const hand = player.hand ?? [];
+  const businesses = hand.filter(
+    (card): card is BusinessCard => card.family === 'business',
+  );
+  if (businesses.length === 0) return false;
+  const upgrades = hand.filter(
+    (card): card is UpgradeCard => card.family === 'upgrade',
+  );
+  if (
+    businesses.some(business =>
+      upgrades.some(upgrade => upgrade.targetBusiness === business.name),
+    )
+  ) {
+    return true;
+  }
+  return businesses.some(
+    business =>
+      bestSynergyMatchCount(state, business) >=
+      STRONG_HAND_SYNERGY_MATCH_THRESHOLD,
+  );
+}
+
+/**
+ * Competitive counterpart of {@link isRiskAcceptablePlacement}: a non-positive
+ * placement is accepted while the seat's own coins stay inside the liquidity
+ * floor (or the debt ceiling for a strong hand).
+ */
+export function isCompetitiveRiskAcceptable(
+  state: MainStreetState,
+  player: PlayerRecord,
+  card: BusinessCard | CommunitySpaceCard,
+  score: number,
+  price: number = computeEffectiveBusinessPurchaseCost(state, card.cost),
+): boolean {
+  if (score > 0) return true;
+  if (card.family !== 'business') return false;
+  const remaining = (player.coins ?? 0) - price;
+  const floor = isCompetitiveStrongHand(state, player)
+    ? -MAX_PLACEMENT_DEBT
+    : PLACEMENT_LIQUIDITY_FLOOR;
+  return remaining >= floor;
 }
 
 /**
@@ -2871,6 +3865,12 @@ function isCompetitivePlacementEligible(
  * player's own resources decide affordability, only their own businesses
  * are upgrade targets, staff actions are never offered, and the planning
  * horizon comes from their own score.
+ *
+ * Placement-first applies here too (`MS-0MX602708009IAZH`): a placeable
+ * business is bought before any upgrade or acquisition, and a non-positive
+ * placement is bounded by the seat's own coins via
+ * {@link isCompetitiveRiskAcceptable} (liquidity floor, or the debt ceiling for
+ * a competitive strong hand).
  */
 export const CompetitiveGreedyStrategy: MainStreetAiStrategy = {
   name: 'CompetitiveGreedy',
@@ -2883,9 +3883,19 @@ export const CompetitiveGreedyStrategy: MainStreetAiStrategy = {
 
     const handBusinessActions = (legalActions.filter(
       a => a.type === 'play-business-from-hand',
-    ) as PlayBusinessFromHandAction[]).filter(
-      a => player != null && isCompetitivePlacementEligible(state, player, a, score(a)),
-    );
+    ) as PlayBusinessFromHandAction[]).filter(a => {
+      if (player == null) return false;
+      const card = (player.hand ?? [])[a.handIndex] as
+        | BusinessCard
+        | CommunitySpaceCard
+        | undefined;
+      if (!card) return false;
+      const value = score(a);
+      return (
+        isCompetitivePlacementEligible(state, player, a, value) &&
+        isCompetitiveRiskAcceptable(state, player, card, value)
+      );
+    });
     const handUpgradeActions = legalActions.filter(
       a => a.type === 'play-upgrade-from-hand',
     ) as PlayUpgradeFromHandAction[];
@@ -2915,23 +3925,44 @@ export const CompetitiveGreedyStrategy: MainStreetAiStrategy = {
       return pickBest(handBusinessActions, score, rng);
     }
 
-    // Priority 2: play an affordable upgrade from hand.
+    // Priority 2: buy business for best synergy placement — promoted ahead of
+    // the upgrade tiers so the competitive seat's default spend grows its
+    // street, mirroring single-player placement-first
+    // (MS-0MX5VC4C10071IW9 AC1, MS-0MX602708009IAZH). Community spaces only
+    // qualify when their score clears the business-preference penalty, and a
+    // non-positive business placement is bounded by the seat's own coins.
+    const businessActions = (legalActions.filter(a => a.type === 'buy-business') as BuyBusinessAction[])
+      .filter(a => {
+        if (player == null) return false;
+        const card = state.market.cards.find(c => c.id === a.cardId);
+        if (!card || (card.family !== 'business' && card.family !== 'community-space')) {
+          return false;
+        }
+        const value = score(a);
+        const cardPricing = computeBusinessAcquisitionPricing(
+          state,
+          card.cost,
+          a.slotIndex,
+          state.actionsRemaining ?? player.actionBudget ?? 1,
+        );
+        return (
+          isCompetitivePlacementEligible(state, player, a, value) &&
+          isCompetitiveRiskAcceptable(state, player, card, value, cardPricing.price)
+        );
+      });
+    if (businessActions.length > 0) {
+      return pickBest(businessActions, score, rng);
+    }
+
+    // Priority 3: play an affordable upgrade from hand.
     if (handUpgradeActions.length > 0) {
       return pickBest(handUpgradeActions, score, rng);
     }
 
-    // Priority 3: buy upgrades (own businesses only).
+    // Priority 4: buy upgrades (own businesses only).
     const upgradeActions = legalActions.filter(a => a.type === 'buy-upgrade') as BuyUpgradeAction[];
     if (upgradeActions.length > 0) {
       return pickBest(upgradeActions, score, rng);
-    }
-
-    // Priority 4: buy business for best synergy placement. Community spaces
-    // only qualify when their score clears the business-preference penalty.
-    const businessActions = (legalActions.filter(a => a.type === 'buy-business') as BuyBusinessAction[])
-      .filter(a => player != null && isCompetitivePlacementEligible(state, player, a, score(a)));
-    if (businessActions.length > 0) {
-      return pickBest(businessActions, score, rng);
     }
 
     // Priority 5: spend this week's action on the best market acquisition
@@ -2952,7 +3983,19 @@ export const CompetitiveGreedyStrategy: MainStreetAiStrategy = {
       if (score(bestEvent) > 0) return bestEvent;
     }
 
-    // Priority 7: discard from a full hand — only when the capacity benefit
+    // Priority 7: steer a shared live storyline thread when the intervention's
+    // net value beats its alternatives (MS-0MWZ7C90G004G2FQ). Placed below the
+    // spending tiers so it never displaces a productive placement/upgrade/
+    // acquisition; a 0 score (unaffordable/not presented) is never taken.
+    const interventionActions = legalActions.filter(
+      a => a.type === 'intervene-thread',
+    ) as InterveneThreadAction[];
+    if (interventionActions.length > 0) {
+      const best = pickBest(interventionActions, score, rng);
+      if (score(best) > 0) return best;
+    }
+
+    // Priority 8: discard from a full hand — only when the capacity benefit
     // outweighs the reputation cost; prefer the lowest-cost card
     // (CG-0MTQ7KUVF009ELQK).
     const discardActions = legalActions.filter(a => a.type === 'discard-from-hand');
@@ -2961,7 +4004,7 @@ export const CompetitiveGreedyStrategy: MainStreetAiStrategy = {
       if (score(best) > 0) return best;
     }
 
-    // Priority 8: Community Favour fallback when genuinely value-creating.
+    // Priority 9: Community Favour fallback when genuinely value-creating.
     const favourActions = legalActions.filter(
       a => a.type === 'community-favour',
     ) as CommunityFavourAction[];
@@ -2971,7 +4014,7 @@ export const CompetitiveGreedyStrategy: MainStreetAiStrategy = {
     }
 
     // No staff priority: staff actions are excluded in competitive mode.
-    // Priority 9: end turn.
+    // Priority 10: end turn.
     return { type: 'end-turn' };
   },
 };

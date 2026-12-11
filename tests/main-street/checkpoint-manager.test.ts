@@ -135,9 +135,10 @@ describe('Main Street CheckpointManager integration', () => {
   it('save/load round-trip preserves turn-start state deterministically', async () => {
     const store = new SaveLoadStore();
     const state = setupMainStreetGame({ seed: 'existing-api-det-roundtrip' });
-    // Coin cushion so the first market card is always affordable regardless of
-    // which card the expanded pool's seeded market draws (×100 integer economy).
-    state.resourceBank.coins = 1000;
+    // Coin cushion so the first market card is always affordable at the
+    // same-turn composite price (premium at one action) regardless of which
+    // card the expanded pool's seeded market draws (×100 integer economy).
+    state.resourceBank.coins = 10000;
 
     executeWeekStart(state);
     const card = state.market.cards[0];
@@ -149,7 +150,7 @@ describe('Main Street CheckpointManager integration', () => {
     expect(restored).not.toBeNull();
 
     const expected = setupMainStreetGame({ seed: 'existing-api-det-roundtrip' });
-    expected.resourceBank.coins = 1000; // match the cushion applied above (×100)
+    expected.resourceBank.coins = 10000; // match the cushion applied above (×100)
     executeWeekStart(expected);
     executeAction(expected, { type: 'buy-business', cardId: card.id, slotIndex: 0 });
     processEndOfTurn(expected);

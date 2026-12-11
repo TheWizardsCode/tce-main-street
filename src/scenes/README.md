@@ -38,17 +38,18 @@ treatment shared by the market box, the player hand and the HUD strip:
   `marketLeft`..`marketRight` with the same treatment (the old `BOX_FILL` @ 0.3
   wash was replaced).
 - `MainStreetRendererStaffPile.drawStaffPile()` — the **Staff Pile**
-  (MS-0MWBWKZ1G006IBH2): a stacked card-face fan (newest hire on top, capped at
-  `STAFF_PILE_STACK_SIZE`), a count badge reporting the whole management-company
-  roster and a portrait row beneath, positioned from the SLL `staffPile` zone
-  (`SceneLayout.staffPileX/Y/W/H`) at `STAFF_PILE_DEPTH` −200 — behind the hand
-  panel so a wide hand covers the pile, never the reverse. Its only interaction
-  is a hover hit area clamped to the free band left of the hand capacity row
-  (`staffPileHitBounds()`), which shows `buildStaffPileTooltip()`; it has no
-  click action (lay-off belongs to the company roster,
-  MS-0MWC1T8K2000DWZA). Rebuilt from `state.staffCards` on every
-  `refreshPlayerHand()`; hidden entirely when no management-company staff are
-  employed.
+  (MS-0MWBWKZ1G006IBH2): a compact horizontal fan of card faces (newest hire
+  at the top/right, capped at `STAFF_PILE_STACK_SIZE`) plus a count badge
+  reporting the whole management-company roster, positioned from the SLL
+  `staffPile` zone (`SceneLayout.staffPileX/Y/W/H`) in the bottom-right column
+  above the End Turn row (MS-0MWE6AULW004EATJ) at `STAFF_PILE_DEPTH` −200 —
+  behind the hand panel so a wide hand covers the pile, never the reverse. Its
+  only interaction is a hover hit area clamped to the free band right of the
+  hand capacity row (`staffPileHitBounds()`), which shows
+  `buildStaffPileTooltip()`; it has no click action (lay-off belongs to the
+  company roster, MS-0MWC1T8K2000DWZA). Rebuilt from `state.staffCards` on
+  every `refreshPlayerHand()`; hidden entirely when no management-company
+  staff are employed.
 
 ## Transient pop-text feedback channel (MS-0MVPWQK3U003DIR6, MS-0MVRDBD3P0026CXH)
 
@@ -233,8 +234,10 @@ plays when a sale is confirmed: a brief demolition on the sold card (a
 pre-sold card snapshot shrinks/fades over ~380ms, revealing the dimmed SOLD
 state after), then a refund coin flies from the sold slot to the HUD coins
 counter with `sfx-coin-pop` and a "+€refund" pop lands at the counter.
-Triggered by `MainStreetOverlayContent.showSellConfirmation()`'s Sell button
-(only when the sell command succeeded). See
+Triggered by the shared `sellStreetSlot()` seam in
+`MainStreetTurnControllerPlaceSell.ts` (only when the sell command succeeded),
+which both the Manage Card dialog's `[ Sell ]` button and the `street-sell`
+right-click context-menu action call. See
 `docs/game/ux-visual-audio.md` for the design notes.
 
 - Reduced motion: single "+€refund" pop + coin SFX retained; demolition and
@@ -248,12 +251,14 @@ height sizes from the employed-staff row count below — flat 360px when nobody
 is employed):
 
 - **[Sell]** — free; refunds coins (`sellBusinessCommand`) and leaves the card
-  on the grid as an inert *sold* marker (existing behaviour).
+  on the grid as an inert *sold* marker (existing behaviour). Calls the shared
+  `sellStreetSlot()` seam.
 - **[Close]** — costs **1 action, no coins** (`closeBusinessCommand` via the
   shared `consumeAction` enforcement point); removes the card from `streetGrid`
-  into `discardPile`, recalculates neighbours, and frees the slot. Closing also
-  applies a **reputation consequence** (MS-0MURC6XO8005W57D): reputation changes
-  by `−(cardReputationPerTurn × closeReputationMultiplier)` (default 20, floored
+  into `discardPile`, recalculates neighbours, and frees the slot. Calls the
+  shared `closeStreetSlot()` seam. Closing also applies a **reputation
+  consequence** (MS-0MURC6XO8005W57D): reputation changes by
+  `−(cardReputationPerTurn × closeReputationMultiplier)` (default 20, floored
   at 0), so a reputation-positive card is a penalty and a nuisance card is a
   boost; the result is undoable and shown in the log. Illegal closes (no
   actions, sold slot, empty slot) produce illegal-move feedback and no state

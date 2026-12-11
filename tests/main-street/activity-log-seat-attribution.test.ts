@@ -142,7 +142,7 @@ function ownSlot(state: MainStreetState, slotIndex: number, card: BusinessCard, 
 function expectAttributed(entry: LogEntry | undefined, state: MainStreetState, seatId: number): void {
   expect(entry, 'expected an attributed entry').toBeDefined();
   expect(entry!.seatId).toBe(seatId);
-  expect(entry!.seatLabel).toBe(seatId === 0 ? 'You' : `AI ${seatId}`);
+  expect(entry!.seatLabel).toBe(seatId === 0 ? 'Player' : `AI ${seatId}`);
   expect(entry!.seatColour).toBe(state.players![seatId].colour);
 }
 
@@ -172,6 +172,23 @@ interface AttributedCase {
   pick: (entry: LogEntry) => boolean;
 }
 
+/**
+ * A business in the market row, seeded from the deck when the row has none.
+ *
+ * The row's composition is draw-determined; a deliberate content change (such
+ * as MS-0MX9Z9XZY002ADWV's crisis beats) can shift it, so this keeps the
+ * attribution harness independent of the draw instead of dereferencing a
+ * missing card.
+ */
+function marketBusiness(state: MainStreetState): BusinessCard {
+  const row = state.market.cards.find((c) => c.family === 'business') as BusinessCard | undefined;
+  if (row) return row;
+  const fromDeck = state.decks.business[0];
+  if (!fromDeck) throw new Error('No business template available for the attribution harness');
+  state.market.cards.push(fromDeck);
+  return fromDeck;
+}
+
 const ATTRIBUTED_PATHS: AttributedCase[] = [
   {
     name: 'buy-business',
@@ -179,7 +196,7 @@ const ATTRIBUTED_PATHS: AttributedCase[] = [
     drive: (s) => {
       s.players![1].coins = 5000;
       s.activePlayerId = 1;
-      const biz = s.market.cards.find((c) => c.family === 'business')!;
+      const biz = marketBusiness(s);
       return driveAction(s, { type: 'buy-business', cardId: biz.id, slotIndex: 0 }, { seatId: 1 });
     },
     pick: (e) => e.text.startsWith('Placed') && !e.text.includes('from hand'),
@@ -201,7 +218,7 @@ const ATTRIBUTED_PATHS: AttributedCase[] = [
     drive: (s) => {
       s.players![1].coins = 5000;
       s.activePlayerId = 1;
-      const biz = s.market.cards.find((c) => c.family === 'business')!;
+      const biz = marketBusiness(s);
       return driveAction(s, { type: 'buy-and-place', cardId: biz.id, slotIndex: 2 }, { seatId: 1 });
     },
     pick: (e) => e.text.startsWith('Bought & placed'),
@@ -224,7 +241,7 @@ const ATTRIBUTED_PATHS: AttributedCase[] = [
     seatId: 1,
     drive: (s) => {
       s.activePlayerId = 1;
-      const biz = s.market.cards.find((c) => c.family === 'business')!;
+      const biz = marketBusiness(s);
       return driveAction(s, { type: 'move-to-hand', cardId: biz.id }, { seatId: 1 });
     },
     pick: (e) => e.text.startsWith('Moved'),
@@ -270,7 +287,7 @@ const ATTRIBUTED_PATHS: AttributedCase[] = [
     seatId: 1,
     drive: (s) => {
       s.staffCards = [];
-      s.market.cards = [makeStaff({ id: 'attr-staff', name: 'Helper', cost: 3 })];
+      s.market.cards = [makeStaff({ id: 'attr-staff', name: 'Helper', cost: 3, handSlotsAdded: 1 })];
       s.players![1].coins = 50;
       s.activePlayerId = 1;
       return driveAction(s, { type: 'hire-staff', cardId: 'attr-staff' }, { seatId: 1 });
@@ -648,7 +665,7 @@ describe('single-player and single-seat games are unchanged (AC3)', () => {
     const state = createSinglePlayerState('attr-single-text');
     startDay(state);
     state.resourceBank.coins = 5000;
-    const biz = state.market.cards.find((c) => c.family === 'business')!;
+    const biz = marketBusiness(state);
     const before = state.activityLog.length;
     driveAction(state, { type: 'buy-business', cardId: biz.id, slotIndex: 0 });
 
@@ -677,7 +694,12 @@ describe('undo/redo and multi-seat turns keep attribution truthful (AC6)', () =>
     // Drive the same action twice (execute, undo-restore, execute again)
     // through the same engine seam the scene command layer uses; the bought
     // card leaves the market each pass, so it is restored between passes.
+    // Each pass resets the seat's budget: a 2-action composite now spends both
+    // actions on one acquisition (MS-0MXAX1TY40051RS8), so the attribution
+    // contract is exercised independently of the action economy.
     for (let pass = 0; pass < 2; pass++) {
+      state.players![0].actionBudget = 2;
+      state.bankedActions = 0;
       state.market.cards = [biz];
       const before = state.activityLog.length;
       driveAction(state, { type: 'buy-business', cardId: biz.id, slotIndex: pass }, { seatId: 0 });
@@ -689,7 +711,7 @@ describe('undo/redo and multi-seat turns keep attribution truthful (AC6)', () =>
     // No entry is double-stamped: each attributed entry names exactly one seat.
     for (const entry of state.activityLog) {
       if (entry.seatId === undefined) continue;
-      expect(entry.seatLabel).toBe(entry.seatId === 0 ? 'You' : `AI ${entry.seatId}`);
+      expect(entry.seatLabel).toBe(entry.seatId === 0 ? 'Player' : `AI ${entry.seatId}`);
       expect(entry.seatColour).toBe(state.players![entry.seatId].colour);
     }
   });
@@ -743,7 +765,7 @@ describe('undo/redo and multi-seat turns keep attribution truthful (AC6)', () =>
     const state = competitive('replay-attribution');
     state.activePlayerId = 1;
     state.players![1].coins = 5000;
-    const biz = state.market.cards.find((c) => c.family === 'business')!;
+    const biz = marketBusiness(state);
     const entries = driveAction(
       state,
       { type: 'buy-business', cardId: biz.id, slotIndex: 0 },

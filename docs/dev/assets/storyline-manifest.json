@@ -157,6 +157,59 @@
       "multiplier": null
     },
     {
+      "id": "evt-citywalkout",
+      "name": "Citywide Walkout",
+      "storylineId": "storyline-labor",
+      "storylineTitle": "Labour Unrest",
+      "isChoice": true,
+      "optionCount": 2,
+      "options": [
+        {
+          "label": "Accept",
+          "successorIds": [],
+          "effectPolicy": "apply",
+          "cost": {
+            "coins": 350
+          },
+          "extraEffect": {
+            "reputation": 10
+          },
+          "conditionalSuccessors": []
+        },
+        {
+          "label": "Reject",
+          "successorIds": [
+            "evt-strike-service"
+          ],
+          "effectPolicy": "apply",
+          "cost": null,
+          "extraEffect": null,
+          "conditionalSuccessors": [
+            {
+              "when": {
+                "field": "reputation",
+                "op": ">=",
+                "value": 120
+              },
+              "successorId": null
+            }
+          ]
+        }
+      ],
+      "coinDelta": -700,
+      "reputationDelta": -150,
+      "trigger": "Incident",
+      "effect": "Lose 700 coins and 150 reputation as the citywide walkout empties the street.",
+      "target": "All",
+      "targetSynergy": null,
+      "cost": 0,
+      "tier": 4,
+      "coinPercentDelta": null,
+      "duration": null,
+      "effectType": null,
+      "multiplier": null
+    },
+    {
       "id": "evt-community-garden",
       "name": "Garden Party",
       "storylineId": null,
@@ -220,6 +273,59 @@
       "multiplier": null
     },
     {
+      "id": "evt-credit-crunch",
+      "name": "Credit Crunch",
+      "storylineId": "storyline-economy",
+      "storylineTitle": "Economic Downturn",
+      "isChoice": true,
+      "optionCount": 2,
+      "options": [
+        {
+          "label": "Accept",
+          "successorIds": [],
+          "effectPolicy": "apply",
+          "cost": {
+            "coins": 300
+          },
+          "extraEffect": {
+            "reputation": 10
+          },
+          "conditionalSuccessors": []
+        },
+        {
+          "label": "Reject",
+          "successorIds": [
+            "evt-recession"
+          ],
+          "effectPolicy": "apply",
+          "cost": null,
+          "extraEffect": null,
+          "conditionalSuccessors": [
+            {
+              "when": {
+                "field": "reputation",
+                "op": ">=",
+                "value": 120
+              },
+              "successorId": null
+            }
+          ]
+        }
+      ],
+      "coinDelta": -400,
+      "reputationDelta": -120,
+      "trigger": "Incident",
+      "effect": "Lose 400 coins and 120 reputation as credit dries up.",
+      "target": "All",
+      "targetSynergy": null,
+      "cost": 0,
+      "tier": 3,
+      "coinPercentDelta": null,
+      "duration": null,
+      "effectType": null,
+      "multiplier": null
+    },
+    {
       "id": "evt-cultural-grant",
       "name": "Cultural Grant",
       "storylineId": null,
@@ -245,9 +351,41 @@
       "name": "Depression",
       "storylineId": "storyline-economy",
       "storylineTitle": "Economic Downturn",
-      "isChoice": false,
-      "optionCount": 0,
-      "options": [],
+      "isChoice": true,
+      "optionCount": 2,
+      "options": [
+        {
+          "label": "Accept",
+          "successorIds": [],
+          "effectPolicy": "apply",
+          "cost": {
+            "coins": 150
+          },
+          "extraEffect": {
+            "reputation": 10
+          },
+          "conditionalSuccessors": []
+        },
+        {
+          "label": "Reject",
+          "successorIds": [
+            "evt-credit-crunch"
+          ],
+          "effectPolicy": "apply",
+          "cost": null,
+          "extraEffect": null,
+          "conditionalSuccessors": [
+            {
+              "when": {
+                "field": "reputation",
+                "op": ">=",
+                "value": 120
+              },
+              "successorId": null
+            }
+          ]
+        }
+      ],
       "coinDelta": 0,
       "reputationDelta": 0,
       "trigger": "Incident",
@@ -287,9 +425,41 @@
       "name": "Farm-to-Table Feature",
       "storylineId": "storyline-restaurant",
       "storylineTitle": "Restaurant Renaissance",
-      "isChoice": false,
-      "optionCount": 0,
-      "options": [],
+      "isChoice": true,
+      "optionCount": 2,
+      "options": [
+        {
+          "label": "Accept",
+          "successorIds": [],
+          "effectPolicy": "apply",
+          "cost": {
+            "coins": 120
+          },
+          "extraEffect": {
+            "reputation": 10
+          },
+          "conditionalSuccessors": []
+        },
+        {
+          "label": "Reject",
+          "successorIds": [
+            "evt-food-scandal"
+          ],
+          "effectPolicy": "apply",
+          "cost": null,
+          "extraEffect": null,
+          "conditionalSuccessors": [
+            {
+              "when": {
+                "field": "reputation",
+                "op": ">=",
+                "value": 120
+              },
+              "successorId": null
+            }
+          ]
+        }
+      ],
       "coinDelta": 400,
       "reputationDelta": 65,
       "trigger": "Incident",
@@ -377,14 +547,20 @@
         {
           "label": "Accept",
           "successorIds": [],
-          "effectPolicy": "apply"
+          "effectPolicy": "apply",
+          "cost": null,
+          "extraEffect": null,
+          "conditionalSuccessors": []
         },
         {
           "label": "Reject",
           "successorIds": [
             "evt-pandemic"
           ],
-          "effectPolicy": "apply"
+          "effectPolicy": "apply",
+          "cost": null,
+          "extraEffect": null,
+          "conditionalSuccessors": []
         }
       ],
       "coinDelta": 0,
@@ -422,6 +598,59 @@
       "multiplier": null
     },
     {
+      "id": "evt-food-scandal",
+      "name": "Food Scandal",
+      "storylineId": "storyline-restaurant",
+      "storylineTitle": "Restaurant Renaissance",
+      "isChoice": true,
+      "optionCount": 2,
+      "options": [
+        {
+          "label": "Accept",
+          "successorIds": [],
+          "effectPolicy": "apply",
+          "cost": {
+            "coins": 200
+          },
+          "extraEffect": {
+            "reputation": 10
+          },
+          "conditionalSuccessors": []
+        },
+        {
+          "label": "Reject",
+          "successorIds": [
+            "evt-popular-menu"
+          ],
+          "effectPolicy": "apply",
+          "cost": null,
+          "extraEffect": null,
+          "conditionalSuccessors": [
+            {
+              "when": {
+                "field": "reputation",
+                "op": ">=",
+                "value": 120
+              },
+              "successorId": null
+            }
+          ]
+        }
+      ],
+      "coinDelta": -400,
+      "reputationDelta": -150,
+      "trigger": "Incident",
+      "effect": "Lose 400 coins and 150 reputation from a food-safety scandal.",
+      "target": "All",
+      "targetSynergy": null,
+      "cost": 0,
+      "tier": 5,
+      "coinPercentDelta": null,
+      "duration": null,
+      "effectType": null,
+      "multiplier": null
+    },
+    {
       "id": "evt-food-tasting",
       "name": "Food Tasting Tour",
       "storylineId": null,
@@ -447,9 +676,41 @@
       "name": "General Strike",
       "storylineId": "storyline-labor",
       "storylineTitle": "Labour Unrest",
-      "isChoice": false,
-      "optionCount": 0,
-      "options": [],
+      "isChoice": true,
+      "optionCount": 2,
+      "options": [
+        {
+          "label": "Accept",
+          "successorIds": [],
+          "effectPolicy": "apply",
+          "cost": {
+            "coins": 180
+          },
+          "extraEffect": {
+            "reputation": 10
+          },
+          "conditionalSuccessors": []
+        },
+        {
+          "label": "Reject",
+          "successorIds": [
+            "evt-citywalkout"
+          ],
+          "effectPolicy": "apply",
+          "cost": null,
+          "extraEffect": null,
+          "conditionalSuccessors": [
+            {
+              "when": {
+                "field": "reputation",
+                "op": ">=",
+                "value": 120
+              },
+              "successorId": null
+            }
+          ]
+        }
+      ],
       "coinDelta": -500,
       "reputationDelta": -100,
       "trigger": "Incident",
@@ -653,6 +914,59 @@
       "multiplier": null
     },
     {
+      "id": "evt-hospital-overflow",
+      "name": "Hospital Overflow",
+      "storylineId": "storyline-health",
+      "storylineTitle": "Public Health Crisis",
+      "isChoice": true,
+      "optionCount": 2,
+      "options": [
+        {
+          "label": "Accept",
+          "successorIds": [],
+          "effectPolicy": "apply",
+          "cost": {
+            "coins": 250
+          },
+          "extraEffect": {
+            "reputation": 10
+          },
+          "conditionalSuccessors": []
+        },
+        {
+          "label": "Reject",
+          "successorIds": [
+            "evt-flu-outbreak"
+          ],
+          "effectPolicy": "apply",
+          "cost": null,
+          "extraEffect": null,
+          "conditionalSuccessors": [
+            {
+              "when": {
+                "field": "reputation",
+                "op": ">=",
+                "value": 120
+              },
+              "successorId": null
+            }
+          ]
+        }
+      ],
+      "coinDelta": -350,
+      "reputationDelta": -120,
+      "trigger": "Incident",
+      "effect": "Lose 350 coins and 120 reputation as the hospitals overflow.",
+      "target": "All",
+      "targetSynergy": null,
+      "cost": 0,
+      "tier": 2,
+      "coinPercentDelta": null,
+      "duration": null,
+      "effectType": null,
+      "multiplier": null
+    },
+    {
       "id": "evt-inspection",
       "name": "Health Inspection",
       "storylineId": null,
@@ -825,9 +1139,41 @@
       "name": "Pandemic",
       "storylineId": "storyline-health",
       "storylineTitle": "Public Health Crisis",
-      "isChoice": false,
-      "optionCount": 0,
-      "options": [],
+      "isChoice": true,
+      "optionCount": 2,
+      "options": [
+        {
+          "label": "Accept",
+          "successorIds": [],
+          "effectPolicy": "apply",
+          "cost": {
+            "coins": 150
+          },
+          "extraEffect": {
+            "reputation": 10
+          },
+          "conditionalSuccessors": []
+        },
+        {
+          "label": "Reject",
+          "successorIds": [
+            "evt-hospital-overflow"
+          ],
+          "effectPolicy": "apply",
+          "cost": null,
+          "extraEffect": null,
+          "conditionalSuccessors": [
+            {
+              "when": {
+                "field": "reputation",
+                "op": ">=",
+                "value": 120
+              },
+              "successorId": null
+            }
+          ]
+        }
+      ],
       "coinDelta": 0,
       "reputationDelta": 0,
       "trigger": "Incident",
@@ -915,14 +1261,20 @@
         {
           "label": "Accept",
           "successorIds": [],
-          "effectPolicy": "apply"
+          "effectPolicy": "apply",
+          "cost": null,
+          "extraEffect": null,
+          "conditionalSuccessors": []
         },
         {
           "label": "Reject",
           "successorIds": [
             "evt-farm-table"
           ],
-          "effectPolicy": "apply"
+          "effectPolicy": "apply",
+          "cost": null,
+          "extraEffect": null,
+          "conditionalSuccessors": []
         }
       ],
       "coinDelta": 300,
@@ -1033,7 +1385,10 @@
         {
           "label": "Accept",
           "successorIds": [],
-          "effectPolicy": "apply"
+          "effectPolicy": "apply",
+          "cost": null,
+          "extraEffect": null,
+          "conditionalSuccessors": []
         },
         {
           "label": "Reject",
@@ -1041,7 +1396,10 @@
             "evt-depression",
             "evt-general-strike"
           ],
-          "effectPolicy": "apply"
+          "effectPolicy": "apply",
+          "cost": null,
+          "extraEffect": null,
+          "conditionalSuccessors": []
         }
       ],
       "coinDelta": 0,
@@ -1278,14 +1636,20 @@
         {
           "label": "Accept",
           "successorIds": [],
-          "effectPolicy": "apply"
+          "effectPolicy": "apply",
+          "cost": null,
+          "extraEffect": null,
+          "conditionalSuccessors": []
         },
         {
           "label": "Reject",
           "successorIds": [
             "evt-general-strike"
           ],
-          "effectPolicy": "apply"
+          "effectPolicy": "apply",
+          "cost": null,
+          "extraEffect": null,
+          "conditionalSuccessors": []
         }
       ],
       "coinDelta": -200,
@@ -1354,14 +1718,20 @@
         {
           "label": "Accept",
           "successorIds": [],
-          "effectPolicy": "apply"
+          "effectPolicy": "apply",
+          "cost": null,
+          "extraEffect": null,
+          "conditionalSuccessors": []
         },
         {
           "label": "Reject",
           "successorIds": [
             "evt-tax-inquiry"
           ],
-          "effectPolicy": "apply"
+          "effectPolicy": "apply",
+          "cost": null,
+          "extraEffect": null,
+          "conditionalSuccessors": []
         }
       ],
       "coinDelta": -300,
@@ -1388,14 +1758,33 @@
         {
           "label": "Accept",
           "successorIds": [],
-          "effectPolicy": "apply"
+          "effectPolicy": "apply",
+          "cost": {
+            "coins": 120
+          },
+          "extraEffect": {
+            "reputation": 5
+          },
+          "conditionalSuccessors": []
         },
         {
           "label": "Reject",
           "successorIds": [
             "evt-tax"
           ],
-          "effectPolicy": "apply"
+          "effectPolicy": "apply",
+          "cost": null,
+          "extraEffect": null,
+          "conditionalSuccessors": [
+            {
+              "when": {
+                "field": "reputation",
+                "op": ">=",
+                "value": 120
+              },
+              "successorId": null
+            }
+          ]
         }
       ],
       "coinDelta": -200,
@@ -1424,12 +1813,31 @@
           "successorIds": [
             "evt-tax-error"
           ],
-          "effectPolicy": "apply"
+          "effectPolicy": "apply",
+          "cost": null,
+          "extraEffect": null,
+          "conditionalSuccessors": [
+            {
+              "when": {
+                "field": "coins",
+                "op": ">=",
+                "value": 800
+              },
+              "successorId": null
+            }
+          ]
         },
         {
           "label": "Reject",
           "successorIds": [],
-          "effectPolicy": "apply"
+          "effectPolicy": "apply",
+          "cost": {
+            "coins": 250
+          },
+          "extraEffect": {
+            "reputation": 10
+          },
+          "conditionalSuccessors": []
         }
       ],
       "coinDelta": -600,
@@ -1595,6 +2003,78 @@
   ],
   "edges": [
     {
+      "from": "evt-citywalkout",
+      "label": "Accept",
+      "to": null,
+      "random": false,
+      "candidateIndex": 0,
+      "cycle": false,
+      "effectPolicy": "apply"
+    },
+    {
+      "from": "evt-citywalkout",
+      "label": "Reject",
+      "to": "evt-strike-service",
+      "random": false,
+      "candidateIndex": 0,
+      "cycle": true,
+      "effectPolicy": "apply"
+    },
+    {
+      "from": "evt-credit-crunch",
+      "label": "Accept",
+      "to": null,
+      "random": false,
+      "candidateIndex": 0,
+      "cycle": false,
+      "effectPolicy": "apply"
+    },
+    {
+      "from": "evt-credit-crunch",
+      "label": "Reject",
+      "to": "evt-recession",
+      "random": false,
+      "candidateIndex": 0,
+      "cycle": true,
+      "effectPolicy": "apply"
+    },
+    {
+      "from": "evt-depression",
+      "label": "Accept",
+      "to": null,
+      "random": false,
+      "candidateIndex": 0,
+      "cycle": false,
+      "effectPolicy": "apply"
+    },
+    {
+      "from": "evt-depression",
+      "label": "Reject",
+      "to": "evt-credit-crunch",
+      "random": false,
+      "candidateIndex": 0,
+      "cycle": true,
+      "effectPolicy": "apply"
+    },
+    {
+      "from": "evt-farm-table",
+      "label": "Accept",
+      "to": null,
+      "random": false,
+      "candidateIndex": 0,
+      "cycle": false,
+      "effectPolicy": "apply"
+    },
+    {
+      "from": "evt-farm-table",
+      "label": "Reject",
+      "to": "evt-food-scandal",
+      "random": false,
+      "candidateIndex": 0,
+      "cycle": true,
+      "effectPolicy": "apply"
+    },
+    {
       "from": "evt-flu-outbreak",
       "label": "Accept",
       "to": null,
@@ -1609,7 +2089,79 @@
       "to": "evt-pandemic",
       "random": false,
       "candidateIndex": 0,
+      "cycle": true,
+      "effectPolicy": "apply"
+    },
+    {
+      "from": "evt-food-scandal",
+      "label": "Accept",
+      "to": null,
+      "random": false,
+      "candidateIndex": 0,
       "cycle": false,
+      "effectPolicy": "apply"
+    },
+    {
+      "from": "evt-food-scandal",
+      "label": "Reject",
+      "to": "evt-popular-menu",
+      "random": false,
+      "candidateIndex": 0,
+      "cycle": true,
+      "effectPolicy": "apply"
+    },
+    {
+      "from": "evt-general-strike",
+      "label": "Accept",
+      "to": null,
+      "random": false,
+      "candidateIndex": 0,
+      "cycle": false,
+      "effectPolicy": "apply"
+    },
+    {
+      "from": "evt-general-strike",
+      "label": "Reject",
+      "to": "evt-citywalkout",
+      "random": false,
+      "candidateIndex": 0,
+      "cycle": true,
+      "effectPolicy": "apply"
+    },
+    {
+      "from": "evt-hospital-overflow",
+      "label": "Accept",
+      "to": null,
+      "random": false,
+      "candidateIndex": 0,
+      "cycle": false,
+      "effectPolicy": "apply"
+    },
+    {
+      "from": "evt-hospital-overflow",
+      "label": "Reject",
+      "to": "evt-flu-outbreak",
+      "random": false,
+      "candidateIndex": 0,
+      "cycle": true,
+      "effectPolicy": "apply"
+    },
+    {
+      "from": "evt-pandemic",
+      "label": "Accept",
+      "to": null,
+      "random": false,
+      "candidateIndex": 0,
+      "cycle": false,
+      "effectPolicy": "apply"
+    },
+    {
+      "from": "evt-pandemic",
+      "label": "Reject",
+      "to": "evt-hospital-overflow",
+      "random": false,
+      "candidateIndex": 0,
+      "cycle": true,
       "effectPolicy": "apply"
     },
     {
@@ -1627,7 +2179,7 @@
       "to": "evt-farm-table",
       "random": false,
       "candidateIndex": 0,
-      "cycle": false,
+      "cycle": true,
       "effectPolicy": "apply"
     },
     {
@@ -1645,7 +2197,7 @@
       "to": "evt-depression",
       "random": true,
       "candidateIndex": 0,
-      "cycle": false,
+      "cycle": true,
       "effectPolicy": "apply"
     },
     {
@@ -1672,7 +2224,7 @@
       "to": "evt-general-strike",
       "random": false,
       "candidateIndex": 0,
-      "cycle": false,
+      "cycle": true,
       "effectPolicy": "apply"
     },
     {
@@ -1731,6 +2283,26 @@
     }
   ],
   "cycles": [
+    [
+      "evt-citywalkout",
+      "evt-general-strike",
+      "evt-strike-service"
+    ],
+    [
+      "evt-credit-crunch",
+      "evt-depression",
+      "evt-recession"
+    ],
+    [
+      "evt-farm-table",
+      "evt-food-scandal",
+      "evt-popular-menu"
+    ],
+    [
+      "evt-flu-outbreak",
+      "evt-hospital-overflow",
+      "evt-pandemic"
+    ],
     [
       "evt-tax",
       "evt-tax-error",

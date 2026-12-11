@@ -41,6 +41,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import Phaser from 'phaser';
 
+import { destroyGameNow } from './helpers/teardown';
 import { waitForCondition } from '@core-tests/helpers/waitForCondition';
 import { waitForScene } from '@core-tests/helpers/waitForScene';
 import { dismissBootModals } from './helpers/bootModals';
@@ -117,9 +118,11 @@ async function bootGame(autoAdvancePref?: boolean): Promise<Phaser.Game> {
 }
 
 function destroyGame(game: Phaser.Game | null): void {
-  if (game) game.destroy(true, false);
-  const container = document.getElementById('game-container');
-  if (container) container.remove();
+  // Synchronous loop-stop teardown (CG-0MUE2U21C0007BKL):
+  // `game.destroy()` only *schedules* teardown, so a lingering loop under CPU
+  // contention starves the NEXT FILE's input processing and its synthetic
+  // pointer events never reach the handler (MS-0MX4QYMOS0010CNL).
+  destroyGameNow(game);
   try {
     localStorage.removeItem(AUTO_ADVANCE_TURN_KEY);
     localStorage.removeItem(TUTORIAL_STATE_STORAGE_KEY);
@@ -345,10 +348,19 @@ describe('Main Street auto-advance turn (browser)', () => {
     );
     refillMarket(s.state);
     s.refreshAll();
-    const business = s.state.market.cards.find((c: any) => c.family === 'business');
-    expect(business).toBeDefined();
+    // The market's guaranteed slot is a *business-family* card, and
+    // `community-space` counts as business for that invariant
+    // (`refillSingleRowMarket` in `src/MainStreetStateSetup.ts`). The renderer
+    // dispatches both families through `onBusinessCardClick`
+    // (`MainStreetRendererMarket.ts`), so either is a valid transfer target.
+    // Selecting only `family === 'business'` flaked whenever the guaranteed
+    // slot was a community-space card (random boot seed).
+    const transferCard = s.state.market.cards.find(
+      (c: any) => c.family === 'business' || c.family === 'community-space',
+    );
+    expect(transferCard).toBeDefined();
     const animCountBefore = s.getTransferAnimationCountForTest();
-    s.onBusinessCardClick(business);
+    s.onBusinessCardClick(transferCard);
 
     // The transfer animation is now in flight, but the post-action trigger
     // has NOT dispatched: the hook is only invoked from the

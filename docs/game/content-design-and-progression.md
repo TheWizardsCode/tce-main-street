@@ -90,6 +90,16 @@ The shipped storylines are:
 
 Authoring and validation: `npm run storylines:author` (safe add/link), `npm run validate:storylines` (static validator), `npm run storylines:graph` (graph/manifest export), `npm run storylines:graph:svg` (render the graph to a portable SVG).
 
+**Threads are how arcs reach the street.** Setup draws a seeded pool of arcs
+(`STORYLINE_POOL_SIZE` = 3) and composes the incident deck from their opening
+cards. Drawing an opening card opens a **thread** with a 3‑week fuse; the stage
+moves from `warning` to `crisis`, an expired fuse fires the arc's escalated beat
+as that week's incident, and a live thread can be defused early with a priced
+MarketPhase intervention. A clean resolution leaves a run‑long **perk** and a
+burnout leaves a run‑long **scar**. The full thread model — supply, fuse, beats,
+interventions, payoff, determinism and save format — is in
+[storylines.md §3](./storylines.md#3-resolution-lifecycle).
+
 ### 1.2b Community Space Cards
 
 Community-space cards are placed on the street grid like businesses but generate **reputation per turn** instead of income (some carry a small ongoing coin cost). They appear in the Development market row alongside businesses. *(Group B, CG-0MSQJ210I00491ZZ, grew this family from 2 to 8 cards.)*
@@ -134,7 +144,7 @@ Community-space cards are placed on the street grid like businesses but generate
 
 ### 1.4 Staff Cards
 
-Staff are a hireable card family split into **two types**, defined once in [the-build-gdd.md](./the-build-gdd.md) (Appendix D.4): **business staff** are employed at a single business and their effects are scoped to that business and, where the card says so, its 8-way neighbours; **management-company staff** are employed by the player (the management company) and their effects are scoped to the hand, the action budget, the market and incident insight. A member's type is determined by assignment — a member carrying an `employedAtSlot` is business staff — and only management-company staff expand hand capacity. The table below is the **core management-company ladder** plus the Investor (business staff); the full roster of all 26 staff templates, with the shipped cost, salary, tier and type of every card, is in [card-catalog.md](./card-catalog.md) § *Staff Cards*. *(Group F, CG-0MSQJ7VL9009JHF4, grew this family from 3 to 7 cards.)*
+Staff are a hireable card family split into **two types**, defined once in [the-build-gdd.md](./the-build-gdd.md) (Appendix D.4): **business staff** are employed at a single business and their effects are scoped to that business and, where the card says so, its 8-way neighbours; **management-company staff** are employed by the player (the management company) and their effects are scoped to the hand, the action budget, the market and incident insight. A member's type is its **card type** (decided at design time, GDD D.4.2); a member carrying an `employedAtSlot` is *employed* business staff, a business-type member with none is *unassigned business staff* — never management-company staff — and only management-company staff expand hand capacity (MS-0MWE64C6B002V3SO). The table below is the **core management-company ladder** plus the Investor (business staff); the full roster of all 26 staff templates, with the shipped cost, salary, tier and type of every card, is in [card-catalog.md](./card-catalog.md) § *Staff Cards*. *(Group F, CG-0MSQJ7VL9009JHF4, grew this family from 3 to 7 cards.)*
 
 | Name | Staff type | Cost | Ongoing/turn | Slots+ | Tier | Ability | Description |
 |------|------------|------|--------------|--------|------|---------|-------------|

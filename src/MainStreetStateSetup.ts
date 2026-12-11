@@ -13,6 +13,13 @@
 
 import { shuffleArray } from '@card-system';
 import { createSeededRng } from '@core-engine';
+import {
+  advanceStorylineThreads,
+  composeIncidentDeckForPool,
+  createStorylinePoolStream,
+  selectStorylinePool,
+  storylineOpeningCardIds,
+} from './MainStreetStorylineThreads';
 import { createEconomyLedger } from '@rule-engine/EconomyLedger';
 import {
   type AnyCard,
@@ -36,6 +43,8 @@ import {
   MARKET_EVENT_MAX,
   MARKET_STAFF_MAX,
   createIncidentBalanceState,
+  getBaseTypeId,
+  getEventTemplates,
   isCardAvailableInWeek,
   resetTemplatesToActivePool,
   type IncidentBalanceState,
@@ -59,6 +68,7 @@ import {
   AI_SEAT_STRATEGIES,
 } from './MainStreetStateTypes';
 import { addLogShared } from './MainStreetStateLog';
+import { logStorylineStageChanges } from './MainStreetStorylineNarration';
 import { assignSeatColours } from './MainStreetSeatColours';
 
 // ── Seed Helpers ────────────────────────────────────────────
@@ -101,6 +111,18 @@ export function advanceWeek(state: MainStreetState): void {
     state.year += 1;
   } else {
     state.week += 1;
+  }
+  // Thread fuse tick (MS-0MWZ7C4HQ001STL4): one step per week tick, by pure
+  // arithmetic. This is the single week-tick point (single-player, headless
+  // and competitive all funnel through here), so a thread can never advance
+  // twice in one week. No RNG: `state.rng` is untouched.
+  if (Array.isArray(state.storylineThreads) && state.storylineThreads.length > 0) {
+    const before = state.storylineThreads;
+    state.storylineThreads = advanceStorylineThreads(before);
+    // Stage-change narration (MS-0MWZ7C5KG003EKSD AC3): exactly one activity-log
+    // line per thread whose stage changed on this tick. Shares the story-update
+    // prefix, so the escalation also lands in the storyline journal.
+    logStorylineStageChanges(state, before, state.storylineThreads);
   }
 }
 
@@ -588,8 +610,34 @@ export function setupMainStreetGame(options: MainStreetSetupOptions = {}): MainS
   // `findConstrainedIncidentIndex` against the resolved-draw balance
   // history. No pre-ordering; constraints (repeatSpacing / maxStreak) are
   // enforced at draw time.
+  //
+  // Content-order snapshot of the incident templates actually in this run's
+  // deck (unlock/pack aware), taken BEFORE the seeded shuffle: arc selection
+  // is a function of (content, seed) only — never of the deck order — so a
+  // legacy save can re-derive the very same pool for its seed.
+  const incidentTemplateIds = new Set(incidentPool.map((card) => getBaseTypeId(card.id)));
+  const incidentContent = getEventTemplates().filter(
+    (card) => card.trigger === 'Incident' && incidentTemplateIds.has(card.id),
+  );
   shuffleArray(incidentPool, rng);
   const incidentDeck = incidentPool;
+
+  // Select this run's town arcs from a dedicated seeded stream (mirrors the
+  // start-week derivation below): the main replay stream must keep its exact
+  // call count/order, so selection draws only from its own LCG instance.
+  // Only the selected arcs' opening cards stay in the shuffled deck — an
+  // unselected arc contributes nothing and escalated beats arrive later
+  // through the runtime successor push. Filtering is RNG-free and happens
+  // after the shuffle, so the main stream is untouched.
+  const storylinePoolRng = createStorylinePoolStream(numericSeed);
+  const storylinePool = selectStorylinePool(incidentContent, storylinePoolRng);
+  const composedIncidentDeck = composeIncidentDeckForPool(
+    incidentDeck,
+    storylinePool,
+    storylineOpeningCardIds(incidentContent),
+  );
+  incidentDeck.length = 0;
+  incidentDeck.push(...composedIncidentDeck);
 
   // Roll the start week from the allowed set BEFORE any RNG calls from deck
   // shuffling/market refill/challenge selection, so same seed ⇒ same start week
@@ -651,6 +699,8 @@ export function setupMainStreetGame(options: MainStreetSetupOptions = {}): MainS
     challengesCompleted: [],
     activeChallenges: [],
     incidentDeck,
+    storylinePool,
+    storylineThreads: [],
     incidentBalance,
     gameResult: 'playing',
     endReason: null,

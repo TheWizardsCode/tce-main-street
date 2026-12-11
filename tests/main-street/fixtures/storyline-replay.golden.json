@@ -7,10 +7,10 @@
       "cardId": "evt-tax-error",
       "choice": "accept",
       "optionLabel": "Accept",
-      "coinChange": -200,
-      "repChange": 0,
+      "coinChange": -320,
+      "repChange": 5,
       "pushedBaseId": null,
-      "updateLine": "Story update — Tax Troubles: you accepted the consequence (-200 coins)."
+      "updateLine": "Story update — Tax Troubles: you accepted the consequence (-320 coins, +5 rep)."
     },
     {
       "template": "evt-flu-outbreak",
@@ -77,7 +77,7 @@
     {
       "turn": 1,
       "storyline": "Tax Troubles",
-      "outcome": "you accepted the consequence (-200 coins)."
+      "outcome": "you accepted the consequence (-320 coins, +5 rep)."
     }
   ]
 }

@@ -329,12 +329,18 @@ describe('endTurnHeadless (AI/sim contract preserved — AC6)', () => {
     const state = createTestState('headless-x-0');
     placeIncomeBusiness(state, 0, 10);
     state.resourceBank.coins = 100;
-    const coinsBefore = state.resourceBank.coins;
 
     const result = endTurnHeadless(state);
 
     expect(result.requiresDeferredClosing ?? false).toBe(false);
-    expect(state.resourceBank.coins).toBeGreaterThan(coinsBefore);
+    // The income phase ran and earned from the placed business. The wallet's
+    // final direction is deliberately not asserted: the seeded incident can
+    // now be a costly storyline opening, so coins may fall even though income
+    // was applied (MS-0MWZ7C3I7005JYQO — arc-pool deck composition).
+    expect(result.income, 'income phase must produce an IncomeResult').not.toBeNull();
+    expect(result.income?.total ?? 0).toBeGreaterThan(0);
+    // The turn advanced (state was mutated) — the headless contract holds.
+    expect(state.turn).toBeGreaterThan(1);
   });
 
   it('same seed → same result (determinism unchanged)', () => {

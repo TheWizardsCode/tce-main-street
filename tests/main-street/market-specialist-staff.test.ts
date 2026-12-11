@@ -30,6 +30,7 @@ import {
 import {
   createStaffDeck,
   getAllowedBusinessTypesForStaff,
+  type BusinessCard,
   type StaffCard,
 } from '../../src/MainStreetCards';
 import {
@@ -48,6 +49,32 @@ function staffInRow(state: MainStreetState): StaffCard[] {
 }
 
 const baseId = (id: string): string => id.replace(/-\d+$/, '');
+
+/**
+ * Places a minimal business fixture at a street-grid slot so a business-staff
+ * hire has a legal destination. Hiring a member with nowhere to work is now
+ * refused (Q2-A, 2026-12-05 producer rejection, MS-0MWE64C6B002V3SO).
+ */
+function placeBusiness(state: MainStreetState, slot: number, name: string): BusinessCard {
+  const biz: BusinessCard = {
+    family: 'business',
+    id: `biz-${slot}`,
+    name,
+    cost: 300,
+    baseIncome: 2,
+    synergyTypes: [name] as never,
+    maxLevel: 0,
+    level: 0,
+    incomeBonus: 0,
+    synergyRangeBonus: 0,
+    reputationBonus: 0,
+    description: 'specialist hire fixture',
+    ongoingCost: 0,
+    employedStaff: [],
+  };
+  state.streetGrid[slot] = biz;
+  return biz;
+}
 
 // ── AC1: specialist staff in the deck & market ──────────────
 
@@ -71,9 +98,10 @@ describe('AC1: specialist staff are market-visible', () => {
 
   it('a specialist card can be drawn into the market row (deterministic seed)', () => {
     // Seed chosen so a fresh refill places a specialist in the row (deck
-    // composition shifts which seed does this; spec-market-7 re-verified
-    // after the Charity Shop addition, MS-0MUAYBAHW007RMSL).
-    const state = setupMainStreetGame({ seed: 'spec-market-7' });
+    // composition shifts which seed does this; spec-market-13 re-verified
+    // after the distinct crisis beats, MS-0MX9Z9XZY002ADWV; earlier:
+    // spec-market-7 after the Charity Shop addition, MS-0MUAYBAHW007RMSL).
+    const state = setupMainStreetGame({ seed: 'spec-market-13' });
     // Discard any visible staff and re-draw the row fresh (mirrors refresh).
     for (const card of state.market.cards) {
       if (card.family === 'staff') state.discards.staff.push(card as never);
@@ -96,6 +124,9 @@ describe('AC2: hireStaffCard hires specialists through the existing flow', () =>
     const florist = createStaffDeck(1).find(c => c.id.startsWith('staff-florist'))!;
     state.market.cards = [{ ...florist }];
     state.phase = 'MarketPhase';
+    // Q2-A: a business-staff hire needs a legal destination (the Florist
+    // serves Flower Shop / Commerce / Culture).
+    placeBusiness(state, 0, 'Flower Shop');
 
     expect(canPurchaseStaff(state, florist.id).legal).toBe(true);
     hireStaffCard(state, florist.id);
@@ -111,6 +142,7 @@ describe('AC2: hireStaffCard hires specialists through the existing flow', () =>
     const baker = createStaffDeck(1).find(c => c.id.startsWith('staff-baker'))!;
     state.market.cards = [{ ...baker }];
     state.phase = 'MarketPhase';
+    placeBusiness(state, 0, 'Bakery');
 
     hireStaffCard(state, baker.id);
     expect(state.resourceBank.coins).toBeLessThan(coinsBefore);

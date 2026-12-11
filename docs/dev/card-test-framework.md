@@ -11,8 +11,8 @@ the real `MainStreetScene` (see the browser child work item).
 
 ## What it proves
 
-- Every one of the 174 cards (31 business, 8 community-space, 39 upgrade,
-  25 staff, 71 event) has an explicit test definition.
+- Every one of the 179 cards (31 business, 8 community-space, 39 upgrade,
+  26 staff, 75 event) has an explicit test definition.
 - Each definition acquires / plays the card through production engine APIs
   and asserts the resulting state against the card's declared fields — staff
   discounts and abilities, upgrade bonuses, event coin/reputation effects,
@@ -69,13 +69,16 @@ Run it with:
 
 ```bash
 npm run test:browser
-# or
-npx vitest run --project browser tests/main-street/cards/browser
+# or, routed through the gate runner (retry-once + drop classification):
+npx tsx core/scripts/vitest-run-with-retry.ts --project browser --timeout-ms 2400000 \
+  tests/main-street/cards/browser
 ```
 
 The browser project is defined in `vite.config.ts` (Playwright, headless
 Chromium, serial execution) so it can be added to the standard smoke/dev
-workflow.
+workflow. `npm run test:browser` is a developer convenience, not a gate
+command; every declared gate stage routes through the retry runner
+(`docs/dev/testing.md`).
 
 ## Architecture
 

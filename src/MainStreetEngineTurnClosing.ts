@@ -22,7 +22,7 @@ import { applyIncome, attachUpcomingDeltas, updateNeighborsOnClose } from './Mai
 import type { IncomeResult } from './MainStreetAdjacency';
 import { countBusinessesOwnedByOwner } from './MainStreetAdjacencyOwner';
 import type { BusinessCard, EventCard } from './MainStreetCards';
-import { isDurationEventCard, recordIncidentDraw, findConstrainedIncidentIndex } from './MainStreetCards';
+import { isDurationEventCard, recordIncidentDraw, findConstrainedIncidentIndex, getEventTemplates } from './MainStreetCards';
 import { evaluateChallenges } from './MainStreetChallenges';
 import type { DifficultyName } from './MainStreetDifficulty';
 import { replenishIncidentDeck } from './MainStreetMarket';
@@ -33,7 +33,7 @@ import {
   computeIncidentSkillBuffs,
   getEmployedSpecializationSkills,
 } from './MainStreetStaffBuffs';
-import type { MainStreetState, TurnStatSnapshot } from './MainStreetState';
+import type { MainStreetState, StorylineThread, TurnStatSnapshot } from './MainStreetState';
 import { addLog, addLogShared, syncResourceBankToLedger, advanceWeek, describeEventEffects, classifyEffect } from './MainStreetState';
 import { recordMainStreetEvent } from './MainStreetTranscript';
 import {
@@ -43,8 +43,17 @@ import {
   recordStorylineResolution,
   eventHasStoryline,
   createPendingStorylineChoice,
+  applyStorylinePayoff,
 } from './MainStreetStoryline';
 import { storyUpdateLine } from './MainStreetStorylineUi';
+import { storylineArcTitle, storylineBurnoutLine } from './MainStreetStorylineNarration';
+import {
+  burnedOutStorylineThread,
+  nextDueBeatThread,
+  openStorylineThread,
+  storylineBeatCardFor,
+  storylineThreadFor,
+} from './MainStreetStorylineThreads';
 
 /**
  * The placed businesses an incident can hit, used to scope business-staff
@@ -65,6 +74,148 @@ function incidentCandidateSlotsFor(state: MainStreetState, event: EventCard): nu
 }
 
 /**
+ * Opens a storyline thread when the drawn incident belongs to an arc that has
+ * no thread yet (MS-0MWZ7C4HQ001STL4).
+ *
+ * Draw-determined and RNG-free: the thread records the week the arc's card was
+ * drawn, it never schedules a draw. A settled (`resolved` / `burned_out`)
+ * thread is terminal for the run, so an arc never reopens after burnout.
+ */
+function openStorylineThreadForDrawnCard(
+  state: MainStreetState,
+  event: EventCard,
+): void {
+  const arcId = event.storylineId?.trim();
+  if (!arcId) return;
+  const threads = state.storylineThreads ?? [];
+  if (storylineThreadFor(threads, arcId)) return;
+  const thread = openStorylineThread(arcId, state.week);
+  state.storylineThreads = [...threads, thread];
+  const title = (event.storylineTitle ?? '').trim() || arcId;
+  addLogShared(
+    state,
+    `New storyline: ${title} — a ${thread.fuseLength}-week fuse begins.`,
+    'neutral',
+  );
+}
+
+/**
+ * Applies a resolved incident's effect to state (the immediate path).
+ *
+ * Honours the deferred-mutation contract (`opts.apply === false`): the effect
+ * is computed but not applied to `state.resourceBank`, reported through
+ * `opts.deltasOut` instead. Shared by the ordinary drawn-incident path and a
+ * beat whose card carries no options, so the two cannot drift.
+ */
+function applyIncidentEffect(
+  state: MainStreetState,
+  event: EventCard,
+  opts?: { apply?: boolean; deltasOut?: { coinChange: number; repChange: number } },
+): EventCard {
+  if (opts?.apply === false) {
+    // Duration events mutate activeEffects (not resourceBank): resolve now so
+    // the active effect applies from this turn onward (deferred mutation
+    // covers resourceBank/finalScore only).
+    if (isDurationEventCard(event)) {
+      resolveEvent(state, event);
+    }
+    const deltas = computeEventDeltas(state, event);
+    if (opts.deltasOut) {
+      opts.deltasOut.coinChange = deltas.coinDelta;
+      opts.deltasOut.repChange = deltas.repDelta;
+    }
+    addLogShared(
+      state,
+      `Incident: ${event.name} (${describeEventEffects(deltas.coinDelta, deltas.repDelta)})`,
+      classifyEffect(deltas.coinDelta, deltas.repDelta),
+    );
+    return event;
+  }
+
+  const coinsBefore = state.resourceBank.coins;
+  const repBefore = state.resourceBank.reputation;
+  resolveEvent(state, event);
+  const coinChange = state.resourceBank.coins - coinsBefore;
+  const repChange = state.resourceBank.reputation - repBefore;
+  addLogShared(
+    state,
+    `Incident: ${event.name} (${describeEventEffects(coinChange, repChange)})`,
+    classifyEffect(coinChange, repChange),
+  );
+  return event;
+}
+
+/**
+ * Supplies a due storyline beat as the week's incident
+ * (MS-0MWZ7C4HQ001STL4).
+ *
+ * Precedence is absolute: this runs before the Risk Manager / Health & Safety
+ * avert rolls, so a due beat cannot be silently averted. The deck is never
+ * read, spliced, replenished or recorded, so `state.incidentDeck` is
+ * deep-equal after the turn — one incident per turn, and the beat IS that
+ * incident.
+ *
+ * The beat's choice goes through the same `pendingEventChoice` seam as a drawn
+ * choice card, so the pause, frozen presented list, transcript entry, journal
+ * row and AI policy are inherited unchanged. A beat card with no options (an
+ * arc whose escalated card is a plain incident) applies its effect immediately
+ * through the ordinary immediate path instead.
+ *
+ * The fuse expiring IS the burnout: missing the deadline ends the arc, whether
+ * the beat is then weathered or paid down. Clean resolution comes from
+ * defusing a thread before the fuse expires (the interventions slice).
+ */
+function resolveStorylineBeat(
+  state: MainStreetState,
+  thread: StorylineThread,
+  opts?: { apply?: boolean; deltasOut?: { coinChange: number; repChange: number } },
+): EventCard | null {
+  const beat = storylineBeatCardFor(thread, getEventTemplates());
+  const settled = burnedOutStorylineThread(thread, beat.name);
+  state.storylineThreads = (state.storylineThreads ?? []).map((candidate) =>
+    candidate.id === thread.id ? settled : candidate,
+  );
+  // Burnout narration (MS-0MWZ7C5KG003EKSD AC3): one distinctive story-update
+  // line naming the arc and the beat that landed, so the expiry is journalled
+  // as a story ending rather than only as a resource change.
+  const arcTitle = storylineArcTitle(thread.id);
+  addLogShared(state, storylineBurnoutLine(arcTitle, beat.name), 'loss');
+  // Burnout debuff (MS-0MWZ7C7WH00578YD AC2): the fuse expiry without a
+  // resolution applies exactly one lasting, run-scoped scar, journalled with
+  // the arc name and ending. No new loss path: the scar is felt through
+  // income/reputation, never as an extra end condition.
+  applyStorylinePayoff(state, thread.id, 'debuff', beat.name);
+
+  const pending = createPendingStorylineChoice(beat, state);
+  if (pending) {
+    state.pendingEventChoice = pending;
+    addLogShared(state, `Incident: ${beat.name} — a decision is required.`, 'neutral');
+    return null;
+  }
+  return applyIncidentEffect(state, beat, opts);
+}
+
+/**
+ * Records how a resolved beat was weathered on its thread's outcome label
+ * (MS-0MWZ7C4HQ001STL4). The fuse expiry already closed the thread; the chosen
+ * option names the outcome the ledger, journal and payoff read.
+ */
+function recordStorylineBeatOutcome(
+  state: MainStreetState,
+  event: EventCard,
+  optionLabel: string,
+): void {
+  const arcId = event.storylineId?.trim();
+  if (!arcId) return;
+  const threads = state.storylineThreads ?? [];
+  const thread = storylineThreadFor(threads, arcId);
+  if (!thread || thread.status !== 'burned_out') return;
+  state.storylineThreads = threads.map((candidate) =>
+    candidate.id === arcId ? { ...candidate, outcome: optionLabel } : candidate,
+  );
+}
+
+/**
  * Resolves the front Incident event from the face-down incident deck
  * (front = next to resolve). Records the draw in the incident-draw balance
  * history so subsequent constrained draws (deck rebuilds) see the resolved
@@ -82,6 +233,15 @@ export function resolveIncident(
   state: MainStreetState,
   opts?: { apply?: boolean; deltasOut?: { coinChange: number; repChange: number } },
 ): EventCard | null {
+  // Storyline beat precedence (MS-0MWZ7C4HQ001STL4 AC1/AC2/AC3): a thread
+  // whose fuse has run out supplies this week's incident. The check sits
+  // BEFORE the avert rolls and the draw, so a beat can never be silently
+  // averted or displaced; it consumes no RNG and never touches the deck.
+  const dueBeat = nextDueBeatThread(state.storylineThreads ?? []);
+  if (dueBeat) {
+    return resolveStorylineBeat(state, dueBeat, opts);
+  }
+
   // Risk Manager: -15% incident probability (I4, CG-0MT4WXV2J000M35M). When
   // employed, each turn's incident draw is averted with probability
   // probabilityReductionPct; the deck is untouched so the averted card
@@ -133,6 +293,13 @@ export function resolveIncident(
   // Track the draw so the balance history mirrors the resolved sequence.
   recordIncidentDraw(state.incidentBalance, event);
 
+  // Arc opening (MS-0MWZ7C4HQ001STL4): drawing one of an arc's cards opens its
+  // thread. Draw-determined (the draw decides the week), RNG-free (a pure
+  // record), and idempotent (one thread per arc per run). Placed after the
+  // avert rolls so an averted card — returned to the deck untouched — cannot
+  // open a thread.
+  openStorylineThreadForDrawnCard(state, event);
+
   // Storyline/choice event interception (CG-0MTSHG8RP008E128 AC5 /
   // MS-0MUMP93DI0018OGV): when the drawn incident presents a choice (a
   // compiled CSV `options` list, or an explicit registered option list), its
@@ -152,43 +319,9 @@ export function resolveIncident(
     }
   }
 
-  // Deferred-mutation path (CG-0MTR72P14000VO6Q): compute the resource
-  // deltas without mutating state. The reputation multiplier uses the
-  // caller-supplied post-income reputation when provided (income normally
-  // lands before the incident phase), so the deferred path reproduces the
-  // legacy per-turn results exactly.
-  if (opts?.apply === false) {
-    // Duration events mutate activeEffects (not resourceBank): resolve now so
-    // the active effect applies from this turn onward (deferred mutation
-    // covers resourceBank/finalScore only).
-    if (isDurationEventCard(event)) {
-      resolveEvent(state, event);
-    }
-    const deltas = computeEventDeltas(state, event);
-    if (opts.deltasOut) {
-      opts.deltasOut.coinChange = deltas.coinDelta;
-      opts.deltasOut.repChange = deltas.repDelta;
-    }
-    addLogShared(
-      state,
-      `Incident: ${event.name} (${describeEventEffects(deltas.coinDelta, deltas.repDelta)})`,
-      classifyEffect(deltas.coinDelta, deltas.repDelta),
-    );
-    return event;
-  }
-
-  const coinsBefore = state.resourceBank.coins;
-  const repBefore = state.resourceBank.reputation;
-  resolveEvent(state, event);
-  const coinChange = state.resourceBank.coins - coinsBefore;
-  const repChange = state.resourceBank.reputation - repBefore;
-  addLogShared(
-    state,
-    `Incident: ${event.name} (${describeEventEffects(coinChange, repChange)})`,
-    classifyEffect(coinChange, repChange),
-  );
-
-  return event;
+  // Immediate resolution path: apply (or, in deferred mode, compute) the
+  // incident's effect. Shared with a beat whose card carries no options.
+  return applyIncidentEffect(state, event, opts);
 }
 
 /**
@@ -262,6 +395,8 @@ export function resolveEventOption(
   }
 
   markChoiceResolved(pending, transcriptOption);
+  // A resolved beat refines its thread's outcome label (MS-0MWZ7C4HQ001STL4).
+  recordStorylineBeatOutcome(state, event, transcriptOption);
   return { event, option: transcriptOption, coinChange, repChange, pushedCard };
 }
 

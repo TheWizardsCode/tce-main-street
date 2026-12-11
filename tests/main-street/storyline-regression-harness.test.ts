@@ -41,6 +41,7 @@ import {
   resolveIncident,
   resolveEventChoice,
   resolveEventOption,
+  resolvePendingLoanOffer,
 } from '../../src/MainStreetEngine';
 import {
   getEventTemplates,
@@ -55,6 +56,7 @@ import {
   resetStorylineRegistry,
 } from '../../src/MainStreetStoryline';
 import type { StorylineOption } from '../../src/MainStreetCardsTypes';
+import { evaluateCondition } from '@story-line';
 import {
   decideEventChoice,
 } from '../../src/MainStreetEngineScoring';
@@ -82,16 +84,42 @@ import {
   registerAiCostFixtures,
 } from './helpers/aiEventChoiceCostFixtures';
 
-// ── The seven shipped choice cards (alphabetical) ───────────
-
+/**
+ * Shipped story cards that present a choice, in alphabetical order.
+ *
+ * Every arc now ships an opening card plus two escalated thread beats
+ * (MS-0MWZ7CA48008JDPJ, MS-0MX9Z9XZY002ADWV): the warning and crisis beats
+ * carry the arc's priced and state-conditional interventions, so all nineteen
+ * cards are choices.
+ */
 const CHOICE_CARDS = [
+  'evt-citywalkout',
+  'evt-credit-crunch',
+  'evt-depression',
+  'evt-farm-table',
   'evt-flu-outbreak',
+  'evt-food-scandal',
+  'evt-general-strike',
+  'evt-hospital-overflow',
+  'evt-pandemic',
   'evt-popular-menu',
   'evt-recession',
   'evt-strike-service',
   'evt-tax',
   'evt-tax-error',
   'evt-tax-inquiry',
+];
+
+/**
+ * The five opening cards, whose option cells were not rewired by the content
+ * item: their legacy decision indices stay pinned.
+ */
+const OPENING_CARDS = [
+  'evt-flu-outbreak',
+  'evt-popular-menu',
+  'evt-recession',
+  'evt-strike-service',
+  'evt-tax',
 ];
 
 /** Resolve the template for a shipped choice card (throws if missing). */
@@ -106,6 +134,31 @@ function queueChoice(state: MainStreetState, templateId: string): void {
   state.incidentDeck.length = 0;
   const t = shippedChoice(templateId);
   state.incidentDeck.push({ ...t, id: `${t.id}-0` });
+}
+
+/**
+ * The successor the core resolver will actually push for a chosen option.
+ *
+ * Mirrors the core precedence for CSV-authored options: a matching
+ * `conditionalSuccessors` rule (evaluated against the post-resolution
+ * resources) wins, and no match falls through to the candidate set.
+ */
+function expectedPush(
+  option: StorylineOption | undefined,
+  resources: { coins: number; reputation: number },
+): { terminal: true } | { terminal: false; candidates: readonly string[] } {
+  if (!option) return { terminal: true };
+  const matched = option.conditionalSuccessors?.find((rule) =>
+    evaluateCondition(rule.when, resources),
+  );
+  if (matched) {
+    return matched.successorId
+      ? { terminal: false, candidates: [matched.successorId] }
+      : { terminal: true };
+  }
+  const candidates =
+    option.successorIds ?? (option.successorId ? [option.successorId] : []);
+  return candidates.length > 0 ? { terminal: false, candidates } : { terminal: true };
 }
 
 /** Assert the turn is paused with a pending choice. */
@@ -152,7 +205,7 @@ describe('AC1 — Accept path: apply effect + push the Accept option successor',
       state.phase = 'MarketPhase';
       queueChoice(state, cardId);
       const template = shippedChoice(cardId) as EventCard;
-      const acceptTargets = (getStorylineOptions(template).find((o) => o.label === 'Accept')?.successorIds ?? []);
+      const acceptOption = getStorylineOptions(template).find((o) => o.label === 'Accept');
 
       processEndOfTurn(state); // pause — removes card from deck
       const deckLenAfterDraw = state.incidentDeck.length;
@@ -160,10 +213,20 @@ describe('AC1 — Accept path: apply effect + push the Accept option successor',
       const repBefore = state.resourceBank.reputation;
       const res = resolveEventChoice(state, 'accept');
 
-      // Effect applied: coins/rep changed in the direction of the event.
+      // Effect applied: coins move by the card effect plus the option's
+      // declared cost (paid) and extra effect (granted). Positive events carry
+      // a reputation-scaled bonus, so their exact total is not pinned; a priced
+      // branch on a negative event proves the payment was taken.
       const actualCoinChange = state.resourceBank.coins - coinsBefore;
-      const expectedSign = template.coinDelta >= 0 ? 1 : -1;
-      expect(actualCoinChange * expectedSign).toBeGreaterThanOrEqual(0);
+      const declaredCost = acceptOption?.cost?.coins ?? 0;
+      const declaredExtra = acceptOption?.extraEffect?.coins ?? 0;
+      const effectChange = actualCoinChange + declaredCost - declaredExtra;
+      if ((declaredCost !== 0 || declaredExtra !== 0) && (template.coinDelta ?? 0) < 0) {
+        expect(effectChange).toBe(template.coinDelta);
+      } else {
+        const expectedSign = (template.coinDelta ?? 0) >= 0 ? 1 : -1;
+        expect(effectChange * expectedSign).toBeGreaterThanOrEqual(0);
+      }
       // Reputation delta (for non-zero reputationDelta events).
       if (template.reputationDelta && template.reputationDelta !== 0) {
         const actualRepChange = state.resourceBank.reputation - repBefore;
@@ -173,14 +236,18 @@ describe('AC1 — Accept path: apply effect + push the Accept option successor',
       // The pending choice is resolved — the token is the option label (F3 AC3).
       expect(state.pendingEventChoice!.chosenOption).toBe('Accept');
       expect(state.pendingEventChoice!.resolved).toBe(true);
-      // Pushed card: a member of the Accept option's candidate set, if any.
-      if (acceptTargets.length > 0) {
-        expect(res.pushedCard).not.toBeNull();
-        expect(acceptTargets).toContain(getBaseTypeId(res.pushedCard!.id));
-        expect(state.incidentDeck.length).toBe(deckLenAfterDraw + 1);
-      } else {
+      // Pushed card: what the accepted option's branch actually selects.
+      const expected = expectedPush(acceptOption, {
+        coins: state.resourceBank.coins,
+        reputation: state.resourceBank.reputation,
+      });
+      if (expected.terminal) {
         expect(res.pushedCard).toBeNull();
         expect(state.incidentDeck.length).toBe(deckLenAfterDraw);
+      } else {
+        expect(res.pushedCard).not.toBeNull();
+        expect(expected.candidates).toContain(getBaseTypeId(res.pushedCard!.id));
+        expect(state.incidentDeck.length).toBe(deckLenAfterDraw + 1);
       }
     });
   }
@@ -195,7 +262,7 @@ describe('AC1 — Reject path: applies the effect (Q4=B) + pushes the Reject suc
       const coinsBefore = state.resourceBank.coins;
       const repBefore = state.resourceBank.reputation;
       const template = shippedChoice(cardId) as EventCard;
-      const rejectTargets = (getStorylineOptions(template).find((o) => o.label === 'Reject')?.successorIds ?? []);
+      const rejectOption = getStorylineOptions(template).find((o) => o.label === 'Reject');
 
       processEndOfTurn(state); // pause — removes card from deck
       const deckLenAfterDraw = state.incidentDeck.length;
@@ -203,23 +270,35 @@ describe('AC1 — Reject path: applies the effect (Q4=B) + pushes the Reject suc
 
       // F6 migration note (Q4=B): migrated CSV options always carry
       // effectPolicy 'apply', so the former Reject branch now APPLIES the
-      // event effect instead of skipping it.
+      // event effect instead of skipping it. A priced Reject also pays its
+      // declared cost.
       const actualCoinChange = state.resourceBank.coins - coinsBefore;
-      const expectedSign = template.coinDelta >= 0 ? 1 : -1;
-      expect(actualCoinChange * expectedSign).toBeGreaterThanOrEqual(0);
+      const declaredCost = rejectOption?.cost?.coins ?? 0;
+      const declaredExtra = rejectOption?.extraEffect?.coins ?? 0;
+      const effectChange = actualCoinChange + declaredCost - declaredExtra;
+      if ((declaredCost !== 0 || declaredExtra !== 0) && (template.coinDelta ?? 0) < 0) {
+        expect(effectChange).toBe(template.coinDelta);
+      } else {
+        const expectedSign = (template.coinDelta ?? 0) >= 0 ? 1 : -1;
+        expect(effectChange * expectedSign).toBeGreaterThanOrEqual(0);
+      }
       if (template.reputationDelta && template.reputationDelta !== 0) {
         const actualRepChange = state.resourceBank.reputation - repBefore;
         const expectedRepSign = template.reputationDelta >= 0 ? 1 : -1;
         expect(actualRepChange * expectedRepSign).toBeGreaterThanOrEqual(0);
       }
-      // Pushed card: a member of the Reject option's candidate set, if any.
-      if (rejectTargets.length > 0) {
-        expect(res.pushedCard).not.toBeNull();
-        expect(rejectTargets).toContain(getBaseTypeId(res.pushedCard!.id));
-        expect(state.incidentDeck.length).toBe(deckLenAfterDraw + 1);
-      } else {
+      // Pushed card: the branch the declarative rules select from live state.
+      const expected = expectedPush(rejectOption, {
+        coins: state.resourceBank.coins,
+        reputation: state.resourceBank.reputation,
+      });
+      if (expected.terminal) {
         expect(res.pushedCard).toBeNull();
         expect(state.incidentDeck.length).toBe(deckLenAfterDraw);
+      } else {
+        expect(res.pushedCard).not.toBeNull();
+        expect(expected.candidates).toContain(getBaseTypeId(res.pushedCard!.id));
+        expect(state.incidentDeck.length).toBe(deckLenAfterDraw + 1);
       }
       // The chosen token is the option label (F3 AC3).
       expect(state.pendingEventChoice!.chosenOption).toBe('Reject');
@@ -324,7 +403,7 @@ describe('AC3b — legacy save compatibility (no pendingEventChoice field)', () 
 
 describe('AC3c — transcript event-choice shape for shipped cards', () => {
   it('the transcript records an event-choice with the correct shape', () => {
-    const cardId = CHOICE_CARDS[0]; // evt-flu-outbreak
+    const cardId = 'evt-flu-outbreak';
     const recorder = new MainStreetTranscriptRecorder({ seed: 'ac3-transcript' });
     setMainStreetRecorder(recorder);
     const state = setupMainStreetGame({ seed: 'transcript-shape', difficulty: 'Medium' });
@@ -390,6 +469,15 @@ describe('AC3d — resolveAiEventChoice completes a paused turn with a shipped c
 
       const result = resolveAiEventChoice(state);
 
+      // A priced beat can leave the seat negative (the priced branch is the
+      // costlier option on these cards), surfacing the shipped bankruptcy
+      // bailout. The AI player accepts the largest offer and resumes the
+      // closing tail; mirror that so the turn-advance contract stays the
+      // assertion under test.
+      if (state.pendingLoanOffer) {
+        resolvePendingLoanOffer(state);
+      }
+
       expect(state.pendingEventChoice).toBeNull();
       expect(state.phase).toBe('WeekStart');
       expect(state.turn).toBe(turnBefore + 1);
@@ -401,29 +489,27 @@ describe('AC3d — resolveAiEventChoice completes a paused turn with a shipped c
 // ── AC1: AI decision parity with the pre-policy behaviour ────
 //
 // MS-0MVNU5HNV007R803: the cost-aware policy (MS-0MVNU5EEC006ZCTF) must not
-// move a single shipped-card decision. The table below is the decision the
+// move a single *opening-card* decision. The table below is the decision the
 // pre-policy severity-only implementation (`decideEventChoice` over the
-// unfiltered list) returned for each card at `d09735a8^` — the commit before
-// the cost-aware policy landed. Only `evt-tax-inquiry` is non-zero: its Accept
-// option escalates to `evt-tax-error` (severity 200) while Reject is terminal.
-// Shipped options declare no `cost`/`extraEffect`, so the projected value
-// delta is 0 and the policy is decision-for-decision identical.
+// unfiltered list) returned for each opening card. The escalated thread beats
+// were rewired to priced, state-conditional interventions by
+// MS-0MWZ7CA48008JDPJ, so their decisions intentionally differ from the
+// severity-only era; they are covered by the validity tests above and by
+// `storyline-content-threads.test.ts`.
 const LEGACY_AI_CHOICE_INDEX: Record<string, number> = {
   'evt-flu-outbreak': 0,
   'evt-popular-menu': 0,
   'evt-recession': 0,
   'evt-strike-service': 0,
   'evt-tax': 0,
-  'evt-tax-error': 0,
-  'evt-tax-inquiry': 1,
 };
 
 describe('AC1 — AI decision parity with the pre-policy behaviour', () => {
-  it('pins a legacy index for every shipped choice card', () => {
-    expect(Object.keys(LEGACY_AI_CHOICE_INDEX).sort()).toEqual([...CHOICE_CARDS].sort());
+  it('pins a legacy index for every shipped opening card', () => {
+    expect(Object.keys(LEGACY_AI_CHOICE_INDEX).sort()).toEqual([...OPENING_CARDS].sort());
   });
 
-  for (const cardId of CHOICE_CARDS) {
+  for (const cardId of OPENING_CARDS) {
     it(`${cardId}: Easy/Medium/Hard all return the pre-policy index`, () => {
       const template = shippedChoice(cardId);
       for (const difficulty of ['Easy', 'Medium', 'Hard'] as const) {

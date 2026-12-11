@@ -21,6 +21,13 @@
  * order and signed formatting as the single-player builder, so a competitive
  * seat row reads exactly like the single-player panel's rows.
  *
+ * Competitive per-card parity (MS-0MWEGDNP300007WC):
+ * {@link expenseLineBreakdownForOwner} also feeds each competitive seat's
+ * expense rows, so a seat's staff / community / business rows carry the same
+ * per-card {@link PLLineBreakdown} the single-player builder spreads — both
+ * panels' expense tooltips list the cards behind each category total, with
+ * the same labels, order and committed coins.
+ *
  * Per-seat standing (MS-0MVRNW26W0070CP0): each competitive row also carries
  * the day's net coin/reputation/score change, the closing coin / reputation /
  * score balances and the seat's share of the resolved incident and one-off
@@ -83,11 +90,11 @@
  */
 
 import type { MainStreetState } from '../MainStreetState';
-import type { LogEntryActionType } from '../MainStreetStateTypes';
+import type { LogEntryActionType, RunPayoffKind } from '../MainStreetStateTypes';
 import type { OneOffBreakdownEntry, OwnerOngoingCosts, OwnerRoundLedger, TurnLedger, TurnResult } from '../MainStreetEngineTypes';
-import type { BusinessCard } from '../MainStreetCardsTypes';
-import { getSeatDisplayLabel } from '../MainStreetAdjacencyOwner';
+import { getSeatDisplayLabel, getSlotOwnerId } from '../MainStreetAdjacencyOwner';
 import {
+  computeBusinessOngoingCostReductionPct,
   computeIncidentSkillBuffs,
   computeReputationGainMultiplier,
   computeStaffSalaryCost,
@@ -96,8 +103,10 @@ import {
   computeStreetOngoingCostReductionPct,
   getStreetScopeSkills,
 } from '../MainStreetStaffBuffs';
+import { getEmployedStaffForBusiness } from '../MainStreetEngineCommands';
 import { getSkill, type SpecializationSkill } from '../MainStreetStaffSkills';
 import { roundInt } from '../MainStreetDifficulty';
+import { describeRunPayoffShape } from '../MainStreetStorylineThreads';
 import { buildCompetitiveScoreboard } from './MainStreetCompetitiveScoreboard';
 import {
   buildTurnSummaryLoanDescriptor,
@@ -147,7 +156,7 @@ export interface TurnSummaryOwnerRow {
   ownerId: string;
   /** Numeric owner / seat index parsed from {@link ownerId}. */
   playerId: number;
-  /** Display label: `You` for the human seat, `AI <n>` for AI seats. */
+  /** Display label: `Player` in single-player, `You` for a competitive human seat, `AI <n>` for AI seats. */
   label: string;
   /** True when this seat is controlled by the human. */
   isHuman: boolean;
@@ -186,6 +195,13 @@ export interface TurnSummary {
   turn: number;
   /** Resolved incident name, or `null` when no incident was drawn. */
   incidentName: string | null;
+  /**
+   * Resolved incident description — the card's authored `effect` prose (e.g.
+   * "Lose 45% of your banked coins."), or `null` when no incident was drawn
+   * (MS-0MX5V3SFW0041GK0). Absent-safe: a legacy/hand-built summary simply
+   * omits the description line.
+   */
+  incidentDescription?: string | null;
   /** One row per owner, ordered by owner id; renders the human seat today. */
   owners: TurnSummaryOwnerRow[];
   /** The human seat's row (the one the dialog renders), or `null`. */
@@ -304,6 +320,7 @@ export function buildTurnSummary(
   return {
     turn: state.turn,
     incidentName: result.incident?.name ?? null,
+    incidentDescription: result.incident?.effect ?? null,
     owners,
     humanOwner,
     income,
@@ -365,7 +382,7 @@ function closingBalances(state: MainStreetState, ledger: TurnLedger): TurnSummar
  *
  * Rows are ordered by numeric owner id (deterministic; never key insertion
  * order). Single-player states have no `players[]` roster, so the sole owner
- * row uses the human label `You` and the closing balances; competitive-shaped
+ * row uses the human label `Player` and the closing balances; competitive-shaped
  * states relabel rows from {@link buildCompetitiveScoreboard} and read each
  * seat's own `PlayerRecord` wallet.
  */
@@ -383,7 +400,7 @@ function buildOwnerRows(
     .map((ownerId) => {
       const seat = seatsById.get(ownerId);
       const isHuman = seat ? seat.isHuman : ownerId === '0';
-      const label = seat?.label ?? (ownerId === '0' ? 'You' : `Player ${ownerId}`);
+      const label = seat?.label ?? (ownerId === '0' ? getSeatDisplayLabel(0) : `Player ${ownerId}`);
       const wallet = singlePlayer
         ? closing
         : {
@@ -478,6 +495,12 @@ export interface CompetitiveTurnSummary {
   /** Shared day the round closed. */
   turn: number;
   /**
+   * Resolved incident description — the card's authored `effect` prose, or
+   * `null` when no incident was drawn (MS-0MX5V3SFW0041GK0). Absent-safe: a
+   * legacy/hand-built summary simply omits the description line.
+   */
+  incidentDescription?: string | null;
+  /**
    * The human seat's `ownerId` (the row the panel's `[ Bank Loan ]` button is
    * keyed to), or `-1` when the roster has no human seat. Resolved from the
    * same roster {@link MainStreetLoanSelectorModel.buildTurnSummaryLoanDescriptor}
@@ -507,15 +530,29 @@ export interface CompetitiveTurnSummary {
  * breakdown (a hand-built or older ledger) is rendered as three zero rows: the
  * seat is still shown, with "nothing spent" rather than a missing section.
  *
- * @param costs The seat's ongoing-cost breakdown, if the ledger carries one.
+ * Each row additionally carries the seat's per-card breakdown
+ * (MS-0MWEGDNP300007WC), spread from
+ * {@link expenseLineBreakdownForOwner} exactly as the single-player builder
+ * does — the same owner-filtered derivation, so a competitive seat's expense
+ * tooltips list the cards behind each category total. Absent-safe: a
+ * legacy/hand-built ledger whose state yields no per-card detail simply leaves
+ * `breakdown` undefined and the tooltip keeps the committed total plus its
+ * explanatory note.
+ *
+ * @param costs    The seat's ongoing-cost breakdown, if the ledger carries one.
+ * @param state    Committed game state (read-only), for per-card derivation.
+ * @param ownerId  The seat to derive the per-card breakdown for.
  */
 function buildExpenseRows(
   costs: OwnerOngoingCosts | undefined,
+  state: MainStreetState,
+  ownerId: number,
 ): TurnSummaryExpenseRow[] {
   return EXPENSE_CATEGORIES.map((category) => ({
     category,
     label: EXPENSE_LABELS[category],
     coins: costs?.[category] ?? 0,
+    ...expenseLineBreakdownForOwner(state, ownerId, category),
   }));
 }
 
@@ -619,12 +656,13 @@ export function buildCompetitiveTurnSummary(
 
   return {
     turn: ledger.turn,
+    incidentDescription: result.incident?.effect ?? null,
     humanSeatId,
     loanDescriptor,
     rows: seats.map((seat) => {
       const ownerId = seat.ownerId;
       const rosterSeat = seatsById.get(String(ownerId));
-      const expenses = buildExpenseRows(seat.ongoingCosts);
+      const expenses = buildExpenseRows(seat.ongoingCosts, state, ownerId);
       const net = {
         coins: seat.netCoinChange,
         reputation: seat.netRepChange ?? 0,
@@ -838,7 +876,7 @@ export interface PLSupplementaryContext {
 export interface PLProjection {
   /** Ledger owner key the statement belongs to (`String(playerId)`). */
   playerKey: string;
-  /** Tab/seat display label: `You` for the human seat, `AI n` otherwise. */
+  /** Tab/seat display label: `Player` in single-player, `You` for a competitive human seat, `AI n` otherwise. */
   label: string;
   /** True when this statement belongs to the human seat. */
   isHuman: boolean;
@@ -862,7 +900,7 @@ export interface PLProjection {
 export interface PLTab {
   /** Ledger owner key (`String(playerId)`; `'0'` in single-player). */
   id: string;
-  /** Display label: `You` for the human seat, `AI n` otherwise. */
+  /** Display label: `Player` in single-player, `You` for a competitive human seat, `AI n` otherwise. */
   label: string;
   /** Seat colour; `undefined` in single-player (there is nothing to compare). */
   colour?: string;
@@ -985,7 +1023,7 @@ type PLResultInput = Pick<TurnResult, 'turnLedger' | 'incident' | 'playerRoundLe
  * Competitive closings (`TurnResult.playerRoundLedger`) win when present — the
  * ledger that carries the seats the panel shows, already filtered to the
  * non-eliminated seats. Otherwise the single-player `TurnLedger` yields its
- * owner rows, or a single `You` tab when the player owns no business yet (a
+ * owner rows, or a single `Player` tab when the player owns no business yet (a
  * statement is still owed: staff wages, incidents and one-offs can all move the
  * day's result with an empty street). No ledger of either shape → no tabs.
  *
@@ -1007,14 +1045,14 @@ export function buildPLTabs(
  *
  * The tabbed dialog receives the summary (not the raw result), so it needs the
  * same tab projection without re-deriving the summary — one owner row per tab,
- * or the single human `You` tab when the player owns no business yet.
+ * or the single human `Player` tab when the player owns no business yet.
  *
  * @param summary The single-player Turn Summary model.
  */
 export function buildPLTabsFromTurnSummary(summary: TurnSummary): PLTab[] {
   const seats = summary.owners.length > 0
     ? summary.owners
-    : [{ ownerId: '0', label: 'You', isHuman: true }];
+    : [{ ownerId: '0', label: getSeatDisplayLabel(0), isHuman: true }];
   return markDefaultTab(seats.map((seat) => ({
     id: seat.ownerId,
     label: seat.label,
@@ -1316,12 +1354,21 @@ function incomeLineBreakdown(
 const OPERATIONS_MANAGER_SKILL_ID = 'skill-operations-manager';
 
 /**
- * Builds the optional per-item breakdown for one ongoing-expense category.
+ * Builds the optional per-item breakdown for one ongoing-expense category for
+ * ONE owner (MS-0MWEGDNAD009QDRO).
  *
- * Derives per-card costs from the committed state the same way the engine's
- * `applyStaffOngoingCosts` / `applyCommunitySpaceOngoingCosts` /
- * `applyBusinessOngoingCosts` helpers compute them, so the tooltip's per-item
- * figures are the engine's own per-card charges — never invented by the UI.
+ * Derives per-card costs from the owner's own committed cards the same way the
+ * engine's `applyCompetitiveOngoingCosts` / `applyStaffOngoingCosts` /
+ * `applyCommunitySpaceOngoingCosts` / `applyBusinessOngoingCosts` helpers
+ * compute them, so the tooltip's per-item figures are the engine's own
+ * per-card charges — never invented by the UI.
+ *
+ * Sources mirror the engine per category: staff come from the owner's
+ * `players[ownerId].staffCards` (a roster-less / hand-built state falls back
+ * to the shared `state.staffCards`, so the single-player derivation is the
+ * owner-0 derivation over the shared set); community spaces and businesses
+ * come from the owner-filtered `state.streetGrid` via `getSlotOwnerId`,
+ * with sold slots excluded (a sold business no longer runs on the street).
  *
  * Items hold the **base** per-card charge (before the street-wide Cost Cutter
  * reduction and before any available-coins clamp). The tooltip builder
@@ -1332,25 +1379,47 @@ const OPERATIONS_MANAGER_SKILL_ID = 'skill-operations-manager';
  * is the card's `ongoingCost` (negative, expense convention) and each naming
  * `Operations Manager` discount becomes a signed modifier, using the same
  * {@link getSalaryScopeSkills} + `computeStaffSalaryDiscount` helpers the
- * engine charges with. Community-space and business items carry `base` only —
- * their only modifier is street-wide (`streetReduction`), so none is
- * synthesised per item.
+ * engine charges with. Business items also carry a named modifier when a
+ * Bookkeeper reduces the business's ongoing cost: `base` is the raw
+ * `ongoingCost` and `coins` mirrors the engine's
+ * `effectiveBusinessOngoingCost` (the Bookkeeper reduction applied per
+ * business, rounded and floored at 0), so the discount is exposed as a signed
+ * modifier rather than a phantom coins clamp. Community-space items carry
+ * `base` only — their only modifier is street-wide (`streetReduction`), so
+ * none is synthesised per item.
+ *
+ * The street-wide reduction mirrors `applyCompetitiveOngoingCosts`: staff
+ * salaries reduce with the OWNER's street-wide skills
+ * (`getStreetScopeSkills(players[ownerId].staffCards)` — never the host's),
+ * while community/business reduce with the shared host staff set
+ * (`getEmployedSpecializationSkills(state)`, the `hostReduction`), so a seat's
+ * breakdown reconciles to the same skill set the engine charged it with.
  *
  * Costs are stored as negative coin deltas, matching the expense row
- * convention. Absent-safe: a missing/empty source → no breakdown.
+ * convention. Absent-safe: an unknown owner, a roster-less or hand-built state
+ * with no cards, or an empty source → no breakdown (`{}`), never a throw.
+ * Pure: mutates no state and consumes no RNG.
  *
  * @param state    Committed game state after the closing (read-only).
+ * @param ownerId  The owner to derive the breakdown for (0 in single-player).
  * @param category The ongoing-expense category to break down.
  */
-function expenseLineBreakdown(
+export function expenseLineBreakdownForOwner(
   state: MainStreetState,
+  ownerId: number,
   category: TurnSummaryExpenseCategory,
 ): { breakdown?: PLLineBreakdown } {
-  const soldSlots = state.soldSlots ?? [];
+  const roster = state.players ?? [];
+  // Staff source: the owner's own staff when a roster exists; a roster-less /
+  // hand-built state (single-player) falls back to the shared `state.staffCards`,
+  // so `expenseLineBreakdown` delegation keeps single-player output unchanged.
+  const staffCards = roster.length > 0
+    ? roster[ownerId]?.staffCards ?? []
+    : state.staffCards ?? [];
 
   if (category === 'staff') {
     const items: PLBreakdownItem[] = [];
-    for (const card of state.staffCards ?? []) {
+    for (const card of staffCards) {
       const base = -card.ongoingCost;
       const coins = -computeStaffSalaryCost(getSalaryScopeSkills(card), card.ongoingCost);
       if (coins === 0) continue;
@@ -1365,39 +1434,117 @@ function expenseLineBreakdown(
         : [];
       items.push({ name: card.name, coins, base, modifiers });
     }
-    return items.length > 0
-      ? { breakdown: { items, ...streetReduction(state, items) } }
-      : {};
+    if (items.length === 0) return {};
+    // Owner-scoped staff reduction: the same skill set `applyCompetitiveOngoingCosts`
+    // charges each owner's staff with (the shared host roster never reduces a
+    // seat's own staff).
+    return {
+      breakdown: {
+        items,
+        ...streetReduction(
+          items,
+          computeStreetOngoingCostReductionPct(getStreetScopeSkills(staffCards)),
+        ),
+      },
+    };
   }
 
-  if (category === 'community') {
-    const items: PLBreakdownItem[] = [];
-    const grid = state.streetGrid ?? [];
-    for (let i = 0; i < grid.length; i++) {
-      const slot = grid[i];
-      if (!slot || slot.family !== 'community-space') continue;
-      if (soldSlots[i]) continue;
-      const cost = slot.ongoingCost ?? 0;
-      if (cost > 0) items.push({ name: slot.name, coins: -cost, base: -cost });
-    }
-    return items.length > 0
-      ? { breakdown: { items, ...streetReduction(state, items) } }
-      : {};
-  }
+  return category === 'community'
+    ? ownerFamilyBreakdown(state, ownerId, 'community-space')
+    : ownerFamilyBreakdown(state, ownerId, 'business');
+}
 
-  // category === 'business'
+/**
+ * Builds the optional per-item breakdown for one ongoing-expense category in
+ * the single-player panel.
+ *
+ * Delegates to {@link expenseLineBreakdownForOwner} for owner 0 — the
+ * single-player owner key — over the shared `state.staffCards` (roster-less
+ * states) and the untagged grid (all slots belong to the active player), so
+ * single-player output is unchanged by the owner-filtered generalisation.
+ *
+ * @param state    Committed game state after the closing (read-only).
+ * @param category The ongoing-expense category to break down.
+ */
+function expenseLineBreakdown(
+  state: MainStreetState,
+  category: TurnSummaryExpenseCategory,
+): { breakdown?: PLLineBreakdown } {
+  return expenseLineBreakdownForOwner(state, 0, category);
+}
+
+/**
+ * Builds one owner's community-space or business-cost breakdown items from the
+ * owner-filtered street grid (MS-0MWEGDNAD009QDRO).
+ *
+ * Each owned, unsold slot of the family appears on its own line with its base
+ * ongoing cost (`slot.ongoingCost`, expense convention). Business items
+ * additionally mirror the engine's `effectiveBusinessOngoingCost`: a Bookkeeper
+ * employed at the business reduces its ongoing cost before the street-wide Cost
+ * Cutter reduction, exposed as a named modifier (`base + modifier === coins`)
+ * rather than a phantom coins clamp (MS-0MWEQN2R2007GQG0). Community-space
+ * items carry no per-item modifier — the family's only modifier is the
+ * street-wide {@link streetReduction}, computed with the host skill set.
+ * Absent-safe: no owned slot → `{}`.
+ */
+function ownerFamilyBreakdown(
+  state: MainStreetState,
+  ownerId: number,
+  family: 'community-space' | 'business',
+): { breakdown?: PLLineBreakdown } {
+  const soldSlots = state.soldSlots ?? [];
   const items: PLBreakdownItem[] = [];
   const grid = state.streetGrid ?? [];
   for (let i = 0; i < grid.length; i++) {
     const slot = grid[i];
-    if (!slot || slot.family !== 'business') continue;
+    if (!slot || slot.family !== family) continue;
+    if (getSlotOwnerId(state, i) !== ownerId) continue;
     if (soldSlots[i]) continue;
-    const cost = (slot as BusinessCard).ongoingCost ?? 0;
-    if (cost > 0) items.push({ name: slot.name, coins: -cost, base: -cost });
+    const cost = slot.ongoingCost ?? 0;
+    if (cost > 0) {
+      // Business items mirror the engine's `effectiveBusinessOngoingCost`: the
+      // Bookkeeper's per-business reduction (GDD D.4.3) applies to this
+      // business before the street-wide Cost Cutter reduction, rounded to the
+      // nearest integer and floored at 0 (MS-0MWEQN2R2007GQG0). The discount
+      // is exposed as a named modifier rather than a phantom coins clamp, so
+      // `base + sum(modifiers) === coins` holds structurally. Community-space
+      // items keep the raw `ongoingCost` (their only modifier is street-wide).
+      const item: PLBreakdownItem = {
+        name: slot.name,
+        coins: -cost,
+        base: -cost,
+      };
+      if (family === 'business') {
+        const reductionPct = computeBusinessOngoingCostReductionPct(state, i);
+        const effectiveCost = reductionPct > 0
+          ? Math.max(0, roundInt(cost * (1 - reductionPct)))
+          : cost;
+        item.coins = -effectiveCost;
+        const reduction = cost - effectiveCost;
+        if (reduction > 0) {
+          // Name the staff member(s) providing the reduction (the Bookkeeper),
+          // so the tooltip explains the discount instead of a coins clamp.
+          const reducers = getEmployedStaffForBusiness(state, i)
+            .filter((member) => (member.ongoingCostReduction ?? 0) > 0)
+            .map((member) => member.name);
+          item.modifiers = [{ name: reducers.join(', '), coins: reduction }];
+        }
+      }
+      items.push(item);
+    }
   }
-  return items.length > 0
-    ? { breakdown: { items, ...streetReduction(state, items) } }
-    : {};
+  if (items.length === 0) return {};
+  // Host-scoped reduction (the engine's `hostReduction`): community/business
+  // running costs reduce with the shared host staff set for every seat.
+  return {
+    breakdown: {
+      items,
+      ...streetReduction(
+        items,
+        computeStreetOngoingCostReductionPct(getEmployedSpecializationSkills(state)),
+      ),
+    },
+  };
 }
 
 /**
@@ -1407,14 +1554,19 @@ function expenseLineBreakdown(
  * Returns `{ streetReduction }` (a positive coin amount) only when the reduction
  * actually moves the family total; an unreduced family returns `{}` so the
  * breakdown stays absent-safe.
+ *
+ * @param items        The family's per-card items (the base sum to reduce).
+ * @param reductionPct The street-wide reduction percent to apply — the caller
+ *                     derives it from the same skill set the engine charges
+ *                     with (`getStreetScopeSkills(owner.staffCards)` for staff,
+ *                     `getEmployedSpecializationSkills(state)` for community /
+ *                     business), so the breakdown mirrors
+ *                     `applyCompetitiveOngoingCosts` per category.
  */
 function streetReduction(
-  state: MainStreetState,
   items: readonly PLBreakdownItem[],
+  reductionPct: number,
 ): { streetReduction?: number } {
-  const reductionPct = computeStreetOngoingCostReductionPct(
-    getEmployedSpecializationSkills(state),
-  );
   if (reductionPct <= 0) return {};
   const absSum = items.reduce((total, item) => total - item.coins, 0);
   const afterReduction = roundInt(absSum * (1 - reductionPct));
@@ -1615,7 +1767,7 @@ export const SUMMARY_TAB_LABEL = 'Summary';
 export interface SummarySeat {
   /** Ledger owner key (`String(playerId)`; `'0'` in single-player). */
   ownerId: string;
-  /** Display label: `You` for the human seat, `AI n` for AI seats. */
+  /** Display label: `Player` in single-player, `You` for a competitive human seat, `AI n` for AI seats. */
   label: string;
   /** True when this seat is controlled by the human. */
   isHuman: boolean;
@@ -1655,6 +1807,12 @@ export interface SummaryEventSeatEffect extends SummarySeat {
 export interface SummaryEventRow {
   /** Incident card name (or a generic `Incident` label when unnamed). */
   name: string;
+  /**
+   * The resolved incident's authored `effect` prose (its description), when the
+   * closing carries one (MS-0MX5V3SFW0041GK0). Absent-safe: omitted on a
+   * legacy/hand-built summary that carries only a name.
+   */
+  description?: string;
   /** Total signed coin delta across the seats. */
   coins: number;
   /** Total signed reputation delta across the seats. */
@@ -1687,6 +1845,18 @@ export interface SummaryMetricRow {
 }
 
 /** The Summary tab's whole model (sections in confirmed order). */
+/** One run-scoped storyline payoff shown in the Summary tab (MS-0MWZ7C7WH00578YD). */
+export interface SummaryPayoffRow {
+  /** Stable id (`<arcId>:<kind>`). */
+  id: string;
+  /** Human-readable arc title. */
+  label: string;
+  /** Perk (clean resolution) or debuff (burnout). */
+  kind: RunPayoffKind;
+  /** Human-readable effect description. */
+  description: string;
+}
+
 export interface SummaryTabModel {
   /** Shared day / turn the closing belongs to. */
   turn: number;
@@ -1698,6 +1868,12 @@ export interface SummaryTabModel {
   events: SummaryEventRow[];
   /** One row per metric, each carrying every seat's change and balance. */
   metrics: SummaryMetricRow[];
+  /**
+   * Run-scoped perks and burnout debuffs currently in effect
+   * (MS-0MWZ7C7WH00578YD). Absent-safe: a legacy/hand-built summary, or one
+   * with no payoffs, omits it and the section simply does not render.
+   */
+  storylinePayoffs?: SummaryPayoffRow[];
 }
 
 /** Fixed metric order and labels for the Summary tab. */
@@ -1766,6 +1942,7 @@ export function buildSummaryTabModel(
     single,
     competitive,
     result.incident?.name ?? null,
+    result.incident?.effect ?? null,
   );
 }
 
@@ -1782,12 +1959,17 @@ export function buildSummaryTabModel(
  * @param single       The built single-player summary, or `null`.
  * @param competitive  The built competitive summary, or `null`.
  * @param incidentName The resolved incident's name, when known.
+ * @param incidentDescription The resolved incident's description (its authored
+ *        `effect` prose), when known (MS-0MX5V3SFW0041GK0). Absent-safe: a
+ *        legacy/hand-built call omits it and the Events section renders the
+ *        name and impact only.
  */
 export function buildSummaryTabModelFromSummary(
   state: MainStreetState | null,
   single: TurnSummary | null,
   competitive: CompetitiveTurnSummary | null,
   incidentName: string | null,
+  incidentDescription: string | null = null,
 ): SummaryTabModel | null {
   if (!competitive && !single) return null;
 
@@ -1852,8 +2034,22 @@ export function buildSummaryTabModelFromSummary(
     turn,
     tab: buildSummaryTab(),
     actions: buildSummaryActions(state, turn, entries),
-    events: buildSummaryEvents(incidentName, entries),
+    events: buildSummaryEvents(
+      incidentName,
+      incidentDescription ?? single?.incidentDescription ?? competitive?.incidentDescription ?? null,
+      entries,
+    ),
     metrics,
+    ...(state && (state.runPayoffs ?? []).length > 0
+      ? {
+          storylinePayoffs: (state.runPayoffs ?? []).map((record) => ({
+            id: record.id,
+            label: record.arcTitle,
+            kind: record.kind,
+            description: describeRunPayoffShape(record.shape),
+          })),
+        }
+      : {}),
   };
 }
 
@@ -1893,11 +2089,14 @@ function buildSummaryActions(
  *
  * The per-seat effect comes from each seat's `PLProjection.incident`, so the
  * Summary's event figures reconcile with that seat's per-player Incident row.
- * Returns an empty list when no incident was resolved and no seat carries an
- * incident delta (absent-safe).
+ * When the resolved card carries an authored description (its `effect` prose),
+ * the row also carries it so the section shows name, description and impact
+ * together (MS-0MX5V3SFW0041GK0). Returns an empty list when no incident was
+ * resolved and no seat carries an incident delta (absent-safe).
  */
 function buildSummaryEvents(
   incidentName: string | null,
+  incidentDescription: string | null,
   entries: readonly SummarySeatEntry[],
 ): SummaryEventRow[] {
   const incident = incidentName;
@@ -1912,8 +2111,10 @@ function buildSummaryEvents(
   if (!incident && nonZero.length === 0) return [];
 
   const seats = incident ? effects : nonZero;
+  const description = incidentDescription?.trim();
   return [{
     name: incident ?? 'Incident',
+    ...(description ? { description } : {}),
     coins: seats.reduce((total, effect) => total + effect.coins, 0),
     reputation: seats.reduce((total, effect) => total + effect.reputation, 0),
     seats,

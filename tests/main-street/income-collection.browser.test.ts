@@ -33,6 +33,7 @@ import {
 } from '../../src/MainStreetCards';
 import { UNIFIED_TUTORIAL_STEPS } from '../../src/TutorialFlow';
 import { SFX_KEYS } from '../../src/scenes/MainStreetConstants';
+import { waitForCondition as waitForConditionShared } from './helpers/browserWait';
 
 /**
  * Waits until the street container stops being re-rendered (boot-time SVG
@@ -117,22 +118,25 @@ function destroyGame(game: Phaser.Game | null): void {
   if (container) container.remove();
 }
 
-async function waitForCondition(
+/**
+ * Delegates to the shared load-tolerant wait (MS-0MX3K45N7003MW7O): the budget
+ * is derived from the nominal value (nominal + starvation margin) and the poll
+ * cadence follows animation frames rather than wall-clock alone.
+ */
+const waitForCondition = (
   predicate: () => boolean,
-  options: { timeoutMs?: number; intervalMs?: number; label?: string } = {},
-): Promise<void> {
-  const timeoutMs = options.timeoutMs ?? 5000;
-  const intervalMs = options.intervalMs ?? 25;
-  const label = options.label ?? 'condition';
-  const start = Date.now();
+  first?: string | number | { timeoutMs?: number; intervalMs?: number; label?: string },
+  second?: number,
+): Promise<void> =>
+  waitForConditionShared(
+    predicate,
+    typeof first === 'string'
+      ? { label: first, timeoutMs: second }
+      : typeof first === 'number'
+        ? { timeoutMs: first }
+        : { ...(first ?? {}) },
+  );
 
-  while (Date.now() - start < timeoutMs) {
-    if (predicate()) return;
-    await new Promise((resolve) => setTimeout(resolve, intervalMs));
-  }
-
-  throw new Error(`Timed out waiting for ${label} after ${timeoutMs}ms`);
-}
 
 /** A full business card built from the first template, placed on a street slot. */
 function makeProducingBiz(id: string): BusinessCard {

@@ -13,16 +13,16 @@ import { DEFAULT_DRAG_DISTANCE_THRESHOLD, FONT_FAMILY, createSelectionState } fr
 import { mainStreetRenderCardSvg } from '@ui/Renderer/adapters/MainStreetAdapter';
 import type { BusinessCard, CommunitySpaceCard, EventCard, StaffCard, UpgradeCard } from '../MainStreetCards';
 import { MARKET_TOTAL_SLOTS } from '../MainStreetCards';
-import { buildCardTooltipInfo } from '../MainStreetFormatting';
 import { canRefreshMarket } from '../MainStreetMarket';
-import { buildMarketRerollControl } from './MainStreetHudTooltips';
+import { buildMarketCardTooltipInfo, buildMarketRerollControl } from './MainStreetHudTooltips';
 import type { SpecializationSkill } from '../MainStreetStaffSkills';
 import { STAFF_SKILL_CHIP_COLORS, getSkill } from '../MainStreetStaffSkills';
-import { BOX_RADIUS, BOX_STROKE, CARD_BACK_TEMPLATE, PANEL_FILL, PANEL_FILL_ALPHA, PANEL_STROKE_ALPHA } from './MainStreetConstants';
+import { BOX_RADIUS, BOX_STROKE, CARD_BACK_TEMPLATE, PANEL_FILL, PANEL_FILL_ALPHA, PANEL_STROKE_ALPHA, QUEUE_DECK_CARD_GAP, QUEUE_DECK_COUNT_H, QUEUE_EFFECT_LINE_H, QUEUE_PANEL_PAD, QUEUE_PANEL_TITLE_H, upcomingIncidentPanelHeight } from './MainStreetConstants';
 import type { MainStreetRendererContext } from './MainStreetRendererContext';
 import { buildUpgradeOverlaySpec } from './UpgradeOverlaySpec';
 import type { UpgradeOverlaySpec } from './UpgradeOverlaySpec';
 import { computeEffectiveCardValues } from '../MainStreetAdjacencyScoring';
+import { isPrimaryButton, isSecondaryButton, showCardContextMenuAt } from '../MainStreetContextMenu';
 import { createActionButton } from '@ui/Renderer';
 import Phaser from 'phaser';
 
@@ -263,7 +263,7 @@ export function drawMarketCard(renderer: MainStreetRendererContext,
     card: BusinessCard | CommunitySpaceCard | EventCard | UpgradeCard | StaffCard,
     onClick: (card: BusinessCard | CommunitySpaceCard | EventCard | UpgradeCard | StaffCard) => void,
     _rowKey: string,
-    _slotIndex: number,
+    slotIndex: number,
   ): Phaser.GameObjects.Container {
 
     const s = renderer.scene;
@@ -452,6 +452,8 @@ export function drawMarketCard(renderer: MainStreetRendererContext,
         const dragClickDistance =
           s.input?.dragDistanceThreshold ?? DEFAULT_DRAG_DISTANCE_THRESHOLD;
         container.on('pointerup', (pointer: Phaser.Input.Pointer) => {
+          // Secondary input is inert: a right press/release is never a click.
+          if (!isPrimaryButton(pointer)) return;
           const moved = Phaser.Math.Distance.Between(
             pointer.downX, pointer.downY, pointer.x, pointer.y,
           );
@@ -468,12 +470,18 @@ export function drawMarketCard(renderer: MainStreetRendererContext,
         });
         container.on('pointerover', () => {
           selection.setHovered(true);
-          const info = buildCardTooltipInfo(card, s.state.config, { includeEventDetail: true }, { state: s.state });
-          s.tooltipManager?.show(info, container.x, container.y);
+          const info = buildMarketCardTooltipInfo(s.state, slotIndex);
+          if (info) s.tooltipManager?.show(info, container.x, container.y);
         });
         container.on('pointerout', () => {
           selection.setHovered(false);
           s.tooltipManager?.hide();
+        });
+        // Right-click opens the details-only context menu for this market card
+        // (MS-0MX5AGHG7002E19K); the target is the live market slot index.
+        container.on('pointerdown', (pointer: Phaser.Input.Pointer) => {
+          if (!isSecondaryButton(pointer)) return;
+          showCardContextMenuAt(s, pointer, { surface: 'market', slotIndex });
         });
         s.marketSelectionManager.registerTarget(container);
       } else {
@@ -482,7 +490,14 @@ export function drawMarketCard(renderer: MainStreetRendererContext,
         // draggable branch above when the action budget allows.
         const hitArea = s.add.rectangle(0, 0, marketCardW, marketCardH, 0x000000, 0.001);
         hitArea.setInteractive({ useHandCursor: true });
-        hitArea.on('pointerdown', () => {
+        hitArea.on('pointerdown', (pointer: Phaser.Input.Pointer) => {
+          // A right press opens the details-only context menu instead
+          // (MS-0MX5AGHG7002E19K); it never selects or buys.
+          if (isSecondaryButton(pointer)) {
+            showCardContextMenuAt(s, pointer, { surface: 'market', slotIndex });
+            return;
+          }
+          if (!isPrimaryButton(pointer)) return;
           // Re-clicking the already-selected card deselects it and suppresses
           // the action (toggle-off, MS-0MV767QTO008JUDJ).
           if (s.marketSelectionManager.getSelected() === selection) {
@@ -495,8 +510,8 @@ export function drawMarketCard(renderer: MainStreetRendererContext,
         hitArea.on('pointerover', () => {
           selection.setHovered(true);
           if (!s.replayMode) {
-            const info = buildCardTooltipInfo(card, s.state.config, { includeEventDetail: true }, { state: s.state });
-            s.tooltipManager?.show(info, container.x, container.y);
+            const info = buildMarketCardTooltipInfo(s.state, slotIndex);
+            if (info) s.tooltipManager?.show(info, container.x, container.y);
           }
         });
         hitArea.on('pointerout', () => {
@@ -506,6 +521,27 @@ export function drawMarketCard(renderer: MainStreetRendererContext,
         s.marketSelectionManager.registerTarget(hitArea);
         container.add(hitArea);
       }
+    }
+
+    // Non-purchasable Incident events are never interactive for a left click,
+    // but they are still a card face: a right press opens their details-only
+    // menu (MS-0MX5AGI2W004EJ4H AC2/AC6) and hover shows the same details.
+    if (isIncidentEvent) {
+      const hitArea = s.add.rectangle(0, 0, marketCardW, marketCardH, 0x000000, 0.001);
+      hitArea.setInteractive({ useHandCursor: false });
+      hitArea.on('pointerdown', (pointer: Phaser.Input.Pointer) => {
+        if (!isSecondaryButton(pointer)) return;
+        showCardContextMenuAt(s, pointer, { surface: 'market', slotIndex });
+      });
+      hitArea.on('pointerover', () => {
+        if (s.replayMode) return;
+        const info = buildMarketCardTooltipInfo(s.state, slotIndex);
+        if (info) s.tooltipManager?.show(info, container.x, container.y);
+      });
+      hitArea.on('pointerout', () => {
+        if (!s.replayMode) s.tooltipManager?.hide();
+      });
+      container.add(hitArea);
     }
 
     // Dim visual feedback + tooltip for action-gaited cards (business /
@@ -530,14 +566,17 @@ export function drawMarketCard(renderer: MainStreetRendererContext,
         hover.on('pointerover', () => {
           // Upgrades additionally state WHY they are unavailable: the full card
           // details stay (CG-0MT24RFIV007NQMP) and the blocking reason is added
-          // alongside (CG-0MT3IYSRL001VVUP).
-          const info = buildCardTooltipInfo(card, s.state.config, {
-            includeEventDetail: true,
-            noActionsRemaining: card.family === 'upgrade',
-          }, { state: s.state });
-          s.tooltipManager?.show(info, container.x, container.y);
+          // alongside (CG-0MT3IYSRL001VVUP). That rule lives in the shared
+          // market composer, so the right-click menu repeats the same lines
+          // (MS-0MX54S4JV005J92H AC1).
+          const info = buildMarketCardTooltipInfo(s.state, slotIndex);
+          if (info) s.tooltipManager?.show(info, container.x, container.y);
         });
         hover.on('pointerout', () => s.tooltipManager?.hide());
+        hover.on('pointerdown', (pointer: Phaser.Input.Pointer) => {
+          if (!isSecondaryButton(pointer)) return;
+          showCardContextMenuAt(s, pointer, { surface: 'market', slotIndex });
+        });
         container.add(hover);
       }
     }
@@ -572,19 +611,19 @@ export function refreshIncidentQueue(renderer: MainStreetRendererContext): void 
     // Same panel width and left-edge as the activity log
     const panelX = logX;
     const panelW = logW;
-    const pad = 8;
-    const titleH = 22;
+    const pad = QUEUE_PANEL_PAD;
+    const titleH = QUEUE_PANEL_TITLE_H;
     const contentX = panelX + pad;
 
-    // Calculate dynamic height. The panel now shows a single face-down
-    // incident-deck card back (CG-0MSXOWLHU0099QF6) plus the remaining-deck
-    // count — incident content is never visible before its turn.
+    // Dynamic height. The panel shows a single face-down incident-deck card
+    // back (CG-0MSXOWLHU0099QF6) plus the remaining-deck count — incident
+    // content is never visible before its turn. The formula is shared with the
+    // Civic Ledger geometry so the two panels stacked in this column cannot
+    // disagree (`upcomingIncidentPanelHeight`).
     const activeEffectLines = activeEffects.length;
-    const extraH = activeEffectLines > 0 ? 16 + activeEffectLines * 16 : 0;
     const cardRenderW = s.layout.queueCardW;
     const cardRenderH = s.layout.queueCardH;
-    const cardAreaH = cardRenderH + 6 + 12; // one face-down card + deck count
-    const panelH = titleH + pad + cardAreaH + extraH + pad;
+    const panelH = upcomingIncidentPanelHeight(activeEffectLines, cardRenderH);
 
     // Panel background — same warm-dark style as activity log
     const bg = s.add.graphics();
@@ -615,14 +654,40 @@ export function refreshIncidentQueue(renderer: MainStreetRendererContext): void 
     const container = s.add.container(Math.round(cx + cardRenderW / 2), Math.round(cardY + cardRenderH / 2));
     mainStreetRenderCardSvg(s, container, CARD_BACK_TEMPLATE, cardRenderW, cardRenderH);
     s.incidentQueueContainer.add(container);
-    cardY += cardRenderH + 6;
+
+    // Right-click the deck back opens its context menu (MS-0MX5AGL9L006YTPZ).
+    // The menu is **details-only and neutral by construction**: its summary is
+    // built from the remaining-deck count alone, so nothing about a hidden
+    // incident (name, effect, target or per-type mix) can leak before it
+    // resolves. There is no primary-button behaviour on the deck today — a
+    // left-click still does nothing — so only the secondary button is handled
+    // and the hit area keeps the default cursor (no click affordance).
+    if (!s.replayMode) {
+      const deckHit = s.add.rectangle(
+        Math.round(cx + cardRenderW / 2),
+        Math.round(cardY + cardRenderH / 2),
+        cardRenderW,
+        cardRenderH,
+        0x000000,
+        0.001,
+      );
+      deckHit.setName('ms-incident-deck-hit');
+      deckHit.setInteractive();
+      deckHit.on('pointerdown', (pointer: Phaser.Input.Pointer) => {
+        if (!isSecondaryButton(pointer)) return;
+        showCardContextMenuAt(s, pointer, { surface: 'incident-deck' });
+      });
+      s.incidentQueueContainer.add(deckHit);
+    }
+
+    cardY += cardRenderH + QUEUE_DECK_CARD_GAP;
 
     // Deck count below the stack
     const deckText = s.add.text(contentX, cardY, 'Deck: ' + deckRemaining, {
       fontSize: '11px', color: '#776655', fontFamily: FONT_FAMILY,
     }).setOrigin(0, 0);
     s.incidentQueueContainer.add(deckText);
-    cardY += 18;
+    cardY += QUEUE_DECK_COUNT_H + QUEUE_DECK_CARD_GAP;
 
     // Active Effects indicator
     if (activeEffectLines > 0) {
@@ -648,7 +713,7 @@ export function refreshIncidentQueue(renderer: MainStreetRendererContext): void 
           hitArea.on('pointerout', () => s.tooltipManager?.hide());
           s.incidentQueueContainer.add(hitArea);
         }
-        cardY += 16;
+        cardY += QUEUE_EFFECT_LINE_H;
       }
     }
   

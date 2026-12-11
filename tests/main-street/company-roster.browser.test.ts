@@ -96,6 +96,12 @@ function businessMember(id: string, name: string, ongoingCost: number): StaffCar
   return { ...managementMember(id, name, ongoingCost), employedAtSlot: 0 };
 }
 
+/** An unassigned business-staff member (hired, never placed). */
+function unassignedBusinessMember(id: string, name: string, ongoingCost: number): StaffCard {
+  const chef = createStaffDeck(1).find(c => c.id.startsWith('staff-chef'))!;
+  return { ...chef, id, name, specializationSkillIds: [], ongoingCost };
+}
+
 describe('Company Roster overlay', () => {
   let game: Phaser.Game | null = null;
 
@@ -316,15 +322,15 @@ describe('Company Roster overlay — Staff Pile entry point', () => {
     expect(overlayTexts(scene).map((o) => o.text)).toContain('Company Roster');
   });
 
-  it('the hit area spans both the card-face stack and the portrait row', async () => {
+  it('the hit area spans the whole compact pile zone', async () => {
     const scene = await bootWithPile();
     const hit = scene.staffPileHitArea as Phaser.GameObjects.Rectangle;
     const { staffPileY, staffPileH } = scene.layout as { staffPileY: number; staffPileH: number };
     const top = hit.y - hit.height / 2;
     const bottom = hit.y + hit.height / 2;
 
-    // The catcher covers the whole pile zone top-to-bottom (stack above,
-    // portrait row below), so a press on either region opens the roster.
+    // The catcher covers the whole pile zone top-to-bottom, so a press
+    // anywhere on the compact fan opens the roster.
     expect(top).toBeLessThanOrEqual(staffPileY + 1);
     expect(bottom).toBeGreaterThanOrEqual(staffPileY + staffPileH - 1);
   });
@@ -343,19 +349,20 @@ describe('Company Roster overlay — Staff Pile entry point', () => {
     expect(overlayTexts(scene).map((o) => o.text)).toContain('Company Roster');
   });
 
-  it('does not cover the hand row: the hit area stays left of the capacity slots', async () => {
+  it('does not cover the hand row: the hit area stays right of the capacity slots', async () => {
     const scene = await bootWithPile();
-    // Widen the hand so the capacity row sweeps left beneath the pile.
-    scene.state.maxHandSize = 4;
+    // Widen the hand so the capacity row sweeps right beneath the pile.
+    scene.state.maxHandSize = 8;
     scene.refreshPlayerHand();
 
     const hit = scene.staffPileHitArea as Phaser.GameObjects.Rectangle;
     expect(hit).toBeDefined();
-    const capacityRowLeft =
-      scene.layout.handCenterX - (4 * (scene.layout.handCardW + 8)) / 2;
-    // The pile's clickable region never reaches a hand slot, so a hand-card
-    // click/drag beside it is delivered to the hand, not swallowed here.
-    expect(hit.x + hit.width / 2).toBeLessThanOrEqual(capacityRowLeft + 1);
+    const capacityRowRight =
+      scene.layout.handCenterX + (8 * (scene.layout.handCardW + 8)) / 2;
+    // The pile's clickable region starts at the capacity row's right edge, so
+    // a hand-card click/drag beside it is delivered to the hand, not swallowed
+    // here.
+    expect(hit.x - hit.width / 2).toBeGreaterThanOrEqual(capacityRowRight - 1);
   });
 });
 
@@ -412,5 +419,57 @@ describe('Company Roster overlay — pile → roster → lay-off end-to-end', ()
     );
     expect(scene.staffPileContainer).toBeUndefined();
     expect(scene.staffPileHitArea).toBeUndefined();
+  });
+});
+
+describe('Company Roster overlay — assign affordance for unassigned business staff (MS-0MWEWIFNT001PUY0)', () => {
+  let game: Phaser.Game | null = null;
+
+  afterEach(() => {
+    destroyGame(game);
+    game = null;
+  });
+
+  it('offers [ Assign ] next to [ Lay off ] for an unassigned business-staff member', async () => {
+    game = await bootGame();
+    const scene = game.scene.getScene('MainStreetScene') as RosterScene;
+    scene.state.staffCards = [unassignedBusinessMember('staff-chef-u', 'Chef Cole', 150)];
+
+    scene.showCompanyRoster();
+
+    const texts = overlayTexts(scene).map((o) => o.text);
+    // The member is surfaced under the explicit *unassigned business staff*
+    // group (MS-0MWEWIJGU005FWYI), with the assign affordance and a lay-off.
+    expect(texts).toContain('Unassigned business staff');
+    expect(texts).toContain('Chef Cole');
+    expect(texts).toContain('[ Assign ]');
+    expect(texts).toContain('[ Lay off ]');
+  });
+
+  it('never offers [ Assign ] for a management-company member', async () => {
+    game = await bootGame();
+    const scene = game.scene.getScene('MainStreetScene') as RosterScene;
+    scene.state.staffCards = [managementMember('mgmt-a', 'Ada Assistant', 100)];
+
+    scene.showCompanyRoster();
+
+    const texts = overlayTexts(scene).map((o) => o.text);
+    expect(texts).toContain('Ada Assistant');
+    expect(texts).toContain('[ Lay off ]');
+    expect(texts).not.toContain('[ Assign ]');
+  });
+
+  it('[ Assign ] dismisses the overlay and begins the assign flow for that member', async () => {
+    game = await bootGame();
+    const scene = game.scene.getScene('MainStreetScene') as RosterScene & { beginStaffMove: (id: string) => void };
+    scene.state.staffCards = [unassignedBusinessMember('staff-chef-u', 'Chef Cole', 150)];
+    scene.showCompanyRoster();
+
+    const beginSpy = vi.spyOn(scene, 'beginStaffMove');
+    findOverlayButton(scene, '[ Assign ]').emit('pointerdown');
+
+    expect(beginSpy).toHaveBeenCalledWith('staff-chef-u');
+    // The roster overlay is dismissed so the player can pick a destination.
+    expect(scene.overlayObjects).toHaveLength(0);
   });
 });

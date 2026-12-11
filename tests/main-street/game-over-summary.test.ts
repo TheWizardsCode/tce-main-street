@@ -359,7 +359,7 @@ describe('formatEndReason', () => {
 // ── Per-player rows and badges ────────────────────────────────
 
 describe('buildGameOverPlayerRows', () => {
-  it('synthesises the single You row from the shared wallet', () => {
+  it('synthesises the single Player row from the shared wallet', () => {
     const state = makeSinglePlayerGameOverState('score_threshold', {
       seats: [{ coins: 123, reputation: 9, score: 456 }],
     });
@@ -367,7 +367,7 @@ describe('buildGameOverPlayerRows', () => {
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({
       playerId: 0,
-      label: 'You',
+      label: 'Player',
       coins: 123,
       reputation: 9,
       score: 456,

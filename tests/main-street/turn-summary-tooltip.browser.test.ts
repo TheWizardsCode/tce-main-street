@@ -218,7 +218,7 @@ describe('Turn Summary ledger tooltip behaviour (browser, MS-0MW7QQ286007L4J3)',
     s.showTurnSummaryDialog(summary, () => {});
 
     // The panel opens on the Summary tab; select the player's statement.
-    overlayText(s, '[ You ]')!.emit('pointerdown');
+    overlayText(s, '[ Player ]')!.emit('pointerdown');
 
     for (const label of SINGLE_ROWS) {
       const row = overlayText(s, label);
@@ -251,7 +251,7 @@ describe('Turn Summary ledger tooltip behaviour (browser, MS-0MW7QQ286007L4J3)',
     s.showTurnSummaryDialog(summary, () => {});
 
     // The panel opens on the Summary tab; select the player's statement.
-    overlayText(s, '[ You ]')!.emit('pointerdown');
+    overlayText(s, '[ Player ]')!.emit('pointerdown');
     const row = overlayText(s, 'Staff wages: -50')!;
 
     row.emit('pointerdown');

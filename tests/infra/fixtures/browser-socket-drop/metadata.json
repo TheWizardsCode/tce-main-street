@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "command": "npx vitest run --project browser tests/the-rising/the-rising-interaction.browser.test.ts tests/the-rising/the-rising-smoke.browser.test.ts",
+  "git_state": "f723446ecf072085b65f6c1b6773079de774a1027f3ee7ec8ce675dd0eeb5d63",
+  "git_state_at_start": "f723446ecf072085b65f6c1b6773079de774a1027f3ee7ec8ce675dd0eeb5d63",
+  "scope": "full",
+  "test_type": "full",
+  "fingerprint_kind": "change_set",
+  "interpreter": "",
+  "exit_code": 1,
+  "completed_at": 1796131982.9521208,
+  "change_set_base_commit": "1cfc270e9b06f33c55d01dfddda186ad12375069",
+  "change_set_base_tree": "35e52b1caf4b9bcf987359d1f61ac1f02d0d032e",
+  "change_set_target_tree": "082912b6f9ad59e0bed90f2cbcc810be5f1fd564",
+  "change_set_paths": [
+    "tests/the-rising/TheRisingAnimator.test.ts"
+  ]
+}

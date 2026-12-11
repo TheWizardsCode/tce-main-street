@@ -219,8 +219,13 @@ describe('MainStreet Hand State', () => {
       const state = createTestState();
       executeWeekStart(state);
 
+      // Only a business / community-space card can be placed on the street;
+      // the market row also carries staff and upgrade cards, and the seeded
+      // draw is content-dependent.
       const card = state.market.cards.find(
-        c => c.cost <= state.resourceBank.coins,
+        c =>
+          (c.family === 'business' || c.family === 'community-space') &&
+          c.cost <= state.resourceBank.coins,
       );
       if (!card) return;
 
@@ -241,7 +246,9 @@ describe('MainStreet Hand State', () => {
       executeWeekStart(state);
 
       const card = state.market.cards.find(
-        c => c.cost <= state.resourceBank.coins,
+        c =>
+          (c.family === 'business' || c.family === 'community-space') &&
+          c.cost <= state.resourceBank.coins,
       );
       if (!card) return;
 

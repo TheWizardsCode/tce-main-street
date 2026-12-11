@@ -231,7 +231,7 @@ describe('MainStreetOverlayContent.showGameOverOverlay (three-column)', () => {
     expect(rendered).toContain('Game State');
     expect(rendered).toContain('Summary');
     // Single-player synthesises the sole row from the shared wallet.
-    expect(rendered).toContain('You: 42c  7r  123pt');
+    expect(rendered).toContain('Player: 42c  7r  123pt');
   });
 
   it('retains the right-column summary and bottom-anchored controls', () => {
@@ -472,8 +472,8 @@ describe('MainStreetOverlayContent.showGameOverOverlay (three-column)', () => {
     expect(rendered).toContain('\u2713  First challenge');
     expect(rendered).toContain('\u2717  Second challenge');
     // No per-seat labels leak into the single-player presentation (the player
-    // row `You: <coins>c ...` is distinct from the per-seat `You: <titles>`).
-    expect(rendered.some((t) => /^(You|AI 1): (First|Second) challenge/.test(t)))
+    // row `Player: <coins>c ...` is distinct from the per-seat `Player: <titles>`).
+    expect(rendered.some((t) => /^(Player|You|AI 1): (First|Second) challenge/.test(t)))
       .toBe(false);
   });
 

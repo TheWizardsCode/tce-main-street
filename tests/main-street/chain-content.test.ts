@@ -6,10 +6,10 @@
  * to the arbitrary multi-outcome `options` model (MS-0MV8KQJR30007JL5 /
  * MS-0MV8KQQQ90044CM5):
  *   Chain 1 Tax Escalation (3-step cycle):  evt-tax-error -> evt-tax -> evt-tax-inquiry (accept resets to evt-tax-error)
- *   Chain 2 Labor Unrest (2-step no reset): evt-strike-service -> evt-general-strike (terminal)
- *   Chain 3 Restaurant Opportunity (2-step):evt-popular-menu -> evt-farm-table (terminal)
- *   Chain 4 Economic Downturn (2-step):     evt-recession -> evt-depression (terminal)
- *   Health escalation (AC5 example):        evt-flu-outbreak -> evt-pandemic (terminal)
+ *   Chain 2 Labor Unrest (2-step loop):     evt-strike-service -> evt-general-strike (reject loops back)
+ *   Chain 3 Restaurant Opportunity (2-step):evt-popular-menu -> evt-farm-table (reject loops back)
+ *   Chain 4 Economic Downturn (2-step loop):evt-recession -> evt-depression (reject loops back)
+ *   Health escalation (AC5 example):        evt-flu-outbreak -> evt-pandemic (reject loops back)
  *
  * Semantics per the migrated model (F6, producer Q4=B): every CSV-authored
  * option carries `effectPolicy: 'apply'`, so both Accept and Reject apply the
@@ -87,9 +87,14 @@ describe('Chain 2: Labor Unrest (2-step, no reset)', () => {
     expect(template('evt-strike-service').coinDelta).toBeLessThan(0);
   });
 
-  it('General Strike is a terminal plain incident (chain ends when drawn)', () => {
+  it('General Strike is the arc’s warning beat, priced to pay down or escalate', () => {
     const c = template('evt-general-strike');
-    expect(getStorylineOptions(c)).toHaveLength(0);
+    const options = getStorylineOptions(c);
+    expect(options.map((o) => o.label)).toEqual(['Accept', 'Reject']);
+    // A priced defusal and a state-conditional escalation to the crisis beat.
+    expect(options[0]!.cost?.coins).toBeGreaterThan(0);
+    expect(options[1]!.conditionalSuccessors?.length).toBeGreaterThan(0);
+    expect(options[1]!.successorIds).toEqual(['evt-citywalkout']);
     expect(c.coinDelta).toBeLessThan(0);
   });
 });
@@ -100,9 +105,9 @@ describe('Chain 3: Restaurant Opportunity (2-step, no reset, positive)', () => {
     expect(template('evt-popular-menu').coinDelta).toBeGreaterThan(0); // positive event
   });
 
-  it('Farm-to-Table Feature is a terminal plain positive incident (better card)', () => {
+  it('Farm-to-Table Feature is the arc’s positive warning beat (a better card)', () => {
     const c = template('evt-farm-table');
-    expect(getStorylineOptions(c)).toHaveLength(0);
+    expect(getStorylineOptions(c).map((o) => o.label)).toEqual(['Accept', 'Reject']);
     expect(c.coinDelta).toBeGreaterThan(0);
     expect(c.reputationDelta).toBeGreaterThan(0);
     // The rejected escalation is strictly better than the original.
@@ -122,10 +127,10 @@ describe('Chain 4: Economic Downturn (2-step, no reset, duration)', () => {
     expect(reject.successorIds).toEqual(['evt-depression', 'evt-general-strike']);
   });
 
-  it('Depression is a terminal duration card, strictly worse than the recession', () => {
+  it('Depression is the arc’s duration warning beat, strictly worse than the recession', () => {
     const c = template('evt-depression');
     expect(isDurationEventCard(c)).toBe(true);
-    expect(getStorylineOptions(c)).toHaveLength(0);
+    expect(getStorylineOptions(c).map((o) => o.label)).toEqual(['Accept', 'Reject']);
     const recession = template('evt-recession');
     // Lower income multiplier + longer duration = worse for the player.
     expect((c as unknown as { multiplier: number }).multiplier).toBeLessThan(
@@ -143,10 +148,10 @@ describe('Health escalation (AC5 example: Flu Outbreak -> Pandemic)', () => {
     expectTwoWay('evt-flu-outbreak', null, 'evt-pandemic');
   });
 
-  it('Pandemic is a terminal duration card, worse than the flu', () => {
+  it('Pandemic is the arc’s duration warning beat, worse than the flu', () => {
     const c = template('evt-pandemic');
     expect(isDurationEventCard(c)).toBe(true);
-    expect(getStorylineOptions(c)).toHaveLength(0);
+    expect(getStorylineOptions(c).map((o) => o.label)).toEqual(['Accept', 'Reject']);
     const flu = template('evt-flu-outbreak');
     expect((c as unknown as { multiplier: number }).multiplier).toBeLessThan(
       (flu as unknown as { multiplier: number }).multiplier,
@@ -186,10 +191,10 @@ describe('Cross-chain integrity (AC4 data model / AC6 non-chain unchanged)', () 
     expect(choiceIds).toEqual(
       [
         'evt-tax', 'evt-tax-error', 'evt-tax-inquiry',
-        'evt-strike-service',
-        'evt-popular-menu',
-        'evt-recession',
-        'evt-flu-outbreak',
+        'evt-strike-service', 'evt-general-strike', 'evt-citywalkout',
+        'evt-popular-menu', 'evt-farm-table', 'evt-food-scandal',
+        'evt-recession', 'evt-depression', 'evt-credit-crunch',
+        'evt-flu-outbreak', 'evt-pandemic', 'evt-hospital-overflow',
       ].sort(),
     );
   });
@@ -197,5 +202,10 @@ describe('Cross-chain integrity (AC4 data model / AC6 non-chain unchanged)', () 
 
 /** All candidate successor ids across every option of a shipped card. */
 function evtTargets(id: string): string[] {
-  return getStorylineOptions(template(id)).flatMap((o) => o.successorIds ?? []);
+  return getStorylineOptions(template(id)).flatMap((option) => [
+    ...(option.successorIds ?? []),
+    ...(option.conditionalSuccessors ?? [])
+      .map((rule) => rule.successorId)
+      .filter((successor): successor is string => !!successor),
+  ]);
 }

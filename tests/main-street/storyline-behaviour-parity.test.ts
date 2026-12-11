@@ -30,15 +30,22 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { createHash } from 'node:crypto';
 
-import { setupMainStreetGame, addLogShared, type MainStreetState } from '../../src/MainStreetState';
+import {
+  setupMainStreetGame,
+  serializeMainStreetState,
+  addLogShared,
+  syncResourceBankToLedger,
+  type MainStreetState,
+} from '../../src/MainStreetState';
 import {
   getEventTemplates,
   getBaseTypeId,
   resetTemplatesToDefault,
   type EventCard,
 } from '../../src/MainStreetCards';
-import { processEndOfTurn, resolveEventChoice } from '../../src/MainStreetEngine';
+import { processEndOfTurn, resolveEventChoice, executeFullTurn } from '../../src/MainStreetEngine';
 import { resolveEvent } from '../../src/MainStreetEngineEvents';
 import {
   compileStorylineFromEvent as msCompile,
@@ -82,6 +89,14 @@ function makeEngine(): StorylineEngineAdapter<MainStreetState, EventCard> {
       coins: state.resourceBank.coins,
       reputation: state.resourceBank.reputation,
     }),
+    // Declarative `cost` / `extraEffect` settlement (the production adapter's
+    // seam): without it a priced option's parity comparison against the Main
+    // Street resolver would differ on coinChange.
+    applyResourceDelta: (state, delta) => {
+      state.resourceBank.coins += delta.coins ?? 0;
+      state.resourceBank.reputation += delta.reputation ?? 0;
+      syncResourceBankToLedger(state);
+    },
     appendLog: (state, text) => addLogShared(state, text, 'neutral'),
     getActivityLog: (state) => state.activityLog,
     getTemplate: (id) => getEventTemplates().find((t) => t.id === id) ?? null,
@@ -331,6 +346,80 @@ describe('seeded replay golden — deterministic storyline outcomes', () => {
       });
     };
     expect(run()).toEqual(run());
+  });
+});
+
+// ── Seed-parity fixtures ────────────────────────────────────
+
+/**
+ * The fixed seeds whose post-setup / post-one-turn serialized state is
+ * pinned byte-for-byte (AC1 of MS-0MWZ7C1C500284E1).
+ */
+const PARITY_SEEDS = ['seed-parity-alpha', 'seed-parity-bravo', 'seed-parity-charlie'] as const;
+
+interface SeedParityGolden {
+  seeds: Record<
+    string,
+    {
+      rngCallsAfterSetup: number;
+      setupStateHash: string;
+      rngCallsAfterOneTurn: number;
+      turnStateHash: string;
+    }
+  >;
+}
+
+/** sha256 of the byte-identical serialized state string. */
+function stateDigest(serialized: string): string {
+  return createHash('sha256').update(serialized).digest('hex');
+}
+
+/** Setup + one full headless turn, returning the serialized state strings. */
+function setupPlusOneTurn(seed: string): { setupSerialized: string; turnSerialized: string } {
+  const state = setupMainStreetGame({ seed, difficulty: 'Medium' });
+  const setupSerialized = JSON.stringify(serializeMainStreetState(state));
+  executeFullTurn(state, []);
+  const turnSerialized = JSON.stringify(serializeMainStreetState(state));
+  return { setupSerialized, turnSerialized };
+}
+
+describe('seed-parity fixtures — deterministic main-stream consumption (MS-0MWZ7C1C500284E1)', () => {
+  it('same seed ⇒ byte-identical serialized state across setup plus one full turn', () => {
+    for (const seed of PARITY_SEEDS) {
+      const a = setupPlusOneTurn(seed);
+      const b = setupPlusOneTurn(seed);
+
+      // Byte-identical at setup AND after one full turn: any non-determinism
+      // (or a main-stream call-count change) breaks the comparison.
+      expect(b.setupSerialized, `${seed} setup`).toBe(a.setupSerialized);
+      expect(b.turnSerialized, `${seed} one turn`).toBe(a.turnSerialized);
+    }
+  });
+
+  it('pins the main-stream call counts and state digests for every fixed seed', () => {
+    // The golden captures today's shipped consumption: a refactor that adds
+    // or reorders a main-stream draw (deck shuffle, weighted draw, incident
+    // roll, candidate selection...) moves rngCalls and the digest together,
+    // so the guard fails until the change is deliberately re-pinned.
+    const golden = readGolden<SeedParityGolden>('seed-parity.golden.json');
+    for (const seed of PARITY_SEEDS) {
+      const g = golden.seeds[seed];
+      expect(g, seed).toBeDefined();
+
+      const state = setupMainStreetGame({ seed, difficulty: 'Medium' });
+      expect(state.rngCalls, `${seed} rngCalls after setup`).toBe(g.rngCallsAfterSetup);
+      expect(
+        stateDigest(JSON.stringify(serializeMainStreetState(state))),
+        `${seed} setup digest`,
+      ).toBe(g.setupStateHash);
+
+      executeFullTurn(state, []);
+      expect(state.rngCalls, `${seed} rngCalls after one turn`).toBe(g.rngCallsAfterOneTurn);
+      expect(
+        stateDigest(JSON.stringify(serializeMainStreetState(state))),
+        `${seed} turn digest`,
+      ).toBe(g.turnStateHash);
+    }
   });
 });
 

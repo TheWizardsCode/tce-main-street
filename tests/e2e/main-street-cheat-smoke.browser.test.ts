@@ -1,8 +1,11 @@
 /**
- * Main Street: Market Card Cheat browser smoke test (CG-0MTINKHUT009KHK5)
+ * Main Street: debug-cheat browser smoke tests.
  *
- * Verifies the cheat opens from Settings → Debug Tools and a card
- * can be chosen by mouse, changing the 3-card market row.
+ * Covers the two Settings → Debug Tools cheats:
+ * - **Market Card Cheat** (CG-0MTINKHUT009KHK5): opens from Settings → Debug
+ *   Tools and a card can be chosen by mouse, changing the 3-card market row.
+ * - **Near Infinite Money** (MS-0MWNK8I6C001Q637): opens from Settings →
+ *   Debug Tools, toggles ON, and the balance becomes 2,000 immediately.
  *
  * Runs in Vitest browser (Chromium) via the `browser` project.
  *
@@ -135,5 +138,68 @@ describe('Market Card Cheat browser smoke', () => {
     expect(afterIds.some((id) => id.includes('--cheat-'))).toBe(true);
     const changed = afterIds.some((id) => !beforeIds.includes(id));
     expect(changed).toBe(true);
+  }, 30_000);
+});
+
+// ── Near Infinite Money cheat (MS-0MWNK8I6C001Q637) ─────────────────
+
+describe('Near Infinite Money cheat browser smoke', () => {
+  let game: Phaser.Game | null = null;
+
+  afterEach(() => {
+    destroyGame(game);
+    game = null;
+  });
+
+  it('opens from Settings → Debug Tools, toggles ON, and sets the balance to 2,000', async () => {
+    game = await bootGame();
+    const scene = game.scene.getScene('MainStreetScene') as any;
+    expect(scene).toBeDefined();
+    expect(scene.state).toBeDefined();
+    expect(scene.settingsPanel).toBeDefined();
+
+    // Start from a balance that differs from the cheat value so the change
+    // is observable in the HUD/scene.
+    scene.state.resourceBank.coins = 500;
+
+    // Open Settings panel (Debug Tools section lives in its scrollable container).
+    scene.settingsPanel.open();
+    await waitFrames(24);
+
+    const settingsContainer: Phaser.GameObjects.Container = scene.settingsPanel['container'];
+    expect(settingsContainer).toBeDefined();
+    const label = findTextByExact(settingsContainer, 'Near Infinite Money');
+    expect(label).toBeDefined();
+    expect(label!.input?.enabled).toBe(true);
+
+    // Activate the tool (pointerdown is what SettingsPanel wires).
+    label!.emit('pointerdown');
+    await waitFrames(12);
+
+    const hud: Phaser.GameObjects.Container | undefined = scene.hudContainer;
+    expect(hud).toBeDefined();
+    const hudTexts = collectTextsRecursive(hud!);
+    expect(hudTexts.some((t) => t.text === 'Near Infinite Money Cheat')).toBe(true);
+
+    // The toggle starts OFF on a fresh boot (session-only flag defaults false).
+    const statusBefore = hudTexts.find((t) => t.text.startsWith('Near Infinite Money —'));
+    expect(statusBefore).toBeDefined();
+    expect(statusBefore!.text).toContain('[OFF]');
+
+    // Click the TOGGLE button — immediate mid-turn apply.
+    const toggle = hudTexts.find((t) => t.text === '[  TOGGLE  ]');
+    expect(toggle).toBeDefined();
+    toggle!.emit('pointerdown');
+    await waitFrames(12);
+
+    // The engine flag flips on and the balance becomes 2,000 immediately.
+    expect(scene.state.debugInfiniteMoney).toBe(true);
+    expect(scene.state.resourceBank.coins).toBe(2000);
+
+    // The overlay status text reflects the new state.
+    const hudTextsAfter = collectTextsRecursive(scene.hudContainer);
+    const statusAfter = hudTextsAfter.find((t) => t.text.startsWith('Near Infinite Money —'));
+    expect(statusAfter).toBeDefined();
+    expect(statusAfter!.text).toContain('[ON]');
   }, 30_000);
 });

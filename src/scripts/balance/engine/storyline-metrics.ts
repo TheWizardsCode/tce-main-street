@@ -18,6 +18,7 @@
  */
 
 import type { MonteCarloRunSummary, StorylineEventRecord } from '../../../MainStreetMonteCarlo';
+import type { StorylineThread, StorylineThreadStatus } from '../../../MainStreetStateTypes';
 import { median } from './statistics';
 
 // =========================================================================
@@ -420,5 +421,443 @@ export function computeChoiceWinRateDelta(
     winRateWhenReject,
     acceptRuns,
     rejectRuns,
+  };
+}
+
+// =========================================================================
+// T1–T5: Thread (arc) metrics (MS-0MWZ7CC4O001MW60)
+// =========================================================================
+
+/**
+ * Absolute win-rate band (as a fraction) a difficulty's mean win rate may
+ * move away from the pre-change baseline.
+ *
+ * Tunable balance constant: it mirrors the Monte Carlo regression guardrail's
+ * `winRate ±0.25` tolerance (see `monte-carlo-guardrails.test.ts`), so the
+ * evidence run and the guardrail agree on what "inside the band" means. A
+ * tighter band is a deliberate producer decision, never an implicit default.
+ */
+export const STORYLINE_WIN_RATE_BAND = 0.25;
+
+/** Thread statuses that are still live at run end (unresolved). */
+export const STORYLINE_UNRESOLVED_STATUSES: readonly StorylineThreadStatus[] = [
+  'open',
+  'beat_due',
+];
+
+/** Loss end reasons that are the shipped game loss surface. */
+export const STORYLINE_GAME_LOSS_REASONS: readonly string[] = [
+  'bankruptcy',
+  'reputation_collapse',
+];
+
+/**
+ * The harness-only turn-cap reason. A run still `playing` when the harness
+ * bound is reached is recorded as a loss by the summary, but it is not a game
+ * loss path — the game itself imposed no limit (CG-0MSLXJCHH001DLIO).
+ */
+export const STORYLINE_HARNESS_CAP_REASON = 'max_turns_cap';
+
+/** True when any run summary carries thread/arc capture. */
+function hasThreadData(runs: readonly MonteCarloRunSummary[]): boolean {
+  return runs.some(
+    (run) => Array.isArray(run.storylineThreads) || Array.isArray(run.storylinePool),
+  );
+}
+
+/** True when any run summary carries payoff capture. */
+function hasPayoffData(runs: readonly MonteCarloRunSummary[]): boolean {
+  return runs.some((run) => Array.isArray(run.runPayoffs));
+}
+
+/** Thread records captured for a run (empty when absent). */
+function threadsOf(run: MonteCarloRunSummary): readonly StorylineThread[] {
+  return run.storylineThreads ?? [];
+}
+
+/**
+ * Per-run arc-open statistics.
+ *
+ * `selected` is the seeded pool size; `opened` is how many of those arcs have
+ * a thread record at run end. A run with no selected arcs reports `openRate`
+ * 0 and is excluded from the mean/fully-open rates (there is nothing to open).
+ */
+export interface ArcOpenRunStat {
+  /** Run seed. */
+  seed: string;
+  /** Number of arcs selected for the run. */
+  selected: number;
+  /** Number of selected arcs that opened during the run. */
+  opened: number;
+  /** `opened / selected`, or 0 when nothing was selected. */
+  openRate: number;
+}
+
+/** Result for the arc-open rate metric. */
+export interface ArcOpenRateResult {
+  /** Total number of run summaries analysed. */
+  totalRuns: number;
+  /** Runs that selected at least one arc. */
+  runsWithPool: number;
+  /** Sum of selected arcs across runs. */
+  totalSelected: number;
+  /** Sum of opened selected arcs across runs. */
+  totalOpened: number;
+  /** `totalOpened / totalSelected` (0 when nothing was selected). */
+  overallOpenRate: number;
+  /** Mean per-run open rate over runs with a non-empty pool. */
+  meanRunOpenRate: number;
+  /** Runs in which every selected arc opened. */
+  runsFullyOpen: number;
+  /** `runsFullyOpen / runsWithPool` (0 when no run selected an arc). */
+  fullyOpenRate: number;
+  /** Per-run statistics, in input order. */
+  perRun: ArcOpenRunStat[];
+}
+
+/**
+ * Computes the arc-open rate: how many of the seeded pool's arcs actually
+ * opened within the run.
+ *
+ * A selected arc "opens" once it has a thread record (its opening card was
+ * drawn). Selection is read from `storylinePool`; when a run lacks the pool
+ * field but carries threads, the opened threads are treated as the selected
+ * set. Returns `null` when no run carries arc/thread capture.
+ *
+ * @param runs - Monte Carlo run summaries with optional thread capture.
+ */
+export function computeArcOpenRate(
+  runs: readonly MonteCarloRunSummary[],
+): ArcOpenRateResult | null {
+  if (!hasThreadData(runs)) return null;
+
+  const perRun: ArcOpenRunStat[] = [];
+  let runsWithPool = 0;
+  let totalSelected = 0;
+  let totalOpened = 0;
+  let runsFullyOpen = 0;
+  let openRateSum = 0;
+
+  for (const run of runs) {
+    const threads = threadsOf(run);
+    const openedIds = new Set(threads.map((thread) => thread.id));
+    const selectedIds =
+      run.storylinePool !== undefined
+        ? run.storylinePool
+        : threads.map((thread) => thread.id);
+    const selected = selectedIds.length;
+    const opened = selectedIds.filter((id) => openedIds.has(id)).length;
+    const openRate = selected > 0 ? opened / selected : 0;
+
+    perRun.push({ seed: run.seed, selected, opened, openRate });
+
+    if (selected === 0) continue;
+    runsWithPool++;
+    totalSelected += selected;
+    totalOpened += opened;
+    openRateSum += openRate;
+    if (opened === selected) runsFullyOpen++;
+  }
+
+  return {
+    totalRuns: runs.length,
+    runsWithPool,
+    totalSelected,
+    totalOpened,
+    overallOpenRate: totalSelected > 0 ? totalOpened / totalSelected : 0,
+    meanRunOpenRate: runsWithPool > 0 ? openRateSum / runsWithPool : 0,
+    runsFullyOpen,
+    fullyOpenRate: runsWithPool > 0 ? runsFullyOpen / runsWithPool : 0,
+    perRun,
+  };
+}
+
+/** Result for the unresolved-at-run-end metric. */
+export interface UnresolvedAtEndResult {
+  /** Total thread records at run end across runs. */
+  totalThreads: number;
+  /** Threads still live (`open` or `beat_due`) at run end. */
+  unresolvedThreads: number;
+  /** `unresolvedThreads / totalThreads` (0 when there are no threads). */
+  unresolvedRate: number;
+  /** Threads defused cleanly (`resolved`). */
+  resolvedThreads: number;
+  /** Threads whose fuse expired (`burned_out`). */
+  burnedOutThreads: number;
+}
+
+/**
+ * Computes the share of opened threads still unresolved at run end.
+ *
+ * Unresolved means `open` or `beat_due`: the arc opened but neither a clean
+ * resolution nor a burnout settled it before the run stopped. Returns `null`
+ * when no run carries thread capture.
+ *
+ * @param runs - Monte Carlo run summaries with optional thread capture.
+ */
+export function computeUnresolvedAtEndRate(
+  runs: readonly MonteCarloRunSummary[],
+): UnresolvedAtEndResult | null {
+  if (!runs.some((run) => Array.isArray(run.storylineThreads))) return null;
+
+  let totalThreads = 0;
+  let unresolvedThreads = 0;
+  let resolvedThreads = 0;
+  let burnedOutThreads = 0;
+
+  for (const run of runs) {
+    for (const thread of threadsOf(run)) {
+      totalThreads++;
+      if (STORYLINE_UNRESOLVED_STATUSES.includes(thread.status)) unresolvedThreads++;
+      else if (thread.status === 'resolved') resolvedThreads++;
+      else if (thread.status === 'burned_out') burnedOutThreads++;
+    }
+  }
+
+  return {
+    totalThreads,
+    unresolvedThreads,
+    unresolvedRate: totalThreads > 0 ? unresolvedThreads / totalThreads : 0,
+    resolvedThreads,
+    burnedOutThreads,
+  };
+}
+
+/** Fuse-stage distribution of every thread at run end. */
+export interface FuseStageDistributionResult {
+  /** Total thread records at run end across runs. */
+  totalThreads: number;
+  /** Thread counts by lifecycle status (every status present, zeroed). */
+  byStatus: Record<StorylineThreadStatus, number>;
+  /** Thread counts by persisted stage label (`warning` / `crisis`). */
+  byStage: Record<string, number>;
+}
+
+/**
+ * Computes the fuse-stage distribution of threads at run end.
+ *
+ * Reports both the lifecycle `status` and the persisted `stage` label
+ * (`warning` / `crisis`), so the evidence shows whether threads were still
+ * counting down, due, defused or burned out when the run stopped. Returns
+ * `null` when no run carries thread capture.
+ *
+ * @param runs - Monte Carlo run summaries with optional thread capture.
+ */
+export function computeFuseStageDistribution(
+  runs: readonly MonteCarloRunSummary[],
+): FuseStageDistributionResult | null {
+  if (!runs.some((run) => Array.isArray(run.storylineThreads))) return null;
+
+  const byStatus: Record<StorylineThreadStatus, number> = {
+    open: 0,
+    beat_due: 0,
+    resolved: 0,
+    burned_out: 0,
+  };
+  const byStage: Record<string, number> = {};
+  let totalThreads = 0;
+
+  for (const run of runs) {
+    for (const thread of threadsOf(run)) {
+      totalThreads++;
+      byStatus[thread.status] = (byStatus[thread.status] ?? 0) + 1;
+      byStage[thread.stage] = (byStage[thread.stage] ?? 0) + 1;
+    }
+  }
+
+  return { totalThreads, byStatus, byStage };
+}
+
+/** Result for the perk/debuff incidence metric. */
+export interface PerkDebuffIncidenceResult {
+  /** Total number of runs analysed. */
+  totalRuns: number;
+  /** Runs that ended with at least one perk active. */
+  runsWithPerk: number;
+  /** Runs that ended with at least one burnout debuff active. */
+  runsWithDebuff: number;
+  /** `runsWithPerk / totalRuns` (0 when there are no runs). */
+  perkIncidence: number;
+  /** `runsWithDebuff / totalRuns` (0 when there are no runs). */
+  debuffIncidence: number;
+  /** Total perk records across runs. */
+  perkCount: number;
+  /** Total debuff records across runs. */
+  debuffCount: number;
+}
+
+/**
+ * Computes perk and burnout-debuff incidence across runs.
+ *
+ * A run counts once per kind regardless of how many arcs granted it.
+ * Returns `null` when no run carries payoff capture.
+ *
+ * @param runs - Monte Carlo run summaries with optional payoff capture.
+ */
+export function computePerkDebuffIncidence(
+  runs: readonly MonteCarloRunSummary[],
+): PerkDebuffIncidenceResult | null {
+  if (!hasPayoffData(runs)) return null;
+
+  let runsWithPerk = 0;
+  let runsWithDebuff = 0;
+  let perkCount = 0;
+  let debuffCount = 0;
+
+  for (const run of runs) {
+    const payoffs = run.runPayoffs ?? [];
+    const perks = payoffs.filter((payoff) => payoff.kind === 'perk');
+    const debuffs = payoffs.filter((payoff) => payoff.kind === 'debuff');
+    if (perks.length > 0) runsWithPerk++;
+    if (debuffs.length > 0) runsWithDebuff++;
+    perkCount += perks.length;
+    debuffCount += debuffs.length;
+  }
+
+  return {
+    totalRuns: runs.length,
+    runsWithPerk,
+    runsWithDebuff,
+    perkIncidence: runs.length > 0 ? runsWithPerk / runs.length : 0,
+    debuffIncidence: runs.length > 0 ? runsWithDebuff / runs.length : 0,
+    perkCount,
+    debuffCount,
+  };
+}
+
+/** Aggregate of every thread metric available for a run batch. */
+export interface StorylineThreadMetricsResult {
+  /** Arc-open rate, or `null` when no run carries arc/thread capture. */
+  arcOpen: ArcOpenRateResult | null;
+  /** Unresolved-at-end rate, or `null` when no run carries thread capture. */
+  unresolved: UnresolvedAtEndResult | null;
+  /** Fuse-stage distribution, or `null` when no run carries thread capture. */
+  fuseStages: FuseStageDistributionResult | null;
+  /** Perk/debuff incidence, or `null` when no run carries payoff capture. */
+  payoffs: PerkDebuffIncidenceResult | null;
+}
+
+/**
+ * Computes the full thread-metric bundle for a run batch.
+ *
+ * Returns `null` when no run carries any arc, thread or payoff capture; a
+ * partial capture yields the metrics it can support and `null` for the rest.
+ *
+ * @param runs - Monte Carlo run summaries with optional thread capture.
+ */
+export function computeStorylineThreadMetrics(
+  runs: readonly MonteCarloRunSummary[],
+): StorylineThreadMetricsResult | null {
+  if (!hasThreadData(runs) && !hasPayoffData(runs)) return null;
+
+  return {
+    arcOpen: computeArcOpenRate(runs),
+    unresolved: computeUnresolvedAtEndRate(runs),
+    fuseStages: computeFuseStageDistribution(runs),
+    payoffs: computePerkDebuffIncidence(runs),
+  };
+}
+
+/** Win-rate delta of a run batch versus a pre-change baseline. */
+export interface WinRateDeltaVsBaselineResult {
+  /** Number of runs analysed. */
+  totalRuns: number;
+  /** Current win rate (0 to 1). */
+  currentWinRate: number;
+  /** Pre-change baseline win rate (0 to 1). */
+  baselineWinRate: number;
+  /** `currentWinRate - baselineWinRate` (signed). */
+  delta: number;
+  /** Permitted absolute delta (see {@link STORYLINE_WIN_RATE_BAND}). */
+  band: number;
+  /** True when `|delta| <= band`. */
+  withinBand: boolean;
+}
+
+/**
+ * Compares a run batch's win rate against a pre-change baseline.
+ *
+ * Returns `null` when there are no runs to evaluate. The band defaults to
+ * {@link STORYLINE_WIN_RATE_BAND} and may be overridden per difficulty when a
+ * producer records a different acceptance band.
+ *
+ * @param runs           - Monte Carlo run summaries.
+ * @param baselineWinRate - Pre-change baseline win rate (0 to 1).
+ * @param band           - Permitted absolute delta (default 0.25).
+ */
+export function computeWinRateDeltaVsBaseline(
+  runs: readonly MonteCarloRunSummary[],
+  baselineWinRate: number,
+  band: number = STORYLINE_WIN_RATE_BAND,
+): WinRateDeltaVsBaselineResult | null {
+  if (runs.length === 0) return null;
+
+  const currentWinRate = runs.filter((run) => run.result === 'win').length / runs.length;
+  const delta = currentWinRate - baselineWinRate;
+
+  return {
+    totalRuns: runs.length,
+    currentWinRate,
+    baselineWinRate,
+    delta,
+    band,
+    withinBand: Math.abs(delta) <= band,
+  };
+}
+
+/** Loss-surface verification for a run batch. */
+export interface LossSurfaceResult {
+  /** Total runs analysed. */
+  totalRuns: number;
+  /** Runs recorded as a loss. */
+  losses: number;
+  /** Game-loss end reasons and how often each occurred. */
+  gameLossReasons: Record<string, number>;
+  /** Runs ended by the harness turn cap while the game was still playing. */
+  harnessCappedRuns: number;
+  /** Loss reasons that are neither a game loss nor the harness cap. */
+  unexpectedLossReasons: string[];
+  /** True when no unexpected loss reason occurred. */
+  compliant: boolean;
+}
+
+/**
+ * Re-verifies the shipped loss surface on a run batch.
+ *
+ * The only game loss paths are `coins < 0` (`bankruptcy`) and
+ * `reputation <= 0` after turn 1 (`reputation_collapse`). A run still playing
+ * at the harness turn cap is counted separately as `harnessCappedRuns` — the
+ * cap is a harness bound, not a game loss path. Any other loss reason is
+ * reported as unexpected and makes the surface non-compliant.
+ *
+ * @param runs - Monte Carlo run summaries.
+ */
+export function computeLossSurface(
+  runs: readonly MonteCarloRunSummary[],
+): LossSurfaceResult {
+  const gameLossReasons: Record<string, number> = {};
+  let losses = 0;
+  let harnessCappedRuns = 0;
+  const unexpectedLossReasons = new Set<string>();
+
+  for (const run of runs) {
+    if (run.result !== 'loss') continue;
+    losses++;
+    if (STORYLINE_GAME_LOSS_REASONS.includes(run.endReason)) {
+      gameLossReasons[run.endReason] = (gameLossReasons[run.endReason] ?? 0) + 1;
+    } else if (run.endReason === STORYLINE_HARNESS_CAP_REASON) {
+      harnessCappedRuns++;
+    } else {
+      unexpectedLossReasons.add(run.endReason);
+    }
+  }
+
+  return {
+    totalRuns: runs.length,
+    losses,
+    gameLossReasons,
+    harnessCappedRuns,
+    unexpectedLossReasons: [...unexpectedLossReasons],
+    compliant: unexpectedLossReasons.size === 0,
   };
 }

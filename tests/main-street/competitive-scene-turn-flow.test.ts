@@ -407,7 +407,10 @@ describe('Competitive action banking', () => {
     // Producer repro: day 1 idle -> bank 1; day 2 spend both APs -> the bank
     // must clear. An AI seat's own unused action must NOT top the human's bank
     // back up, or the bank would never clear while the AI had no good move.
-    const state = bankedState('bank-clear-on-spend', 0);
+    // Re-pinned for the distinct crisis beats (MS-0MX9Z9XZY002ADWV): the
+    // seeded closing drew a dual-choice pause, so this uses a seed whose
+    // closings do not pause.
+    const state = bankedState('bank-clear-on-spend-1', 0);
 
     // Day 1: human idles, AI idles -> bank 1.
     endHumanMarketPhase(state);

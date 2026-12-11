@@ -356,7 +356,7 @@ describe('Main Street turn-summary dialog overlay (browser)', () => {
     expect(overlayText(s, `Day ${summary.turn}`)).toBeDefined();
 
     // The panel opens on the Summary tab; select the player's statement.
-    overlayText(s, '[ You ]')!.emit('pointerdown');
+    overlayText(s, '[ Player ]')!.emit('pointerdown');
 
     // ── Income per phase + total ──────────────────────────────
     expect(overlayText(s, 'Income')).toBeDefined();

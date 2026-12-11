@@ -27,6 +27,14 @@ import type { DurationEventCard, EventCard, StorylineOption } from '../MainStree
 import { getBaseTypeId, getEventTemplates } from '../MainStreetCards';
 import { CARD_TIER_MAP } from '../MainStreetCardsTemplates';
 import { getStorylineOptions, registerStorylineOptions } from '../MainStreetStoryline';
+import type { StorylineResourcesDelta } from '@story-line';
+import { parseStorylineOptionsEncoding } from '@story-line';
+import {
+  STORYLINE_FUSE_LENGTH,
+  collectStorylineArcs,
+  describeRunPayoffShape,
+  storylinePayoffProfile,
+} from '../MainStreetStorylineThreads';
 import { findCycles } from './validate-storylines';
 
 // ── Manifest types ──────────────────────────────────────────
@@ -77,6 +85,31 @@ export interface StorylineGraphNode {
   readonly multiplier: number | null;
 }
 
+/**
+ * One declarative threshold condition on a resource, as exported in the
+ * manifest. Pure data (field / operator / value) so it round-trips through
+ * JSON without executable callbacks.
+ */
+export interface StorylineGraphCondition {
+  /** Declared resource the condition tests. */
+  readonly field: string;
+  /** Comparison applied between the current resource and `value`. */
+  readonly op: '>=' | '<=' | '>' | '<' | '==';
+  /** Numeric threshold the current resource is compared against. */
+  readonly value: number;
+}
+
+/**
+ * One ordered declarative successor rule, as exported in the manifest.
+ * `successorId: null` ends the chain when the rule matches.
+ */
+export interface StorylineGraphConditionalSuccessor {
+  /** Condition evaluated against the current resources at resolution time. */
+  readonly when: StorylineGraphCondition;
+  /** Successor card id pushed when the rule matches; `null` ends the chain. */
+  readonly successorId: string | null;
+}
+
 export interface StorylineGraphOption {
   /** Option label, e.g. "Negotiate". */
   readonly label: string;
@@ -88,6 +121,21 @@ export interface StorylineGraphOption {
   readonly successorIds: readonly string[];
   /** Whether the event's own effect applies. */
   readonly effectPolicy: 'apply' | 'skip';
+  /**
+   * Declared affordability cost, keyed by resource (keys sorted for
+   * determinism), or `null` when the option declares none.
+   */
+  readonly cost: Readonly<Record<string, number>> | null;
+  /**
+   * Declared resource gain applied on resolution, keyed by resource (keys
+   * sorted for determinism), or `null` when the option declares none.
+   */
+  readonly extraEffect: Readonly<Record<string, number>> | null;
+  /**
+   * Ordered declarative successor rules (first match wins at resolution time;
+   * they consume no RNG draw). Empty when the option declares none.
+   */
+  readonly conditionalSuccessors: readonly StorylineGraphConditionalSuccessor[];
 }
 
 export interface StorylineGraphEdge {
@@ -156,6 +204,36 @@ function cardTier(baseId: string): number | null {
 }
 
 /**
+ * Normalises a sparse declarative resource delta into a key-sorted record.
+ *
+ * Keys are sorted so the manifest is deterministic regardless of the order the
+ * CSV cell happened to name them, and a delta with no entries becomes `null`
+ * (an authored-but-empty attribute is the same as none).
+ */
+function manifestResourceDelta(
+  delta: StorylineResourcesDelta | undefined,
+): Record<string, number> | null {
+  if (!delta) return null;
+  const keys = Object.keys(delta)
+    .filter((key) => delta[key] !== undefined)
+    .sort(byString);
+  if (keys.length === 0) return null;
+  const out: Record<string, number> = {};
+  for (const key of keys) out[key] = delta[key] as number;
+  return out;
+}
+
+/** Copies an option's ordered conditional-successor rules into manifest form. */
+function manifestConditionalRules(
+  option: StorylineOption,
+): StorylineGraphConditionalSuccessor[] {
+  return (option.conditionalSuccessors ?? []).map((rule) => ({
+    when: { field: rule.when.field, op: rule.when.op, value: rule.when.value },
+    successorId: rule.successorId,
+  }));
+}
+
+/**
  * Builds the storyline manifest from a list of event cards.
  *
  * @param cards Event templates (shipped CSV or a fixture).
@@ -206,6 +284,9 @@ export function buildStorylineManifest(
         label: option.label,
         successorIds: candidateTargets(option),
         effectPolicy: option.effectPolicy,
+        cost: manifestResourceDelta(option.cost),
+        extraEffect: manifestResourceDelta(option.extraEffect),
+        conditionalSuccessors: manifestConditionalRules(option),
       })),
       coinDelta: card.coinDelta,
       reputationDelta: card.reputationDelta,
@@ -306,6 +387,60 @@ function mermaidId(base: string): string {
   return base.replace(/[^A-Za-z0-9_]/g, '_');
 }
 
+/** Formats a key-sorted resource delta as readable prose (`+5 reputation, 120 coins`). */
+function describeDeltaValue(delta: Readonly<Record<string, number>>): string {
+  return Object.entries(delta)
+    .map(([key, value]) => `${value >= 0 ? '+' : ''}${value} ${key}`)
+    .join(', ');
+}
+
+/** Formats one declarative condition as prose (`reputation ≥ 120`). */
+function describeManifestCondition(when: StorylineGraphCondition): string {
+  const op =
+    when.op === '>=' ? '≥' : when.op === '<=' ? '≤' : when.op === '==' ? '=' : when.op;
+  return `${when.field} ${op} ${when.value}`;
+}
+
+/**
+ * Describes an option's declared cost, extra effect and conditional branches
+ * as one concise annotation (`pay 120 coins · gain +5 reputation · when
+ * reputation ≥ 120 → chain ends`), or `''` when it declares none.
+ *
+ * @param option   The option from a manifest node.
+ * @param nameById Display names for conditional-branch targets.
+ * @returns The annotation, or `''`.
+ */
+export function describeOptionBranch(
+  option: StorylineGraphOption,
+  nameById: ReadonlyMap<string, string>,
+): string {
+  const parts: string[] = [];
+  if (option.cost) {
+    parts.push(`pay ${describeDeltaValue(option.cost).replace(/\+/g, '')}`);
+  }
+  if (option.extraEffect) {
+    parts.push(`gain ${describeDeltaValue(option.extraEffect)}`);
+  }
+  for (const rule of option.conditionalSuccessors) {
+    const target =
+      rule.successorId === null
+        ? 'chain ends'
+        : (nameById.get(rule.successorId) ?? rule.successorId);
+    parts.push(`when ${describeManifestCondition(rule.when)} → ${target}`);
+  }
+  return parts.join(' · ');
+}
+
+/**
+ * Escapes the characters that break a Mermaid edge-label grammar.
+ *
+ * Only the generated annotation is escaped: the hand-authored option label is
+ * carried verbatim (it never contains a comparison operator).
+ */
+function mermaidAnnotation(annotation: string): string {
+  return annotation.replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
 /**
  * Renders the storyline graph as a Mermaid flowchart.
  *
@@ -333,6 +468,13 @@ export function renderMermaid(manifest: StorylineManifest): string {
   lines.push('');
 
   // Edges
+  const nameById = new Map(manifest.nodes.map((node) => [node.id, node.name]));
+  const optionByNodeAndLabel = new Map<string, StorylineGraphOption>();
+  for (const node of manifest.nodes) {
+    for (const option of node.options) {
+      optionByNodeAndLabel.set(`${node.id}\u0000${option.label}`, option);
+    }
+  }
   for (const edge of manifest.edges) {
     // Random-branch edges (multiple candidates of the same option) render as
     // dotted arrows so the viewer sees they are draw-time random choices;
@@ -340,14 +482,22 @@ export function renderMermaid(manifest: StorylineManifest): string {
     // thickened arrow and take precedence for visibility.
     const arrow = edge.cycle ? '==>' : edge.random ? '-.->' : '-->';
     const from = mermaidId(edge.from);
+    // Surface the option's declarative cost / extra effect / conditional
+    // branch next to its label so priced and state-gated paths are visible
+    // in the diagram, not only in the CSV cell.
+    const option = optionByNodeAndLabel.get(`${edge.from}\u0000${edge.label}`);
+    const annotation = option ? describeOptionBranch(option, nameById) : '';
+    const label = annotation
+      ? `${edge.label} · ${mermaidAnnotation(annotation)}`
+      : edge.label;
     if (edge.to) {
       const to = mermaidId(edge.to);
-      lines.push(`  ${from} ${arrow}|${edge.label}| ${to}`);
+      lines.push(`  ${from} ${arrow}|${label}| ${to}`);
     } else {
       // Terminal option — render an explicit end node so the shape is visible.
       const endId = `${from}_${edge.label.replace(/[^A-Za-z0-9_]/g, '_')}_end`;
       lines.push(`  ${endId}(["end"])`);
-      lines.push(`  ${from} ${arrow}|${edge.label}| ${endId}`);
+      lines.push(`  ${from} ${arrow}|${label}| ${endId}`);
     }
   }
 
@@ -548,8 +698,9 @@ export function describeEventImpact(node: StorylineGraphNode): string {
 }
 
 /**
- * Describes how an event routes through its options (apply vs skip and the
- * successor), or that it resolves immediately when it has no choice.
+ * Describes how an event routes through its options (apply vs skip, the
+ * successor, and any declarative cost / extra effect / conditional branch),
+ * or that it resolves immediately when it has no choice.
  *
  * @param node     The event node.
  * @param edges    All manifest edges (filtered to this node's outgoing edges).
@@ -567,7 +718,10 @@ export function describeChoiceRouting(
     .map((edge) => {
       const action = edge.effectPolicy === 'apply' ? 'effect applies' : 'effect skipped';
       const target = edge.to ? (nameById.get(edge.to) ?? edge.to) : 'chain ends';
-      return `${edge.label}: ${action} → ${target}`;
+      const option = node.options.find((candidate) => candidate.label === edge.label);
+      const annotation = option ? describeOptionBranch(option, nameById) : '';
+      const detail = annotation ? ` (${annotation})` : '';
+      return `${edge.label}${detail}: ${action} → ${target}`;
     })
     .join(' · ');
 }
@@ -583,6 +737,7 @@ export function describeChoiceRouting(
 export function renderStorylineDetailsMarkdown(
   manifest: StorylineManifest,
   storylineId: string,
+  cards: readonly EventCard[] = getEventTemplates(),
 ): string {
   const nameById = new Map(manifest.nodes.map((node) => [node.id, node.name]));
   const nodes = manifest.nodes.filter((node) => node.storylineId === storylineId);
@@ -597,7 +752,191 @@ export function renderStorylineDetailsMarkdown(
       `| ${tableCell(`${node.name} (\`${node.id}\`)`)} | ${tableCell(node.effect)} | ${tableCell(meta)} | ${tableCell(describeEventImpact(node))} | ${tableCell(routing)} |`,
     );
   }
+  lines.push('');
+  lines.push(renderStorylineThreadMarkdown(storylineId, cards, nameById));
   return `${lines.join('\n')}\n`;
+}
+
+// ── Per-storyline thread section (MS-0MWZ7CB2O004D8CC) ──────
+
+/** Formats one declarative resource delta as readable prose (`120 coins, +5 reputation`). */
+function describeDelta(delta: StorylineResourcesDelta | undefined): string {
+  if (!delta) return '';
+  return Object.entries(delta)
+    .filter((entry): entry is [string, number] => entry[1] !== undefined)
+    .map(([key, value]) => `${value >= 0 ? '+' : ''}${value} ${key}`)
+    .join(', ');
+}
+
+/** Formats a declarative condition as prose (`reputation ≥ 120`). */
+function describeCondition(when: StorylineGraphCondition): string {
+  return describeManifestCondition(when);
+}
+
+/**
+ * Describes one option's outcome for the interventions table: its cost, extra
+ * effect, conditional branch and fallback successor, all read from the parsed
+ * CSV option (never invented).
+ */
+function describeInterventionOutcome(
+  option: StorylineOption,
+  nameById: ReadonlyMap<string, string>,
+): string {
+  const parts: string[] = [];
+  if (option.cost && Object.keys(option.cost).length > 0) {
+    parts.push(`pay ${describeDelta(option.cost).replace(/\+/g, '')}`);
+  }
+  if (option.extraEffect && Object.keys(option.extraEffect).length > 0) {
+    parts.push(`gain ${describeDelta(option.extraEffect)}`);
+  }
+  const fallback =
+    option.successorIds && option.successorIds.length > 0
+      ? option.successorIds.length === 1
+        ? `opens ${nameById.get(option.successorIds[0]!) ?? option.successorIds[0]} (\`${option.successorIds[0]}\`)`
+        : `randomly opens ${option.successorIds
+            .map((id) => `${nameById.get(id) ?? id} (\`${id}\`)`)
+            .join(' or ')}`
+      : option.successorId
+        ? `opens ${nameById.get(option.successorId) ?? option.successorId} (\`${option.successorId}\`)`
+        : 'ends the arc';
+  for (const rule of option.conditionalSuccessors ?? []) {
+    const outcome =
+      rule.successorId === null
+        ? 'defuses the thread'
+        : `opens ${nameById.get(rule.successorId) ?? rule.successorId} (\`${rule.successorId}\`)`;
+    parts.push(`${outcome} when ${describeCondition(rule.when)}`);
+  }
+  // The conditional branch(es) override the fallback only when they match, so
+  // the fallback outcome is always the otherwise branch.
+  const conditional = parts.length > 0 && (option.conditionalSuccessors ?? []).length > 0;
+  parts.push(conditional ? `otherwise ${fallback}` : fallback);
+  return parts.join('; ');
+}
+
+/** One stage row (opening, warning or crisis) for the thread section. */
+interface ThreadStageRow {
+  readonly label: string;
+  readonly card: EventCard;
+  /** Escalated beats carry the arc's interventions; the opening card does not. */
+  readonly isBeat: boolean;
+}
+
+/**
+ * Renders the per-storyline thread section: its stages, interventions and
+ * payoff, derived from the shipped content and the declarative payoff profile.
+ *
+ * Deterministic and content-derived: the warning/crisis beats follow the same
+ * content-order rule as `storylineBeatCardFor` (first escalated card = warning,
+ * last escalated card = crisis), and the interventions are the parsed beat
+ * `options` cells. The section is committed and drift-guarded with the rest of
+ * the per-storyline document (`storyline-graph-svg.test.ts`).
+ *
+ * @param storylineId The storyline to describe.
+ * @param cards       Content cards (defaults to the shipped templates).
+ * @param nameById    Display names for successor ids (defaults to the nodes).
+ * @returns A Markdown `### Storyline thread` section (no trailing newline).
+ */
+export function renderStorylineThreadMarkdown(
+  storylineId: string,
+  cards: readonly EventCard[] = getEventTemplates(),
+  nameById: ReadonlyMap<string, string> = new Map(
+    buildStorylineManifest(cards)
+      .nodes.filter((node) => node.storylineId === storylineId)
+      .map((node) => [node.id, node.name] as const),
+  ),
+): string {
+  const arc = collectStorylineArcs(cards).find((candidate) => candidate.id === storylineId);
+  if (!arc || arc.openingCardId === null) {
+    return `### Storyline thread\n\nThis arc has no opening card in the current content set, so it cannot be selected or opened.`;
+  }
+  const nodeById = new Map(
+    buildStorylineManifest(cards)
+      .nodes.filter((node) => node.storylineId === storylineId)
+      .map((node) => [node.id, node] as const),
+  );
+  const byBase = new Map<string, EventCard>();
+  for (const card of arc.cards) {
+    const base = getBaseTypeId(card.id);
+    if (!byBase.has(base)) byBase.set(base, card);
+  }
+  const opening = byBase.get(arc.openingCardId)!;
+  const escalated = arc.cards
+    .map((card) => byBase.get(getBaseTypeId(card.id))!)
+    .filter((card, i, all) => all.indexOf(card) === i)
+    .filter((card) => getBaseTypeId(card.id) !== arc.openingCardId);
+  const warningBeat = escalated[0] ?? null;
+  const crisisBeat = escalated.length > 1 ? escalated[escalated.length - 1]! : null;
+
+  const stages: ThreadStageRow[] = [
+    { label: 'Opening (draw-determined)', card: opening, isBeat: false },
+  ];
+  if (warningBeat) {
+    stages.push({ label: 'Warning (before the final fuse week)', card: warningBeat, isBeat: true });
+  }
+  if (crisisBeat) {
+    stages.push({ label: 'Crisis (final fuse week)', card: crisisBeat, isBeat: true });
+  }
+
+  const lines: string[] = [];
+  lines.push('### Storyline thread');
+  lines.push('');
+  lines.push(
+    'Generated from `src/card-data.csv` and the declarative payoff profile — regenerate with `npm run storylines:graph:svg`.',
+  );
+  lines.push('');
+  lines.push('#### Stages');
+  lines.push('');
+  lines.push(
+    `The fuse lasts ${STORYLINE_FUSE_LENGTH} weeks by default; the stage is \`warning\` until the final fuse week and \`crisis\` from then on.`,
+  );
+  lines.push('');
+  lines.push('| Stage | Beat card | Game-state impact |');
+  lines.push('|-------|-----------|-------------------|');
+  for (const stage of stages) {
+    const node = nodeById.get(getBaseTypeId(stage.card.id));
+    lines.push(
+      `| ${tableCell(stage.label)} | ${tableCell(`${stage.card.name} (\`${getBaseTypeId(stage.card.id)}\`)`)} | ${tableCell(node ? describeEventImpact(node) : '—')} |`,
+    );
+  }
+  lines.push('');
+  lines.push('#### Interventions');
+  lines.push('');
+  const beats = stages.filter((stage) => stage.isBeat);
+  if (beats.length === 0) {
+    lines.push('This arc has no escalated beat, so it offers no interventions.');
+  } else {
+    lines.push(
+      "A live thread can be steered during MarketPhase with the `intervene-thread` action: one action plus the chosen option's declared `cost` buys the current beat option early. Affordable options are presented; the branch is arithmetic over live `coins`/`reputation` (no draw).",
+    );
+    lines.push('');
+    lines.push('| Beat | Option | Outcome |');
+    lines.push('|------|--------|---------|');
+    beats.forEach((beat, index) => {
+      const beatLabel = index === 0 ? 'Warning' : 'Crisis';
+      let options: StorylineOption[];
+      try {
+        options = parseStorylineOptionsEncoding<unknown>(beat.card.options ?? '');
+      } catch {
+        options = [];
+      }
+      for (const option of options) {
+        lines.push(
+          `| ${beatLabel} | ${tableCell(option.label)} | ${tableCell(describeInterventionOutcome(option, nameById))} |`,
+        );
+      }
+    });
+  }
+  lines.push('');
+  lines.push('#### Payoff');
+  lines.push('');
+  const profile = storylinePayoffProfile(storylineId);
+  lines.push(
+    'A clean resolution grants one run perk; a fuse expiry applies one burnout scar. Both are declarative shapes (never a new loss path or score term) and are effective from the turn after they are granted.',
+  );
+  lines.push('');
+  lines.push(`- **Run perk (clean resolution):** ${describeRunPayoffShape(profile.perk)}.`);
+  lines.push(`- **Burnout scar (fuse expiry):** ${describeRunPayoffShape(profile.debuff)}.`);
+  return lines.join('\n');
 }
 
 // ── CLI ─────────────────────────────────────────────────────

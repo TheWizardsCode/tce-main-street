@@ -922,8 +922,54 @@ export function hireStaffCard(state: MainStreetState, cardId: string): PurchaseR
   if (!card || card.family !== 'staff') {
     throw new Error(`Staff card ${cardId} not found in the market row.`);
   }
+  // Q2-A (2026-12-05 producer rejection, MS-0MWE64C6B002V3SO): a business-staff
+  // hire is refused when the member has nowhere to work. The market-row hire
+  // still has no destination *step* (Q1-B) — the member joins unassigned and
+  // is assigned later — but it requires that a legal destination exists.
+  if (staffCardScope(card) === 'business' && !hasLegalStaffDestination(state, card)) {
+    throw new Error(`No matching business with a free employment slot for ${card.name}.`);
+  }
   purchaseStaffCard(state, cardId);
   return { card, cost: card.cost, refilled: false };
+}
+
+/**
+ * Hires a staff card from the general market row and immediately places the
+ * member at the carried destination — the single-player AI's hire-and-place
+ * composite (Q3-A, MS-0MWEWIP02006VNFO).
+ *
+ * Validates the destination FIRST against the market-row card through the
+ * shared placement predicate {@link canPlaceStaffCardOnBusiness}, so an
+ * invalid/stale destination throws before anything mutates (no half-state:
+ * the member is never hired-but-unplaced). On success the member is hired
+ * via {@link hireStaffCard} and placed via {@link placeStaffOnBusiness} —
+ * the same shared placement path a player's *Assign to business* uses — in
+ * the same action (the placement itself stays action-free).
+ *
+ * @param state     Current game state (mutated in-place).
+ * @param cardId    ID of the business-staff card in the general market row.
+ * @param slotIndex Destination street-grid slot index.
+ * @returns PurchaseResult describing the hire.
+ * @throws Error when the card is not found, unaffordable, not business staff,
+ *         or the destination is not a legal placement.
+ */
+export function hireStaffCardAndPlace(
+  state: MainStreetState,
+  cardId: string,
+  slotIndex: number,
+): PurchaseResult {
+  const marketIndex = state.market.cards.findIndex(c => c.id === cardId);
+  const card = marketIndex !== -1 ? state.market.cards[marketIndex] : undefined;
+  if (!card || card.family !== 'staff') {
+    throw new Error(`Staff card ${cardId} not found in the market row.`);
+  }
+  const placement = canPlaceStaffCardOnBusiness(state, card, slotIndex);
+  if (!placement.legal) {
+    throw new Error(placement.reason);
+  }
+  const result = hireStaffCard(state, cardId);
+  placeStaffOnBusiness(state, cardId, slotIndex);
+  return result;
 }
 
 /**
@@ -1015,6 +1061,33 @@ export function canPlaceStaffOnBusiness(
   if (staffIndex === -1) {
     return { legal: false, reason: `Staff card ${staffId} is not hired.` };
   }
+  return canPlaceStaffCardOnBusiness(state, state.staffCards[staffIndex]!, slotIndex);
+}
+
+/**
+ * Validates whether the given staff card may be placed at the given
+ * street-grid slot, without any "already hired" gate.
+ *
+ * This is the shared placement predicate behind
+ * {@link canPlaceStaffOnBusiness}: every legality check (management-company
+ * scope, business present, competitive ownership, business-type match, free
+ * employment slot) lives here and is applied identically to a hired member
+ * and to a **market-row card** by the single-player AI's hire-and-place
+ * enumeration (MS-0MWEWIP02006VNFO, Q3-A). The only thing the caller decides
+ * is whether the card must already be a member of `state.staffCards`.
+ *
+ * @param state     Current game state.
+ * @param card      Staff card (hired member or market-row template) to place.
+ * @param slotIndex Street-grid slot index.
+ * @returns LegalityResult — legal when the placement may proceed. In
+ *          competitive mode an opponent-owned destination is rejected with
+ *          the shared ownership reason (`That business belongs to <seat>.`).
+ */
+export function canPlaceStaffCardOnBusiness(
+  state: MainStreetState,
+  card: import('./MainStreetCardsTypes').StaffCard,
+  slotIndex: number,
+): import('@rule-engine').LegalityResult {
   if (slotIndex < 0 || slotIndex >= state.streetGrid.length) {
     return { legal: false, reason: `Invalid slot index: ${slotIndex}.` };
   }
@@ -1023,11 +1096,10 @@ export function canPlaceStaffOnBusiness(
   // attempt to place one is rejected (MS-0MW3JXF6U00753LB). The type comes
   // from the card's shipped marker (`handSlotsAdded` / `actionsPerTurn`) for
   // an unplaced member, and from its existing assignment otherwise.
-  const member = state.staffCards[staffIndex]!;
-  if (staffCardScope(member) === 'management-company') {
+  if (staffCardScope(card) === 'management-company') {
     return {
       legal: false,
-      reason: `${member.name} is management-company staff and cannot be employed at a business.`,
+      reason: `${card.name} is management-company staff and cannot be employed at a business.`,
     };
   }
   const business = state.streetGrid[slotIndex];
@@ -1043,10 +1115,10 @@ export function canPlaceStaffOnBusiness(
   if (!ownership.legal) {
     return ownership;
   }
-  if (!staffMatchesBusiness(state.staffCards[staffIndex]!, business)) {
+  if (!staffMatchesBusiness(card, business)) {
     return {
       legal: false,
-      reason: `${state.staffCards[staffIndex]!.name} cannot work at ${business.name} — business type does not match.`,
+      reason: `${card.name} cannot work at ${business.name} — business type does not match.`,
     };
   }
   if (!hasFreeEmploymentSlot(state, slotIndex)) {
@@ -1056,16 +1128,41 @@ export function canPlaceStaffOnBusiness(
 }
 
 /**
+ * Reports whether at least one street-grid slot is a legal destination for
+ * `card` (a market-row template or a hired member).
+ *
+ * Reuses the single shared placement predicate
+ * {@link canPlaceStaffCardOnBusiness}, so the hire-time "is there somewhere for
+ * this member to work?" check applies exactly the same business-type match,
+ * free-slot and competitive-ownership rules as the *Assign to business* action
+ * (MS-0MWE64C6B002V3SO — no second type or ownership check).
+ *
+ * A business-staff hire is refused when this returns false: the producer's
+ * decision (2026-12-05) is that a member with nowhere to work must not be
+ * hireable (Q2-A), which supersedes the earlier hire-unassigned answer (Q2-B).
+ *
+ * @param state Current game state.
+ * @param card  Staff card to test (unhired market template or hired member).
+ * @returns true when a legal employment destination exists.
+ */
+export function hasLegalStaffDestination(state: MainStreetState, card: StaffCard): boolean {
+  for (let slot = 0; slot < state.streetGrid.length; slot++) {
+    if (canPlaceStaffCardOnBusiness(state, card, slot).legal) return true;
+  }
+  return false;
+}
+
+/**
  * Reports whether placing `staffId` at `slotIndex` is a **relocation** —
  * moving a member that is already employed at a different business
  * (MS-0MUOSUNYR0073SI1).
  *
- * The distinction drives the action economy: the initial placement of a
- * newly-hired member is part of the hire action and stays free, whereas
- * relocating an employed member to another business costs exactly 1 action
- * point. `placeStaffOnBusiness` itself stays action-free and reusable — the
- * player-facing `placeStaffOnBusinessCommand` consults this predicate to
- * decide whether to charge the action.
+ * The distinction drives the action economy: the initial placement of an
+ * **unassigned** member (the *Assign to business* action, MS-0MWE64C6B002V3SO)
+ * stays free, whereas relocating an employed member to another business costs
+ * exactly 1 action point. `placeStaffOnBusiness` itself stays action-free and
+ * reusable — the player-facing `placeStaffOnBusinessCommand` consults this
+ * predicate to decide whether to charge the action.
  *
  * @param state     Current game state.
  * @param staffId   ID of the hired staff card.
@@ -1088,8 +1185,8 @@ export function isStaffRelocation(
  * A move is a specific case of placement: the member must already be
  * employed at a *different* business, and the target must satisfy the normal
  * placement rules (business-type match + free employment capacity) via
- * `canPlaceStaffOnBusiness`. The initial placement of a newly-hired member
- * is not a move — use `canPlaceStaffOnBusiness` for that path.
+ * `canPlaceStaffOnBusiness`. The initial placement of an unassigned member
+ * (the *Assign to business* action) is not a move — use `canPlaceStaffOnBusiness` for that path.
  *
  * Relocation therefore inherits the competitive ownership gate from
  * `canPlaceStaffOnBusiness` with no duplicate check: an opponent-owned

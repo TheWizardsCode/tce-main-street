@@ -48,6 +48,8 @@ import {
   layoffStaffCard,
   takeLoan,
 } from './MainStreetEngine';
+import { applyThreadIntervention } from './MainStreetStoryline';
+import { consumeFreeIntervention, hasFreeIntervention } from './MainStreetStorylineThreads';
 
 // ── Action Budget Enforcement ────────────────────────────────
 
@@ -107,6 +109,18 @@ interface MarketActionSnapshot {
    * play (AC10 parent / AC1 undo child).
    */
   pendingEventChoice: any | null;
+  /**
+   * Live storyline threads (MS-0MWZ7C4HQ001STL4). Captured so undoing a
+   * market action can never rewind the run past a fuse tick or a beat that
+   * fired, and so redo restores the exact lifecycle it replayed.
+   */
+  storylineThreads: any | null;
+  /**
+   * Run-scoped perks and burnout debuffs (MS-0MWZ7C7WH00578YD). Captured so
+   * undoing an intervention restores the payoffs it granted (and re-spends a
+   * free-intervention grant it consumed) exactly.
+   */
+  runPayoffs: any | null;
   /**
    * Pending piggyback decision set (F3 of MS-0MUYC47EL005Z69H). Captured so
    * undoing an eligible event play returns to the unresolved pending state
@@ -239,6 +253,8 @@ function captureSnapshot(state: MainStreetState): MarketActionSnapshot {
     justMovedUpgradeCardId: (state as any).justMovedUpgradeCardId ?? null,
     justMovedEventCardId: (state as any).justMovedEventCardId ?? null,
     pendingEventChoice: clonePendingChoice((state as any).pendingEventChoice ?? null),
+    storylineThreads: safeClone(state.storylineThreads ?? []),
+    runPayoffs: safeClone(state.runPayoffs ?? []),
     pendingPiggyback: safeClone((state as any).pendingPiggyback ?? null),
     players: safeClone(state.players ?? null),
     activeEffects: safeClone(state.activeEffects ?? []),
@@ -311,6 +327,12 @@ function restoreSnapshot(state: MainStreetState, snap: MarketActionSnapshot): vo
   }
   if ('pendingEventChoice' in snap) {
     (state as any).pendingEventChoice = snap.pendingEventChoice;
+  }
+  if ('storylineThreads' in snap) {
+    state.storylineThreads = (snap.storylineThreads ?? []) as any;
+  }
+  if ('runPayoffs' in snap) {
+    state.runPayoffs = (snap.runPayoffs ?? []) as any;
   }
   if ('pendingPiggyback' in snap) {
     (state as any).pendingPiggyback = snap.pendingPiggyback;
@@ -405,8 +427,7 @@ function snapshotAction(
 // ── Commands ────────────────────────────────────────────────
 
 /** Command: Buy Business (consumes 1 action) */
-export function buyBusinessCommand(
-  state: MainStreetState,
+export function buyBusinessCommand(  state: MainStreetState,
   cardId: string,
   slotIndex: number,
 ) {
@@ -911,9 +932,10 @@ export function letGoStaffCommand(state: MainStreetState, idx: number) {
 }
 
 /**
- * Command: Place a hired staff member on a business slot
- * (CG-0MU3BTSQ8006ZRCU AC1-AC3). The initial placement of a newly-hired
- * member is free (no action/coins — the member is already hired);
+ * Command: Place a staff member on a business slot
+ * (CG-0MU3BTSQ8006ZRCU AC1-AC3, MS-0MWE64C6B002V3SO). The initial
+ * placement of an **unassigned** member (the *Assign to business* action) is
+ * free (no action/coins — the member is already hired);
  * **relocating** an already-employed member to another business costs exactly
  * 1 action point (MS-0MUOSUNYR0073SI1, parent AC4). Validated by
  * `canPlaceStaffOnBusiness` (business-type match + employment capacity).
@@ -928,7 +950,8 @@ export function placeStaffOnBusinessCommand(
     state,
     snapshotAction(
       (s) => {
-        // Relocation is a player action; hire-time placement stays free.
+        // Relocation is a player action; assignment (initial placement of an
+        // unassigned member) stays free.
         if (isStaffRelocation(s, staffId, slotIndex)) {
           consumeAction(s);
         }
@@ -950,7 +973,7 @@ export function placeStaffOnBusinessCommand(
  * previous employment and the spent action.
  *
  * Distinct from `placeStaffOnBusinessCommand`, which covers the action-free
- * initial placement at hire time; callers that move an already-employed member
+ * initial placement of an unassigned member; callers that move an already-employed member
  * should prefer this command so the intent (and the action cost) is explicit.
  */
 export function moveStaffCommand(
@@ -1025,6 +1048,40 @@ export function peekIncidentDeckCommand(state: MainStreetState) {
     snapshotAction(
       (s) => { peekIncidentDeck(s); },
       'PeekIncidentDeck',
+    ),
+  );
+}
+
+/**
+ * Command: intervene on one live storyline thread (MS-0MWZ7C6RJ0013M43).
+ *
+ * Spends one action plus the chosen option's declarative `cost`, applies its
+ * `extraEffect`, and advances or defuses the thread per its declarative branch
+ * (`conditionalSuccessors`, first match, no RNG). The snapshot captures the
+ * action budget, `resourceBank`, `storylineThreads`, `incidentDeck` and the
+ * activity log, so undo restores all of them exactly and redo re-applies the
+ * intervention.
+ */
+export function interveneThreadCommand(
+  state: MainStreetState,
+  threadId: string,
+  optionLabel: string,
+) {
+  return toCommand(
+    state,
+    snapshotAction(
+      (s) => {
+        // A free-intervention perk (MS-0MWZ7C7WH00578YD) replaces the action
+        // cost. The grant is spent only after the intervention succeeds, so a
+        // refused intervention never burns it.
+        const free = hasFreeIntervention(s.runPayoffs ?? [], s.turn);
+        if (!free) consumeAction(s);
+        applyThreadIntervention(s, threadId, optionLabel);
+        if (free) {
+          s.runPayoffs = consumeFreeIntervention(s.runPayoffs ?? [], s.turn);
+        }
+      },
+      `InterveneThread ${threadId}`,
     ),
   );
 }

@@ -279,7 +279,7 @@ describe('Group B community-space expansion: balance guardrails (AC5)', () => {
 
   it('keeps other families unchanged in count (data-driven scope)', () => {
     expect(createBusinessDeck(1).length).toBe(31);
-    expect(createEventDeck(1, undefined, createSeededRng(42), 1).length).toBe(71); // +8 chain + 7 Irish-holiday (CG-0MTT0K9RX0004QTE)
+    expect(createEventDeck(1, undefined, createSeededRng(42), 1).length).toBe(75); // +8 chain + 7 Irish-holiday (CG-0MTT0K9RX0004QTE) + 4 crisis beats (MS-0MX9Z9XZY002ADWV)
     expect(createUpgradeDeck(1).length).toBe(39); // +12 Group E upgrades
   });
 });

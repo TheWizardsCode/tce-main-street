@@ -34,6 +34,7 @@ import { MAIN_STREET_TF_SFX_MAPPING } from '../sfx-tf-mapping';
 import { createMainStreetTfLogger } from '../tf/tfLogger';
 import { createMarketCardCheatTool } from './MarketCardCheatOverlay';
 import { createStaffApplicantCheatTool } from './StaffApplicantCheatOverlay';
+import { createInfiniteMoneyCheatTool } from './InfiniteMoneyCheatOverlay';
 
 /**
  * Lazily load and build the Main Street ToneForge synth integration.
@@ -113,6 +114,7 @@ export function buildMainStreetDebugTools(
     ...tools,
     createMarketCardCheatTool(),
     createStaffApplicantCheatTool(),
+    createInfiniteMoneyCheatTool(),
     // Opt-in ToneForge entry: enabling lazily loads + attaches the module.
     // Registering the entry itself never touches the loader.
     createToneForgeStatusTool(soundManager, {
