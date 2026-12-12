@@ -329,7 +329,10 @@ npm run preview -- --host          # http://<host>:4173/tce-main-street/
 
 The dev server is also the slow path over a network (each source module is a
 separate round trip), so `npm run preview -- --host` is not just the safer
-option, it is the one that actually loads remotely.
+option, it is the one that actually loads remotely. On a slow uplink, use
+`npm run build:share` (no source maps) and DEPLOYMENT.md's optional
+[brotli + immutable-cache recipe](DEPLOYMENT.md#serve-the-built-bundle-for-sharing-brotli--immutable-caching)
+that serves the same `dist/` with smaller transfers and cached hashed assets.
 
 The dev server shares the host with sibling repos, agent worktrees and test
 suites, so it can be killed by host memory/swap pressure mid-session (the

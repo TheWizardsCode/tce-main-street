@@ -206,6 +206,141 @@ regress to "always on". Plain `npm run build` / `npm run build:release` keep
 sourcemaps exactly as before, so local and CI debugging is unaffected. To
 verify a share build produced no maps: `find dist -name '*.map'` prints
 nothing.
+## Serve the built bundle for sharing (brotli + immutable caching)
+
+Serving `dist/` from another machine starts with `npm run build:share` (no source
+maps — see [Share build for remote viewing](#share-build-for-remote-viewing)) and
+`npm run preview -- --host`. That preview is a development server, though, and on
+a slow uplink two of its defaults dominate the load time. Measured on the
+development host on 2026-12-10:
+
+| Observation | Measured value |
+|---|---|
+| Boot chunk, raw → gzip | 3.55 MB → **1.24 MB** |
+| `Content-Encoding` advertised | `gzip` only — a client sending `Accept-Encoding: br` alone still receives the gzip-sized body |
+| `Cache-Control` on the hashed asset | `no-cache` — every reload re-transfers the full 1.24 MB |
+| Uplink from the host | ~**30 KB/s** (upload 23–37 KB/s) |
+
+At that uplink a single refresh costs about 40 seconds even though the asset
+filename is content-hashed and therefore immutable. The recipe below serves the
+same `dist/` through a static server that (a) negotiates **brotli**, falling
+back to gzip, and (b) lets a browser keep the hashed assets — turning a repeat
+visit into a conditional revalidation of `index.html` only.
+
+This is **optional documentation**: it adds no runtime dependency and does not
+change `npm run preview`, the deploy workflow or the bundle itself.
+
+### Caddy configuration (Pages base path)
+
+Install [Caddy](https://caddyserver.com/docs/install), then serve `dist/` behind
+a `Caddyfile` kept next to the repository root:
+
+```caddy
+:8080 {
+	# Keep the GitHub Pages base path: /tce-main-street/ -> dist/
+	handle_path /tce-main-street/* {
+		root * dist
+
+		# Content-hashed assets are immutable by definition.
+		# handle_path has already stripped the prefix; match the bare path.
+		@hashed path /assets/*
+		header @hashed Cache-Control "public, max-age=31536000, immutable"
+
+		# The HTML shell must stay revalidatable so a new build is picked up.
+		@shell path / /index.html
+		header @shell Cache-Control "no-cache"
+
+		# Brotli when the client offers it, gzip otherwise.
+		encode br gzip
+		try_files {path}
+		file_server
+	}
+
+	# Bare visits land on the base path instead of a directory listing.
+	redir * /tce-main-street/
+}
+```
+
+`handle_path` strips the `/tce-main-street/` prefix before `root * dist` maps
+the request, so the served layout is exactly the emitted bundle
+(`dist/index.html`, `dist/assets/*`). If you built with `PAGES_BASE=/` for a
+root-served share, drop the prefix handling instead:
+
+```caddy
+:8080 {
+	root * dist
+
+	@hashed path /assets/*
+	header @hashed Cache-Control "public, max-age=31536000, immutable"
+	@shell path / /index.html
+	header @shell Cache-Control "no-cache"
+
+	encode br gzip
+	try_files {path}
+	file_server
+}
+```
+
+Then run it and open the URL:
+
+```bash
+caddy run --config Caddyfile
+# http://<host>:8080/tce-main-street/
+```
+
+> **Base-path caveat:** the Pages build rewrites every asset URL under
+> `/tce-main-street/` (see [Base-path contract](#base-path-contract)). Serving a
+> default build from the domain root (`root * dist` without `handle_path`) makes
+> the page load but every script, stylesheet and card asset 404. Either keep the
+> `handle_path /tce-main-street/*` wrapper (first config above) or rebuild with
+> `PAGES_BASE=/ npm run build` and use the root-served variant.
+
+nginx serves the same bundle with `brotli` (module build) or `gzip_static`:
+`location /tce-main-street/assets/ { add_header Cache-Control "public, max-age=31536000, immutable"; brotli on; gzip on; }`
+and `Cache-Control: no-cache` on the shell; the caveats and verification below
+apply unchanged.
+
+### Verify the recipe
+
+Compression is negotiated per request. With the Pages-base config running:
+
+```bash
+# Name the largest emitted chunk once.
+CHUNK=$(ls dist/assets/*.js | head -1 | xargs basename)
+ASSET="http://localhost:8080/tce-main-street/assets/$CHUNK"
+
+# 1. A brotli-capable client gets Content-Encoding: br.
+curl -sI -H 'Accept-Encoding: br' "$ASSET" | grep -i '^content-encoding'
+# expected: content-encoding: br
+
+# 2. A gzip-only client falls back to gzip.
+curl -sI -H 'Accept-Encoding: gzip' "$ASSET" | grep -i '^content-encoding'
+# expected: content-encoding: gzip
+
+# 3. A client with no Accept-Encoding gets the raw body (no header).
+curl -sI -H 'Accept-Encoding: identity' "$ASSET" | grep -i '^content-encoding' || echo 'no content-encoding (identity)'
+```
+
+`curl -I` issues a `HEAD` request; use `curl -o /dev/null -D -` if your edge
+device answers `HEAD` differently.
+
+Long-lived caching is visible on the response headers, so a repeat request for
+the same hashed asset never re-downloads the body:
+
+```bash
+# 4. The hashed asset is immutable for a year.
+curl -sI "$ASSET" | grep -i '^cache-control'
+# expected: cache-control: public, max-age=31536000, immutable
+
+# 5. The HTML shell is revalidated on every visit (304 when it is unchanged).
+curl -sI http://localhost:8080/tce-main-street/ | grep -i '^cache-control'
+# expected: cache-control: no-cache
+```
+
+In the browser, load the page once, then reload with DevTools open: the hashed
+JavaScript chunk is served from disk/memory cache, while `index.html`
+revalidates (`304 Not Modified`) and the transfer drops from ~1.24 MB to a few
+hundred bytes.
 
 ## Base-path contract
 
