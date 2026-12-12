@@ -11,13 +11,15 @@
  * with `unit-cli` first, the `projectCoverageReporter` guard
  * (MS-0MVK37SK5009M0NG), the engine-checkout preflight registered as the
  * root `test.globalSetup` (MS-0MVO26G5H0054SNV), and the dev-server
- * `server.warmup` entry list (MS-0MXI3LG6M0093VNB). A re-scaffold drops all of
+ * `server.warmup` entry list (MS-0MXI3LG6M0093VNB), and the `SOURCEMAP`
+ * sourcemap opt-out (MS-0MXI8V8NY009LX1T). A re-scaffold drops all of
  * these; the guards in
  * `tests/main-street/vitest-cli-project-isolation.test.ts`,
  * `tests/main-street/testing-docs-projects.test.ts`,
- * `tests/main-street/vite-config-engine-check-guard.test.ts` and
- * `tests/main-street/vite-config-warmup-guard.test.ts` fail loudly if they are
- * lost.
+ * `tests/main-street/vite-config-engine-check-guard.test.ts`,
+ * `tests/main-street/vite-config-warmup-guard.test.ts` and
+ * `tests/main-street/vite-config-sourcemap-guard.test.ts` fail loudly if they
+ * are lost.
  *
  * The engine toolchain (the config-driven game-discovery plugin and the core
  * path aliases) is imported from the sibling core checkout at `./core`.
@@ -35,6 +37,10 @@ import { createProjectCoverageReporter } from './tests/tooling/vitest-project-co
 import { computeCsvChecksum } from './src/CsvChecksum';
 
 const coreRoot = path.resolve(__dirname, './core');
+// LOCAL SURGICAL ADDITION (MS-0MXI8V8NY009LX1T): sourcemap opt-out switch —
+// `SOURCEMAP=off` (the `build:share` script) strips `*.map` artefacts from
+// the bundle served to remote viewers; unset keeps sourcemaps on.
+const noSourceMap = process.env.SOURCEMAP === 'off';
 const pkg = JSON.parse(
   fs.readFileSync(path.resolve(__dirname, 'package.json'), 'utf-8'),
 );
@@ -184,7 +190,17 @@ export default defineConfig(({ command, mode }) => ({
   },
   build: {
     outDir: 'dist',
-    sourcemap: true,
+    // LOCAL SURGICAL ADDITION (MS-0MXI8V8NY009LX1T): sourcemap opt-out.
+    //
+    // `index-*.js.map` measures 16.5 MB raw / 3.67 MB gz against 1.24 MB gz
+    // of app JS, and Chrome fetches the map whenever DevTools is open — over
+    // the ~30 KB/s upload uplink of a remote preview that routinely doubles a
+    // page boot. `SOURCEMAP=off` (set by `npm run build:share`) emits no
+    // maps for builds served to remote viewers; the default keeps today's
+    // `sourcemap: true` so local/CI debugging is unaffected. See
+    // DEPLOYMENT.md ("Share build for remote viewing") and the guard in
+    // tests/main-street/vite-config-sourcemap-guard.test.ts.
+    sourcemap: !noSourceMap,
   },
   server: {
     port: 3000,

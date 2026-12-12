@@ -9,6 +9,7 @@
     "build": "npm run engine:sync && tsc --noEmit && vite build",
     "build:electron": "npm run engine:sync && tsc --noEmit && vite build --mode electron",
     "build:release": "npm run engine:verify && tsc --noEmit && vite build",
+    "build:share": "npm run engine:sync && tsc --noEmit && SOURCEMAP=off vite build",
     "engine:sync": "node ./core/scripts/engine-sync.mjs sync",
     "engine:dev-sync": "node ./core/scripts/engine-sync.mjs sync --soft",
     "engine:verify": "node ./core/scripts/engine-sync.mjs verify",

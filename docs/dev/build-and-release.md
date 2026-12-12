@@ -43,6 +43,7 @@ superseded (with its historical shas) is described under
 | `npm run build` | `engine:sync` **first**: advances `./core` to the latest remote head of the branch it tracks **and re-pins** `configs/engine-pin.json` to that commit, then type-checks and bundles | **Dev builds always compose the latest engine**, so behaviour is tested against current engine code; the pin keeps tracking it. |
 | `npm run build:electron` | Same dev sync (pin included), Electron `vite` mode | Desktop dev builds. |
 | `npm run build:release` | `engine:verify` **instead**: pins `./core` to exactly the SHA in `configs/engine-pin.json`, then type-checks and bundles | **Deterministic, reproducible release builds** — compile exactly the recorded engine commit. |
+| `npm run build:share` | Same dev sync as `npm run build`, but sets `SOURCEMAP=off` so `vite.config.ts` skips `*.map` output | **Bundle served to a remote viewer** (e.g. `npm run preview --host` over Tailscale): the 16.5 MB / 3.67 MB gz map otherwise dominates a ~30 KB/s uplink. See [DEPLOYMENT.md — Share build](../../DEPLOYMENT.md#share-build-for-remote-viewing). |
 
 The standalone npm scripts are independently invocable:
 
@@ -116,7 +117,10 @@ Loopback bind (`MS-0MXI6XKFM006ETN5`): the dev script ends at `vite`, with no
 POST endpoint, and serves the app unbundled (one response per source module,
 ~364 requests / ~19.5 MB per load), so it is not exposed to the network by
 default. To view the game from another machine, build and serve the bundle with
-`npm run preview -- --host` (see [DEPLOYMENT.md](../../DEPLOYMENT.md)). The only
+`npm run build:share && npm run preview -- --host` (see
+[DEPLOYMENT.md](../../DEPLOYMENT.md#share-build-for-remote-viewing)) — the share
+build omits the multi-megabyte source maps that would otherwise cross that
+uplink. The only
 local deviation from the scaffold-rendered `dev` script is that dropped
 `--host`; `tests/main-street/dev-serve-hosts-guard.test.ts` pins it and
 `tests/main-street/engine-submodule-sync.test.ts` still compares this repo's

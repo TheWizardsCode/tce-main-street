@@ -181,6 +181,32 @@ under the configured Pages base, so the URL includes the project path:
 **http://localhost:4173/tce-main-street/**. Open that URL (not the bare
 `localhost:4173/`) and confirm the launcher boots with no 404s in the console.
 
+## Share build for remote viewing
+
+Serving a build to **another machine** should use the share build, which emits
+no source maps:
+
+```bash
+npm run build:share   # engine:sync + tsc --noEmit + SOURCEMAP=off vite build -> dist/
+npm run preview       # serves dist/ at http://localhost:4173/tce-main-street/
+```
+
+Why: `vite.config.ts` emits maps by default for local debugging, and a map is
+large. Measured on this host (2026-12-10), `assets/index-*.js.map` is **16.5 MB
+raw / 3.67 MB gzipped** against **1.24 MB gzipped** for the app JS itself, and
+Chrome fetches the `.js.map` whenever DevTools is open. Over the upload uplink
+of a remote preview (measured 23–37 KB/s, i.e. ~30 KB/s), the map adds over
+two minutes to a page boot that takes ~40 s without it — a remote load went
+from ~90 s to a two-minute-plus stall purely on map downloads.
+
+`npm run build:share` sets `SOURCEMAP=off`, which `vite.config.ts` reads to
+flip `build.sourcemap` to `false`; the switch is guarded by
+`tests/main-street/vite-config-sourcemap-guard.test.ts` so it cannot silently
+regress to "always on". Plain `npm run build` / `npm run build:release` keep
+sourcemaps exactly as before, so local and CI debugging is unaffected. To
+verify a share build produced no maps: `find dist -name '*.map'` prints
+nothing.
+
 ## Base-path contract
 
 GitHub Pages serves this project under `/tce-main-street/`, so the Vite `base`
