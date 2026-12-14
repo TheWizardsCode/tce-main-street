@@ -999,6 +999,42 @@ inside the [accepted design limit](#measured-envelope-2026-10-24-16-core-host)
 at sustained ≈2× oversubscription, and a failure recorded *wholly* below the
 ceiling still follows rule 2.
 
+#### Recorded recurrence: Turn Summary dialog wait at ≈2.5× peak load (2026-12-13)
+
+MS-0MXMF44B0001X14M — the sixth occurrence of the same signature — arrived with
+**no labelled timeout and no load** in its auto-generated triage signature, so
+recovering the evidence was the first job rather than the re-run:
+
+- The dev-push gate log for the failing tree (`ba33865a`) had rotated away: no
+  cache entry and no surviving `/tmp` gate report described that run.
+- The failure window's host load was recovered **after the fact** from sysstat:
+  `sar -q -f /var/log/sysstat/sa<DD>` (the binary `sa*` files — the `sar*`
+  siblings are text summaries) gave 25.7-32.3 on 16 cores across 22:00-22:30
+  UTC, i.e. ≈1.6-2.0× oversubscription, at the documented ceiling.
+
+Three fresh full-suite runs through `/skill:test --scope full --no-cache`
+(start loads 23.4-33.8, peaks 36.1-41.1, all ≥2.2×) each failed the same file,
+and **every** failure was a labelled derived-budget timeout (`business transfer
+completion`, `second business materialized in hand`, `Turn Summary dialog`). Run
+1 also recorded the renderer-freeze symptom — `[vitest] Failed to take a
+screenshot [TimeoutError: locator.screenshot: Timeout … exceeded]` on the Enter
+test — which the 2026-12-06 transfer-wait recurrence above names as the marker
+separating host weather from a scene stall. On the same tree `ba33865a` the file
+had passed green earlier that evening (28/28, Enter test 25 875 ms of its
+40 000 ms budget) at load 27.78 — below the ≈28.6 dialog-wait onset in the
+re-measured table above.
+
+Disposition: host weather inside the accepted envelope, no code change — the
+same disposition as the two 2026-12-06 recurrences. The durable lesson is the
+evidence gap itself: **a `test-failure` signature carrying neither a labelled
+timeout nor a load is not evidence of a regression.** Recover the load from
+sysstat first, then read the labelled wait out of the first fresh run; that pair
+is what rules 1 and 2 above are decided on. A genuinely quiet re-run (≲1×
+`nproc`) can be unavailable for hours when sibling agent suites saturate the
+host — a peak-load record from three consecutive runs plus a same-tree green run
+below the onset is sufficient evidence, and waiting for the host to idle is not
+required.
+
 ## Prerequisites: Playwright Chromium
 
 Some **unit** tests also launch Chromium (`storyline-graph-svg.test.ts` renders
