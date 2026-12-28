@@ -39,6 +39,9 @@ module.exports = [
       'results/**',
       'public/assets/**',
       '.worklog/**',
+      // Generated VitePress build cache (gitignored); linting it produces
+      // spurious findings in machine-generated dependency bundles.
+      'docs/.vitepress/cache/**',
       // The engine keeps its own flat config at core/eslint.config.cjs.
       'core/**',
       '**/*.d.ts',
