@@ -30,6 +30,7 @@
     "test:browser": "vitest run --project browser tests/main-street/cards/browser",
     "test:smoke": "bash scripts/run-smoke-tests.sh",
     "test:dev": "bash scripts/run-dev-tests.sh",
+    "lint": "eslint .",
     "context:check": "bash scripts/refresh-context-thresholds.sh --check",
     "context:refresh": "bash scripts/refresh-context-thresholds.sh",
     "monte-carlo": "vite-node src/scripts/monte-carlo.ts --seeds 200 --seed-prefix mc-balance --maxTurns 25 --strategy greedy --out results/main-street-monte-carlo.json --csv-out results/main-street-monte-carlo.csv",

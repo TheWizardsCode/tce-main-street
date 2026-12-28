@@ -301,6 +301,18 @@ compiles exactly the SHA pinned in `configs/engine-pin.json`. See
 See [docs/dev/testing.md](docs/dev/testing.md) for the browser (headless Chromium)
 suite and the shared-helper import convention (`@core-tests/*` aliases).
 
+Lint the launcher's own TypeScript/JavaScript sources (`src/`, `tests/`,
+`scripts/` and the root config files) with the root flat config
+(`eslint.config.cjs`):
+
+```bash
+npm run lint          # eslint . — the canonical entry point
+npx eslint src/MainStreetCards.ts   # lint a single file
+```
+
+The root config ignores the `core/` engine submodule, which keeps its own
+config at `core/eslint.config.cjs`; run lint inside `core/` for engine changes.
+
 Run the game locally in watch mode:
 
 ```bash
