@@ -43,11 +43,11 @@ import type {
   StaffCard,
   UpgradeCard,
 } from '../../src/MainStreetCards';
-// @ts-ignore: no declaration file for .mjs script — intentional
+// @ts-expect-error: no declaration file for .mjs script — intentional
 import { generateCardSvg, resolveCardArtDataUri } from '../../src/scripts/generate-main-street-card-svgs.mjs';
-// @ts-ignore: no declaration file for .mjs script — intentional
+// @ts-expect-error: no declaration file for .mjs script — intentional
 import { RESIDENTIAL_PACK_ART } from '../../src/scripts/generate-residential-pack-art.mjs';
-// @ts-ignore: no declaration file for .mjs script — intentional
+// @ts-expect-error: no declaration file for .mjs script — intentional
 import { buildAliasesFromCsv, buildDuplicateSpriteAliases, buildMappingsFromCsv, planUpgradeArtCopies } from '../../src/scripts/generate-main-street-card-art.mjs';
 import artMapJson from '../../src/card-art-map.json';
 

@@ -34,7 +34,7 @@ import {
   registerPackArtAssets,
   resetPackArt,
 } from '../../src/MainStreetCardPackArt';
-// @ts-ignore: no declaration file for .mjs script — intentional
+// @ts-expect-error: no declaration file for .mjs script — intentional
 import { buildAliasesFromCsv, listSpriteNames } from '../../src/scripts/generate-main-street-card-art.mjs';
 import artMapJson from '../../src/card-art-map.json';
 

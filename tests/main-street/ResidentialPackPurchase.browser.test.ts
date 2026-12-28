@@ -22,9 +22,9 @@ import { afterEach, describe, expect, it } from 'vitest';
 import Phaser from 'phaser';
 import { waitForScene } from '@core-tests/helpers/waitForScene';
 
-// @ts-ignore: Vite ?raw import — intentional
+// @ts-expect-error: Vite ?raw import — intentional
 import packManifestRaw from '../../packs/manifest.json?raw';
-// @ts-ignore: Vite ?raw import — intentional
+// @ts-expect-error: Vite ?raw import — intentional
 import residentialCsvRaw from '../../packs/main-street/main-street-residential-pack/cards.csv?raw';
 
 import {

@@ -22,7 +22,6 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import { mergeCardPackCsv } from '@core-engine';
 import { parseCsv, validateCsvRows, type CsvRow } from '@balance-cards';
-// @ts-ignore: no declaration file for the core .mjs builder — intentional
 import { buildCardPack } from '@core-scripts/build-card-pack.mjs';
 
 import { CARD_DATA_RAW } from '../../src/MainStreetCards';

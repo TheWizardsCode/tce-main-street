@@ -22,7 +22,6 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { mergeCardPackCsv } from '@core-engine';
-// @ts-ignore: no declaration file for the core .mjs builder — intentional
 import { buildCardPack } from '@core-scripts/build-card-pack.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));

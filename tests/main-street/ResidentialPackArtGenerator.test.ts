@@ -19,7 +19,7 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 import sharp from 'sharp';
 
-// @ts-ignore: no declaration file for the .mjs generator — intentional
+// @ts-expect-error: no declaration file for the .mjs generator — intentional
 import { RESIDENTIAL_PACK_ART, SOURCE_SUFFIX, generateResidentialPackArt, generateResidentialPackAssets, renderCardArtSvg, PACK_ASSET_SIZE } from '../../src/scripts/generate-residential-pack-art.mjs';
 import artMapJson from '../../src/card-art-map.json';
 import { residentialPackCardNames } from './helpers/residentialPack';

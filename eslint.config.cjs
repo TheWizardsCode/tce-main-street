@@ -83,10 +83,27 @@ module.exports = [
       'no-console': 'off',
     },
   },
-  // Build/CLI scripts report to stdout by design.
+  // Build/CLI scripts report to stdout by design. This covers both the
+  // top-level `scripts/` helpers and the `src/scripts/**` launcher CLI and
+  // generator scripts (card CSV/art generators, balance reports, smoke
+  // runners), which print progress and results to stdout intentionally
+  // (MS-0MY6ILAHD0011ME8).
   {
     name: 'main-street/scripts-console',
-    files: ['scripts/**/*.ts'],
+    files: ['scripts/**/*.ts', 'src/scripts/**/*.ts'],
+    rules: {
+      'no-console': 'off',
+    },
+  },
+  // Test tooling invoked as a CLI tool reports to stdout by design. Kept
+  // narrow on purpose: `tests/tooling/root-eslint-config.test.ts` probes
+  // this directory with a `__probe__.ts` file to prove `no-console` fires,
+  // so a broad `tests/tooling/**` allowance would silently disable that
+  // guard. New CLI-style tooling should either take an injectable logger
+  // (as `engine-checkout-precheck.ts` does) or be listed here explicitly.
+  {
+    name: 'main-street/tests-tooling-console',
+    files: ['tests/tooling/engine-checkout-precheck.ts'],
     rules: {
       'no-console': 'off',
     },

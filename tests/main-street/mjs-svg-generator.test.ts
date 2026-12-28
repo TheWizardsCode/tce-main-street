@@ -19,14 +19,13 @@ import {
   CARD_FACE_PALETTE as TS_CARD_FACE_PALETTE,
   UPGRADE_FACE_BASE_COLOUR as TS_UPGRADE_FACE_BASE_COLOUR,
 } from '../../src/MainStreetCards';
-// @ts-ignore: no declaration file for .mjs script — intentional
 import {
   generateCardSvg as generateCardSvgMjs,
   regenerateCardSvgs,
   CARD_FACE_PALETTE as MJS_CARD_FACE_PALETTE,
   UPGRADE_FACE_BASE_COLOUR as MJS_UPGRADE_FACE_BASE_COLOUR,
   resolveUpgradeFaceColours as resolveUpgradeFaceColoursMjs,
-  // @ts-ignore: no declaration file for .mjs script — intentional
+  // @ts-expect-error: no declaration file for .mjs script — intentional
 } from '../../src/scripts/generate-main-street-card-svgs.mjs';
 
 // ---------------------------------------------------------------------------
